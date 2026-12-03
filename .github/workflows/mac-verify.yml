@@ -65,7 +65,7 @@ env:
   # The app's debug test build is ~27 GB with debuginfo; without it it fits runner disk and caches.
   CARGO_PROFILE_DEV_DEBUG: "0"
   RUST_BACKTRACE: "1"
-  GRANITE_REPO: ibm-granite/granite-embedding-97m-multilingual-r2
+  EMBED_REPO: google/embeddinggemma-2
 
 jobs:
   # ── 1. Environment: CPU caches, GPU visibility (both macOS images) ──
@@ -213,31 +213,31 @@ jobs:
             logis-center/target
           key: app-${{ matrix.backend }}-${{ runner.os }}-${{ hashFiles('logis-center/Cargo.lock', 'logis-center/patches/candle-rocm-vulkan/*.patch') }}
           restore-keys: app-${{ matrix.backend }}-${{ runner.os }}-
-      - name: real granite model (Hugging Face, cache restore)
+      - name: real embeddinggemma-2 model (Hugging Face, cache restore)
         id: real
         uses: actions/cache/restore@v4
         with:
           path: ${{ runner.temp }}/real-models
-          key: granite-r2-real-v1
-      - name: download real granite model
+          key: gemma2-real-v1
+      - name: download real embeddinggemma-2 model
         id: dl
         if: steps.real.outputs.cache-hit != 'true'
         run: |
-          d="$RUNNER_TEMP/real-models/granite-embedding-97m-multilingual-r2"; mkdir -p "$d"
+          d="$RUNNER_TEMP/real-models/embeddinggemma-2"; mkdir -p "$d"
           ok=true
           for f in config.json tokenizer.json model.safetensors; do
-            curl -fsSL --retry 3 -o "$d/$f" "https://huggingface.co/$GRANITE_REPO/resolve/main/$f" || { echo "download of $f failed"; ok=false; break; }
+            curl -fsSL --retry 3 -o "$d/$f" "https://huggingface.co/$EMBED_REPO/resolve/main/$f" || { echo "download of $f failed"; ok=false; break; }
           done
           if [ "$ok" != true ]; then rm -rf "$RUNNER_TEMP/real-models"; fi
           ls -la "$d" 2>/dev/null || true
           echo "ok=$ok" >> "$GITHUB_OUTPUT"
       # Only a complete download is cached (a failed one must not poison the key).
-      - name: real granite model (cache save)
+      - name: real embeddinggemma-2 model (cache save)
         if: steps.dl.outputs.ok == 'true'
         uses: actions/cache/save@v4
         with:
           path: ${{ runner.temp }}/real-models
-          key: granite-r2-real-v1
+          key: gemma2-real-v1
       - name: protoc (lancedb / lance-encoding build script)
         run: brew install protobuf >/dev/null 2>&1 || brew install protobuf
       - name: mock granite model (seeded, identical on every platform)

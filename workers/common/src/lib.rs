@@ -6,6 +6,7 @@
 pub mod aws;
 pub mod date;
 pub mod dirty_json;
+pub mod embed;
 pub mod eth;
 pub mod gzip;
 pub mod jsv;

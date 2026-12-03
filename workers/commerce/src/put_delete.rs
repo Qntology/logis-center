@@ -214,12 +214,13 @@ async fn vector(ctx: &mut Ctx, env: &Env, req: &Req) -> R<()> {
                 break 'body;
             }
             let values = vec.g("values")?;
-            if !values.is_arr() {
+            let Some(aligned_values) = logis_worker_common::embed::align_vector_to_local_dim(&values) else {
+                console_log!(
+                    "[WORKER-EMBED-GUARD] Rejecting uploaded vector with incompatible/non-finite dim (expected local 768d):",
+                    vec.g("id")?
+                );
                 break 'body;
-            }
-            if !values.g("length")?.truthy() {
-                break 'body;
-            }
+            };
 
             ctx.vectorTable = or(vec.g("table")?, V::from("items"));
 
@@ -234,7 +235,7 @@ async fn vector(ctx: &mut Ctx, env: &Env, req: &Req) -> R<()> {
 
             let entry = obj! {
                 "id" => vec.g("id")?,
-                "values" => vec.g("values")?,
+                "values" => aligned_values,
                 "metadata" => obj! {
                     "id" => vec.g("id")?,
                     "no" => or(vec.g("no")?, V::from("")),

@@ -69,10 +69,17 @@ const EMBED_YIELD_LIMIT: Duration = Duration::from_secs(60);
 impl LogisModel {
     pub async fn unload_embedding(&self) {
         {
+            let mut vis = self.doc_vision_model.lock().await;
+            if let Some(v) = vis.take() {
+                v.detach_vision();
+                println!("[MODEL] DocVision wrapper detached.");
+            }
+        }
+        {
             let mut emb = self.embedding_model.lock().await;
-            if emb.is_some() {
-                *emb = None;
-                println!("[MODEL] Embedding Model unloaded to free VRAM.");
+            if let Some(e) = emb.take() {
+                e.release_all_slots();
+                println!("[MODEL] Embedding Model unloaded (slots released) to free VRAM.");
             }
         }
         // 🌟 [EMBED-CACHE] 벡터 캐시는 RAM 만 쓰므로 VRAM 반환과 무관합니다. 비우지 않습니다.
@@ -187,7 +194,7 @@ impl LogisModel {
         let _purge_hold = self.hold_generation();
         let task_end = scope == PurgeScope::TaskEnd;
         let gen_resident = self.generation_resident().await;
-        let vis_resident = self.siglip2_resident().await;
+        let vis_resident = self.doc_vision_resident().await;
         let emb_resident = self.embedding_resident().await;
 
         // ── 1. 내릴 것이 없으면 퍼지 전체를 건너뜁니다 (작업 종료는 풀·작업 버퍼 반환만 수행) ──
@@ -216,10 +223,10 @@ impl LogisModel {
         println!("[DIAG-PURGE] Step 1: Clearing ALL Generation Slots...");
         self.take_generation_slots("[DIAG-PURGE]").await;
         {
-            let mut vis_guard = self.siglip2_model.lock().await;
-            if vis_guard.is_some() {
-                *vis_guard = None;
-                println!("[DIAG-PURGE] SigLIP2 vision engine dropped.");
+            let mut vis_guard = self.doc_vision_model.lock().await;
+            if let Some(v) = vis_guard.take() {
+                v.detach_vision();
+                println!("[DIAG-PURGE] DocVision vision slot dropped.");
             }
         }
         crate::models::common::kv_turbo::clear_codec_cache();
@@ -322,10 +329,10 @@ impl LogisModel {
         //    mmap 백엔드라 상주량이 LLM 보다 작지만,
         //    GPU 로 올라간 경우 VRAM 을 계속 점유하므로 반드시 내려야 합니다.
         {
-            let mut vis_guard = self.siglip2_model.lock().await;
-            if vis_guard.is_some() {
-                *vis_guard = None;
-                println!("[DIAG-PURGE] SigLIP2 vision engine dropped.");
+            let mut vis_guard = self.doc_vision_model.lock().await;
+            if let Some(v) = vis_guard.take() {
+                v.detach_vision();
+                println!("[DIAG-PURGE] DocVision vision slot dropped.");
             }
         }
 
@@ -862,7 +869,7 @@ impl LogisModel {
                     || self.qwen3_5_generator.lock().await.is_some()
                     || self.qwen4_exp_generator.lock().await.is_some()
             };
-            let vision_resident = self.siglip2_resident().await;
+            let vision_resident = self.doc_vision_resident().await;
             let keep_embedding = embed_resident
                 && !other_resident
                 && !vision_resident
@@ -1192,8 +1199,8 @@ impl LogisModel {
         }
 
         let need = lang_llm::resident_estimate_mb(code) + self.costs().activation_headroom_mb();
-        if self.siglip2_model.lock().await.is_some() {
-            self.release_siglip2("Qwen3.5-4B 언어 모델 로드").await;
+        if self.doc_vision_model.lock().await.is_some() {
+            self.release_doc_vision("Qwen3.5-4B 언어 모델 로드").await;
         }
         let gen_resident = self.generation_resident().await;
         let embed_resident = self.embedding_resident().await;
@@ -1238,7 +1245,7 @@ impl LogisModel {
 
         let gen_empty_before = !self.generation_resident().await;
         let embed_held = self.embedding_resident().await;
-        let vision_held = self.siglip2_resident().await;
+        let vision_held = self.doc_vision_resident().await;
         let before = self.get_free_vram_mb();
         {
             *self.current_size.lock().await = Some(ModelSize::Qwen3_5);
@@ -1286,7 +1293,7 @@ impl LogisModel {
         }
         lang_llm::set_resident_variant(Some(code.to_string()));
         let embed_after = self.embedding_resident().await;
-        let vision_after = self.siglip2_resident().await;
+        let vision_after = self.doc_vision_resident().await;
         let clean = gen_empty_before && embed_after == embed_held && vision_after == vision_held;
         self.observe_generation_cost(super::GEN_KIND_LANG4B, before, clean);
         let load_ms = started.elapsed().as_millis() as f32;
@@ -1619,7 +1626,7 @@ impl LogisModel {
         if needs_load {
             println!("[MODEL] Loading Qwen 3.5 Generator (2B) (Vision: {})...", needs_vision);
             let _load_hold = self.hold_generation();
-            let is_vision_pipeline_active = self.siglip2_model.lock().await.is_some();
+            let is_vision_pipeline_active = self.doc_vision_model.lock().await.is_some();
             if is_vision_pipeline_active {
                 println!("[RELAY] 🛡️ SigLIP2 is resident. Skipping deep purge to protect vision engine.");
                 let mut gen = self.generator.lock().await;
@@ -1710,8 +1717,10 @@ impl LogisModel {
     }
 
     pub async fn check_embedding_downloaded(&self) -> anyhow::Result<()> {
-        let weights_path = self.embedding_path.join("model.safetensors");
-        if !weights_path.exists() {
+        let missing = ["model.safetensors", "config.json", "tokenizer.json"]
+            .into_iter()
+            .any(|f| !self.embedding_path.join(f).exists());
+        if missing {
             let err_msg = "Embedding model is missing. Please go to the Settings tab and download the required models.";
             println!("[MODEL] 🚨 {}", err_msg);
             let _ = self.app_handle.emit("app_error_alert", serde_json::json!({
@@ -1784,209 +1793,82 @@ impl LogisModel {
         }
         EmbeddingLease::new(slot).ok_or_else(|| anyhow!("임베딩 슬롯이 비어 있습니다"))
     }
-    pub async fn check_siglip2_downloaded(&self) -> anyhow::Result<()> {
-        let base = std::path::Path::new(&self.siglip2_model_path);
-        let safetensors_path = base.join("model.safetensors");
-        let config_path = base.join("config.json");
-
-        // model.safetensors 존재 + 최소 100MB 체크
-        let model_exists = safetensors_path.exists()
-            && std::fs::metadata(&safetensors_path)
-                .map(|m| m.len())
-                .unwrap_or(0)
-                > 100_000_000;
-
-        let config_exists = config_path.exists();
-
-        if !model_exists || !config_exists {
-            return Err(anyhow::anyhow!(
-                "SigLIP2 model not downloaded. Please download it in Settings."
-            ));
-        }
-        Ok(())
+    pub async fn check_doc_vision_downloaded(&self) -> anyhow::Result<()> {
+        self.check_embedding_downloaded().await
     }
-    pub async fn ensure_siglip2_ext(&self, needs_vision: bool, needs_text: bool) -> anyhow::Result<()> {
-        let dir = std::path::PathBuf::from(&self.siglip2_model_path);
-        let dev = self.device_config.device.clone();
-        // 🌟 [PYRAMID-QUANT] GPU 는 계획의 dtype (기본 BF16, 양자화 계획은 F32), CPU · Vulkan 은 F32.
-        let dtype = if self.is_cpu_mode {
-            candle_core::DType::F32
-        } else {
-            crate::models::siglip2::quant::dtype_for(&dev)
-        };
-
-        // 🌟 [SPLIT-GGUF] BF16 으로 올리는 장치는 타워별 GGUF 를 한 번 만들어 둡니다. 실패해도 safetensors 로 계속합니다.
-        //    다음 타워의 페이지도 배경에서 읽어 둡니다. 비전 → 텍스트 전환이 페이지 폴트를 기다리지 않게 하려는 것입니다.
-        // 🌟 [PYRAMID-QUANT] 양자화 계획(ROCm 기본 q8)은 원본에서 타워 GGUF 를 한 번 만들고(지문이 맞으면 건너뜀) 페이지를 미리 읽습니다.
-        let plan = crate::models::siglip2::quant::plan_for(&dev);
-        if !self.is_cpu_mode && plan.is_quantized() {
-            let source = dir.clone();
-            let prepared = tokio::task::spawn_blocking(move || {
-                crate::models::siglip2::gguf::prepare_quant(&source, &plan)?;
-                crate::models::siglip2::gguf::announce_quant(&source, &plan);
-                Ok::<_, anyhow::Error>(())
-            })
-            .await;
-            match prepared {
-                Ok(Ok(())) => {}
-                Ok(Err(e)) => println!("[MODEL] SigLIP2 양자화 타워를 만들지 못해 원본 F32 로 읽습니다: {}", e),
-                Err(e) => println!("[MODEL] SigLIP2 양자화 작업이 비정상 종료했습니다: {}", e),
-            }
-        }
-        if dtype == candle_core::DType::BF16 {
-            let source = dir.clone();
-            let prepared = tokio::task::spawn_blocking(move || {
-                crate::models::siglip2::gguf::prepare(&source)?;
-                crate::models::siglip2::gguf::announce(&source);
-                Ok::<_, anyhow::Error>(())
-            })
-            .await;
-            match prepared {
-                Ok(Ok(())) => {}
-                Ok(Err(e)) => println!("[MODEL] SigLIP2 타워별 GGUF 를 만들지 못해 safetensors 로 읽습니다: {}", e),
-                Err(e) => println!("[MODEL] SigLIP2 GGUF 변환 작업이 비정상 종료했습니다: {}", e),
-            }
-        }
-
-        // ── ① 이미 상주 중이면 부족한 부분만 부착합니다 ──
-        //    타워를 올리는 동안 비동기 작업자를 막지 않도록 블로킹 스레드에서 올립니다. 잠금은 끝까지 쥐고 있어 두 번 올리는 일은 없습니다.
-        {
-            let mut guard = self.siglip2_model.lock().await;
-            if let Some(mut model) = guard.take() {
-                let want_v = needs_vision && !model.has_vision();
-                let want_t = needs_text && !model.has_text();
-                if !want_v && !want_t {
-                    *guard = Some(model);
-                    return Ok(());
-                }
-                let attach_dir = dir.clone();
-                let (model, attached) = tokio::task::spawn_blocking(move || {
-                    let t0 = std::time::Instant::now();
-                    let mut attach = || -> anyhow::Result<()> {
-                        if want_v {
-                            model.load_vision_encoder(&attach_dir)?;
-                        }
-                        if want_t {
-                            model.load_text_encoder(&attach_dir)?;
-                        }
-                        Ok(())
-                    };
-                    let attached = attach();
-                    println!(
-                        "[MODEL] SigLIP2 upgraded in place (vision: {}, text: {}) in {} ms. No full reload.",
-                        model.has_vision(), model.has_text(), t0.elapsed().as_millis()
-                    );
-                    (model, attached)
-                })
-                .await?;
-                *guard = Some(model);
-                return attached;
-            }
-        }
-
-        // ── ② 신규 로드 ──
-        let path = self.siglip2_model_path.clone();
-
-        println!(
-            "[MODEL] Loading SigLIP2 ({:?}) | vision: {} | text: {}",
-            dtype, needs_vision, needs_text
-        );
-        if !needs_vision && !needs_text {
-            println!("[MODEL] SigLIP2 ensure requested with no encoder. Nothing to load.");
+    pub async fn ensure_doc_vision_ext(&self, _needs_vision: bool, _needs_text: bool) -> anyhow::Result<()> {
+        if self.doc_vision_model.lock().await.is_some() {
             return Ok(());
         }
-
+        self.ensure_embedding().await?;
+        let embedder = {
+            let guard = self.embedding_model.lock().await;
+            guard
+                .as_ref()
+                .ok_or_else(|| anyhow::anyhow!("EmbeddingModel missing after ensure_embedding"))?
+                .embedder()
+                .clone()
+        };
+        let dir = self.embedding_path.clone();
+        let dev = self.device_config.device.clone();
         let model = tokio::task::spawn_blocking(move || {
-            let dir = std::path::Path::new(&path);
-            let config_path = dir.join("config.json");
-            let config = crate::models::siglip2::Siglip2Config::from_json(&config_path)?;
-            if !needs_vision && needs_text {
-                return crate::models::siglip2::Siglip2Model::load_text_only(
-                    dir, &config, &dev, dtype,
-                );
-            }
-
-            let safetensors_path = dir.join("model.safetensors");
-            let mut model = crate::models::siglip2::Siglip2Model::load_vision_only(
-                &safetensors_path,
-                &config,
-                &dev,
-                dtype,
-            )?;
-
-            if needs_text {
-                model.load_text_encoder(dir)?;
-            }
-
-            Ok::<_, anyhow::Error>(model)
+            crate::models::doc_vision::DocVisionModel::from_embedder(embedder, &dir, dev)
         })
         .await??;
 
-        let mut guard = self.siglip2_model.lock().await;
-        if guard.is_some() {
-            return Ok(());
+        let mut guard = self.doc_vision_model.lock().await;
+        if guard.is_none() {
+            *guard = Some(model);
+            println!("[MODEL] DocVisionModel (Slot V / unified 768d) attached.");
         }
-        *guard = Some(model);
-        println!("[MODEL] SigLIP2 loaded successfully.");
         Ok(())
     }
-    /// SigLIP2 타워가 장치에 있는가. 타워를 모두 내린 빈 객체는 VRAM 을 쓰지 않으므로 치지 않습니다.
-    pub(crate) async fn siglip2_resident(&self) -> bool {
-        self.siglip2_model.lock().await.as_ref().is_some_and(|m| m.has_vision() || m.has_text())
+    /// DocVision wrapper가 활성 상태인가.
+    pub(crate) async fn doc_vision_resident(&self) -> bool {
+        self.doc_vision_model.lock().await.is_some()
     }
-    pub async fn ensure_siglip2(&self, needs_text: bool) -> anyhow::Result<()> {
-        self.ensure_siglip2_ext(true, needs_text).await
+    pub async fn ensure_doc_vision(&self, needs_text: bool) -> anyhow::Result<()> {
+        self.ensure_doc_vision_ext(true, needs_text).await
     }
-    pub async fn release_siglip2(&self, reason: &str) {
-        println!("[VRAM] release_siglip2 ENTER ({}) — lock acquiring...", reason);
+    pub async fn release_doc_vision(&self, reason: &str) {
+        println!("[VRAM] release_doc_vision ENTER ({}) — lock acquiring...", reason);
         let released = {
-            let mut guard = self.siglip2_model.lock().await;
-            println!("[VRAM] lock acquired. Dropping SigLIP2 model (cudaFree implicit sync may happen here)...");
-            guard.take().map(|model| (model.has_vision(), model.has_text()))
+            let mut guard = self.doc_vision_model.lock().await;
+            if let Some(model) = guard.take() {
+                model.detach_vision();
+                true
+            } else {
+                false
+            }
         };
-        let Some((vision, text)) = released else {
-            println!("[VRAM] release_siglip2: already released. skip.");
+        if !released {
+            println!("[VRAM] release_doc_vision: already released. skip.");
             return;
-        };
-        // 타워를 내려도 파일 매핑은 남습니다. 다음 장에서 다시 올릴 때 복사만 하면 됩니다.
-        println!("[VRAM] SigLIP2 released ({}). 내린 타워 — 비전: {}, 텍스트: {}.", reason, vision, text);
+        }
+        println!("[VRAM] DocVision slots detached ({}).", reason);
         if !self.is_cpu_mode {
-            self.settle_device("release_siglip2", utils::phase_pool_keep_bytes(), false).await;
+            self.settle_device("release_doc_vision", utils::phase_pool_keep_bytes(), false).await;
             println!("[VRAM] 장치 동기화 + 메모리 풀 반환 완료. Proceeding to STAGE-5.");
             let _ = self.wait_for_vram_settle(1200, 10, None).await;
         }
         utils::legacy_working_set_trim();
     }
-    pub async fn with_siglip_text<T, F>(&self, what: &str, f: F) -> anyhow::Result<T>
+    pub async fn with_doc_vision<T, F>(&self, what: &str, f: F) -> anyhow::Result<T>
     where
-        F: Fn(&crate::models::siglip2::Siglip2Model) -> anyhow::Result<T> + Send,
+        F: Fn(&crate::models::doc_vision::DocVisionModel) -> anyhow::Result<T> + Send,
         T: Send,
     {
-        use crate::models::siglip2::vision_encoder::ERR_TEXT_ENCODER_REQUIRED;
         {
-            let guard = self.siglip2_model.lock().await;
+            let guard = self.doc_vision_model.lock().await;
             if let Some(m) = guard.as_ref() {
-                match f(m) {
-                    Ok(v) => return Ok(v),
-                    Err(e) => {
-                        if !e.to_string().contains(ERR_TEXT_ENCODER_REQUIRED) {
-                            return Err(e);
-                        }
-                        println!(
-                            "[SigLIP2] '{}' 에 필요한 앵커 구 일부가 캐시에 없습니다. 텍스트 인코더를 지금 부착합니다.",
-                            what
-                        );
-                    }
-                }
+                return f(m);
             }
         }
-
-        // ── 2차 : 텍스트 인코더를 부착한 뒤 1회 재시도합니다. ──
-        self.ensure_siglip2_ext(false, true).await?;
-        let guard = self.siglip2_model.lock().await;
+        self.ensure_doc_vision_ext(false, true).await?;
+        let guard = self.doc_vision_model.lock().await;
         let m = guard
             .as_ref()
-            .ok_or_else(|| anyhow::anyhow!("SigLIP2 model not loaded for '{}'", what))?;
+            .ok_or_else(|| anyhow::anyhow!("DocVision model not loaded for '{}'", what))?;
         f(m)
     }
     pub async fn truncate_pug_context(&self, pug: &str, is_detail: bool, margin_tokens: usize, bottom_drop_tokens: Option<usize>) -> String {
@@ -2056,8 +1938,7 @@ impl LogisModel {
         let qwen_model_path = normalize_path(base_path.join("Qwen3-0.6B-Instruct-gguf")); 
         let qwen3_model_path = normalize_path(base_path.join("Qwen3-0.6B-Instruct-gguf")); 
         let qwen3_5_model_path = normalize_path(base_path.join("Qwen3.5-2B-Instruct-gguf"));
-        let siglip2_model_path = normalize_path(base_path.join("siglip2-so400m-patch16-naflex"));
-        let embedding_path = base_path.join("granite-embedding-97m-multilingual-r2");
+        let embedding_path = base_path.join(logis_schema::embed_space::EMBED_MODEL_DIR_NAME);
 
         let max_tokens_limit = 65536; 
 
@@ -2081,9 +1962,7 @@ impl LogisModel {
             max_tokens_limit: max_tokens_limit as u32,
             _dtype: None, 
             current_size: Arc::new(TokioMutex::new(None)),
-            siglip2_model: Arc::new(TokioMutex::new(None)),
-            siglip2_config: None,
-            siglip2_model_path,
+            doc_vision_model: Arc::new(TokioMutex::new(None)),
         })
     }
 }

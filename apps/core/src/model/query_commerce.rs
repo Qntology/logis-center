@@ -50,7 +50,8 @@ impl crate::model::LogisModel {
             self.wait_for_vram_settle(1200, 5, Some(cancel_token.clone())).await.ok();
         } else {
             let mut dropped_any = false;
-            if self.siglip2_model.lock().await.take().is_some() {
+            if let Some(m) = self.doc_vision_model.lock().await.take() {
+                m.detach_vision();
                 dropped_any = true;
             }
             if let Some(mut g) = self.generator.lock().await.take() {
@@ -176,7 +177,7 @@ impl crate::model::LogisModel {
         }
 
         // 2. 단 한 번의 배치 호출로 모든 임베딩 벡터를 한 장바구니에 획득
-        let embedded_texts = self.get_embedding_batch_pinned(texts_to_embed).await.unwrap_or_else(|_| vec![vec![0.0; 384]; emb_mappings.len()]);
+        let embedded_texts = self.get_embedding_batch_pinned(texts_to_embed).await.unwrap_or_else(|_| vec![vec![0.0; logis_schema::embed_space::EMBED_DIM]; emb_mappings.len()]);
 
         // 3. 획득한 벡터와 카테고리/키 값을 매칭하여 해시맵에 일괄 삽입
         for (i, (cat, emb_type)) in emb_mappings.into_iter().enumerate() {
@@ -199,7 +200,7 @@ impl crate::model::LogisModel {
             prefixed_verb_b_vals.push(prefixed);
         }
         let combined_verb_b_val = prefixed_verb_b_vals.join(", ");
-        let verb_emb = self.get_embedding(combined_verb_b_val).await.unwrap_or_else(|_| vec![0.0; 384]);
+        let verb_emb = self.get_embedding(combined_verb_b_val).await.unwrap_or_else(|_| vec![0.0; logis_schema::embed_space::EMBED_DIM]);
 
         // 🌟 [OPERATOR PHRASE BANK] 비교 대상도 구 단위로 맞춰야 공정한 비교가 됩니다.
         //    (로그: '이하로' ActionSim 0.7700 > OpSim 0.5746 → 검색 명령어로 오인 →
@@ -220,7 +221,7 @@ impl crate::model::LogisModel {
             Vec::new()
         } else {
             self.get_embedding_batch_pinned(op_bank_texts.clone()).await
-                .unwrap_or_else(|_| vec![vec![0.0; 384]; op_bank_texts.len()])
+                .unwrap_or_else(|_| vec![vec![0.0; logis_schema::embed_space::EMBED_DIM]; op_bank_texts.len()])
         };
 
         // 🌟 [STANZA] 검색어 형태 분석 — stanza-onnx-export format 2 변환본 (12개 언어, PyTorch Stanza 와 원문 끝에서 끝 일치).
@@ -379,7 +380,7 @@ impl crate::model::LogisModel {
             Vec::new()
         } else {
             self.get_embedding_batch(span_list.iter().map(|(_, _, t)| t.clone()).collect()).await
-                .unwrap_or_else(|_| vec![vec![0.0; 384]; span_list.len()])
+                .unwrap_or_else(|_| vec![vec![0.0; logis_schema::embed_space::EMBED_DIM]; span_list.len()])
         };
 
         // 🌟 [STAGE1-CTX] get_multi_pass_contexts 를 n-gram × 카테고리마다 다시 만들지 않고
@@ -389,7 +390,7 @@ impl crate::model::LogisModel {
         for cat in &categories {
             layout_table.ensure_cat(cat, crate::parsing::get_multi_pass_contexts(cat, &query_lang), &layout_embs, &anchor_embs);
         }
-        let zero_emb = vec![0.0f32; 384];
+        let zero_emb = vec![0.0f32; logis_schema::embed_space::EMBED_DIM];
 
         for (si, (start, end, test_text)) in span_list.into_iter().enumerate() {
             if cancel_token.load(std::sync::atomic::Ordering::Relaxed) {
@@ -422,7 +423,7 @@ impl crate::model::LogisModel {
         // 🌟 [신규: 서브 도메인 동적 승급 (Sub-Domain Dynamic Boost) 분석 및 개선]
         // 각 서브 도메인(review, coupon, event)의 대표 키워드(layout_list, layout_form)를 결합하여 Bias로 삼고,
         // '나머지 모든 카테고리'의 대표 키워드를 결합하여 Prejudice(차감 대상)로 삼아 쿼리와의 유사도를 검증합니다.
-        let query_emb = self.get_embedding(query.clone()).await.unwrap_or(vec![0.0; 384]);
+        let query_emb = self.get_embedding(query.clone()).await.unwrap_or(vec![0.0; logis_schema::embed_space::EMBED_DIM]);
         let mut sub_domain_boosts = std::collections::HashMap::new();
         
         // 1. 모든 카테고리에 대해 layout_list, layout_form의 bias 값 추출
@@ -475,8 +476,8 @@ impl crate::model::LogisModel {
             }
 
             if !core_bias.is_empty() && !core_prej.is_empty() {
-                let cat_emb = self.get_embedding(core_bias).await.unwrap_or(vec![0.0; 384]);
-                let prej_emb = self.get_embedding(core_prej).await.unwrap_or(vec![0.0; 384]); // 🌟 타 도메인 전체를 prejudice로 사용
+                let cat_emb = self.get_embedding(core_bias).await.unwrap_or(vec![0.0; logis_schema::embed_space::EMBED_DIM]);
+                let prej_emb = self.get_embedding(core_prej).await.unwrap_or(vec![0.0; logis_schema::embed_space::EMBED_DIM]); // 🌟 타 도메인 전체를 prejudice로 사용
                 
                 let b_sim = cosine_similarity(&query_emb, &cat_emb);
                 let p_sim = cosine_similarity(&query_emb, &prej_emb);
@@ -712,7 +713,7 @@ impl crate::model::LogisModel {
                     // 대결 A: 왼쪽 승자가 흡수했을 때의 멀티패스 점수 계산
                     let left_cat = &final_bounds[i].2;
                     let left_test_text = words[final_bounds[i].0..gap_end].join(" ");
-                    let left_emb = self.get_embedding(left_test_text.clone()).await.unwrap_or(vec![0.0; 384]);
+                    let left_emb = self.get_embedding(left_test_text.clone()).await.unwrap_or(vec![0.0; logis_schema::embed_space::EMBED_DIM]);
                     // 🌟 [STAGE1-CTX] 카테고리별 (bias − prejudice) 상위 5개 감쇠 합 (기존 식 그대로, 채점표 재사용)
                     if !layout_table.has_cat(left_cat) {
                         layout_table.ensure_cat(left_cat, crate::parsing::get_multi_pass_contexts(left_cat, &query_lang), &layout_embs, &anchor_embs);
@@ -722,7 +723,7 @@ impl crate::model::LogisModel {
                     // 대결 B: 오른쪽 승자가 흡수했을 때의 멀티패스 점수 계산
                     let right_cat = &final_bounds[i+1].2;
                     let right_test_text = words[gap_start..final_bounds[i+1].1].join(" ");
-                    let right_emb = self.get_embedding(right_test_text.clone()).await.unwrap_or(vec![0.0; 384]);
+                    let right_emb = self.get_embedding(right_test_text.clone()).await.unwrap_or(vec![0.0; logis_schema::embed_space::EMBED_DIM]);
                     if !layout_table.has_cat(right_cat) {
                         layout_table.ensure_cat(right_cat, crate::parsing::get_multi_pass_contexts(right_cat, &query_lang), &layout_embs, &anchor_embs);
                     }
@@ -1107,7 +1108,7 @@ impl crate::model::LogisModel {
                 let mut flat_embs: Vec<Vec<f32>> = Vec::with_capacity(flat_phrases.len());
                 for chunk in flat_phrases.chunks(200) {
                     let part = self.get_embedding_batch_pinned(chunk.to_vec()).await
-                        .unwrap_or_else(|_| vec![vec![0.0; 384]; chunk.len()]);
+                        .unwrap_or_else(|_| vec![vec![0.0; logis_schema::embed_space::EMBED_DIM]; chunk.len()]);
                     flat_embs.extend(part);
                 }
 
@@ -1115,7 +1116,7 @@ impl crate::model::LogisModel {
                 for (start, end) in &prop_phrase_spans {
                     let mut bank = Vec::with_capacity(end.saturating_sub(*start));
                     for idx in *start..*end {
-                        bank.push(flat_embs.get(idx).cloned().unwrap_or_else(|| vec![0.0; 384]));
+                        bank.push(flat_embs.get(idx).cloned().unwrap_or_else(|| vec![0.0; logis_schema::embed_space::EMBED_DIM]));
                     }
                     prop_phrase_embs.push(bank);
                 }
@@ -1128,7 +1129,7 @@ impl crate::model::LogisModel {
                 //    그래서 로그의 '팔린'(0.5780) '남긴'(0.6365) 이 계속 color 로 흡수되었습니다.
                 //    목표 규모는 '이 스키마의 유효 구 개수 중앙값' 이라는 실측값이므로 새 상수가 아닙니다.
                 {
-                    let seg_query_emb = self.get_embedding(current_text.clone()).await.unwrap_or(vec![0.0; 384]);
+                    let seg_query_emb = self.get_embedding(current_text.clone()).await.unwrap_or(vec![0.0; logis_schema::embed_space::EMBED_DIM]);
 
                     let mut sizes: Vec<usize> = prop_phrase_embs.iter()
                         .map(|b| b.iter().filter(|e| !e.iter().all(|&v| v == 0.0)).count())
@@ -1152,7 +1153,7 @@ impl crate::model::LogisModel {
                         let mut dropped = 0usize;
                         for (i, k) in keep.iter().enumerate() {
                             if !*k {
-                                prop_phrase_embs[pi][i] = vec![0.0; 384];
+                                prop_phrase_embs[pi][i] = vec![0.0; logis_schema::embed_space::EMBED_DIM];
                                 dropped += 1;
                             }
                         }
@@ -1163,10 +1164,10 @@ impl crate::model::LogisModel {
                     }
                 }
 
-                let prej_embs = self.get_embedding_batch_pinned(prej_texts).await.unwrap_or_else(|_| vec![vec![0.0; 384]; prop_keys.len()]);
+                let prej_embs = self.get_embedding_batch_pinned(prej_texts).await.unwrap_or_else(|_| vec![vec![0.0; logis_schema::embed_space::EMBED_DIM]; prop_keys.len()]);
                 
-                let dynamic_bias_embs = self.get_embedding_batch_pinned(dynamic_bias_texts).await.unwrap_or_else(|_| vec![vec![0.0; 384]; dynamic_filter_defs.len()]);
-                let dynamic_prej_embs = self.get_embedding_batch_pinned(dynamic_prej_texts).await.unwrap_or_else(|_| vec![vec![0.0; 384]; dynamic_filter_defs.len()]);
+                let dynamic_bias_embs = self.get_embedding_batch_pinned(dynamic_bias_texts).await.unwrap_or_else(|_| vec![vec![0.0; logis_schema::embed_space::EMBED_DIM]; dynamic_filter_defs.len()]);
+                let dynamic_prej_embs = self.get_embedding_batch_pinned(dynamic_prej_texts).await.unwrap_or_else(|_| vec![vec![0.0; logis_schema::embed_space::EMBED_DIM]; dynamic_filter_defs.len()]);
 
                 // ── 0) 전담 필터 카테고리가 이미 처리하는 키는 '속성' 후보가 아닙니다.
                 //       season_filters.summer / operators.gt / metrics.time 등이 루트 DFS 로
@@ -1209,7 +1210,7 @@ impl crate::model::LogisModel {
                     Vec::new()
                 } else {
                     self.get_embedding_batch_pinned(temporal_phrase_texts.clone()).await
-                        .unwrap_or_else(|_| vec![vec![0.0; 384]; temporal_phrase_texts.len()])
+                        .unwrap_or_else(|_| vec![vec![0.0; logis_schema::embed_space::EMBED_DIM]; temporal_phrase_texts.len()])
                 };
                 // 🌟 [NUMERIC OPERATOR PHRASE BANK PRE-BUILD]
                 //    operators 카테고리 각 키의 bias 를 구 단위로 쪼개 임베딩합니다.
@@ -1238,7 +1239,7 @@ impl crate::model::LogisModel {
                     Vec::new()
                 } else {
                     self.get_embedding_batch_pinned(op_phrase_texts.clone()).await
-                        .unwrap_or_else(|_| vec![vec![0.0; 384]; op_phrase_texts.len()])
+                        .unwrap_or_else(|_| vec![vec![0.0; logis_schema::embed_space::EMBED_DIM]; op_phrase_texts.len()])
                 };
                 // 🌟 [METRICS FAMILY BANK] bias.json 의 metrics.* 를 (계열, 구) 로 펼쳐 임베딩합니다.
                 //    metrics.price.bias 에 "won" 이 이미 존재하므로 다국어 임베딩이 '원' ↔ 'won' 을
@@ -1250,7 +1251,7 @@ impl crate::model::LogisModel {
                     Vec::new()
                 } else {
                     self.get_embedding_batch_pinned(metric_family_texts.clone()).await
-                        .unwrap_or_else(|_| vec![vec![0.0; 384]; metric_family_texts.len()])
+                        .unwrap_or_else(|_| vec![vec![0.0; logis_schema::embed_space::EMBED_DIM]; metric_family_texts.len()])
                 };
                 let metric_family_bank: Vec<(String, Vec<f32>)> = metric_family_defs.iter()
                     .zip(metric_family_raw.into_iter())
@@ -1273,7 +1274,7 @@ impl crate::model::LogisModel {
                     Vec::new()
                 } else {
                     self.get_embedding_batch_pinned(all_filter_texts.clone()).await
-                        .unwrap_or_else(|_| vec![vec![0.0; 384]; all_filter_texts.len()])
+                        .unwrap_or_else(|_| vec![vec![0.0; logis_schema::embed_space::EMBED_DIM]; all_filter_texts.len()])
                 };
                 // (category, key, embedding) 트리플로 재조립
                 let mut all_filter_embs: Vec<(String, String, Vec<f32>)> = all_filter_phrases.iter()
@@ -1292,7 +1293,7 @@ impl crate::model::LogisModel {
                     Vec::new()
                 } else {
                     self.get_embedding_batch_pinned(bridge_texts.clone()).await
-                        .unwrap_or_else(|_| vec![vec![0.0; 384]; bridge_texts.len()])
+                        .unwrap_or_else(|_| vec![vec![0.0; logis_schema::embed_space::EMBED_DIM]; bridge_texts.len()])
                 };
                 let abstract_bridge_embs: Vec<(String, String, Vec<f32>)> = bridge_defs.iter()
                     .zip(bridge_raw.into_iter())
@@ -1323,7 +1324,7 @@ impl crate::model::LogisModel {
                     Vec::new()
                 } else {
                     self.get_embedding_batch_pinned(filter_prej_texts.clone()).await
-                        .unwrap_or_else(|_| vec![vec![0.0; 384]; filter_prej_texts.len()])
+                        .unwrap_or_else(|_| vec![vec![0.0; logis_schema::embed_space::EMBED_DIM]; filter_prej_texts.len()])
                 };
                 let all_filter_prej_embs: Vec<(String, String, Vec<f32>)> = filter_prej_defs.iter()
                     .zip(filter_prej_raw.into_iter())
@@ -1473,7 +1474,7 @@ impl crate::model::LogisModel {
                     Vec::new()
                 } else {
                     self.get_embedding_batch_pinned(domain_type_texts.clone()).await
-                        .unwrap_or_else(|_| vec![vec![0.0; 384]; domain_type_texts.len()])
+                        .unwrap_or_else(|_| vec![vec![0.0; logis_schema::embed_space::EMBED_DIM]; domain_type_texts.len()])
                 };
                 // 🌟 [EMBED-PREFETCH] 이 세그먼트가 1건씩 요청할 단어 임베딩(도메인 지시어 판정 ·
                 //    Plinko ACTION VERB 게이트)과 어간 후보(closed_tail_stems · shared_prefix_stems 상위 2개,
@@ -1513,7 +1514,7 @@ impl crate::model::LogisModel {
                 let mut domain_indicator_words: std::collections::HashSet<String> = std::collections::HashSet::new();
                 for word in &words {
                     if word.chars().any(|c| c.is_ascii_digit()) { continue; }
-                    let word_emb_d = self.get_embedding(word.to_string()).await.unwrap_or(vec![0.0; 384]);
+                    let word_emb_d = self.get_embedding(word.to_string()).await.unwrap_or(vec![0.0; logis_schema::embed_space::EMBED_DIM]);
                     if word_emb_d.iter().all(|&v| v == 0.0) { continue; }
                     let word_norm_d = crate::utils::ai_utils::l2_norm_exact(&word_emb_d);
                     let mut best_schema_for_word = f32::MIN;
@@ -1584,7 +1585,7 @@ impl crate::model::LogisModel {
                             };
                             if !sales_bridge_bias.is_empty() {
                                 let bridge_embs = self.get_embedding_batch_pinned(sales_bridge_bias.clone()).await
-                                    .unwrap_or_else(|_| vec![vec![0.0; 384]; sales_bridge_bias.len()]);
+                                    .unwrap_or_else(|_| vec![vec![0.0; logis_schema::embed_space::EMBED_DIM]; sales_bridge_bias.len()]);
                                 let bridge_score = crate::utils::ai_utils::max_pool_sim(&word_emb_d, &bridge_embs);
                                 // 기존 최고 도메인 점수의 90% 이상이면 브릿지 발동
                                 if bridge_score > best_domain_score * 0.9 && bridge_score > 0.0 {
@@ -1631,7 +1632,7 @@ impl crate::model::LogisModel {
                     Vec::new()
                 } else {
                     self.get_embedding_batch_pinned(action_verb_phrases.clone()).await
-                        .unwrap_or_else(|_| vec![vec![0.0; 384]; action_verb_phrases.len()])
+                        .unwrap_or_else(|_| vec![vec![0.0; logis_schema::embed_space::EMBED_DIM]; action_verb_phrases.len()])
                 };
 
                 // 🌟 [EMB-BANK] Plinko 단어 루프가 단어마다 훑는 뱅크들의 노름·0벡터 표식을 한 번만 계산합니다.
@@ -1835,7 +1836,7 @@ impl crate::model::LogisModel {
                             }
                         }
                     }
-                    let word_emb = self.get_embedding(word.to_string()).await.unwrap_or(vec![0.0; 384]);
+                    let word_emb = self.get_embedding(word.to_string()).await.unwrap_or(vec![0.0; logis_schema::embed_space::EMBED_DIM]);
                     let word_norm = crate::utils::ai_utils::l2_norm_exact(&word_emb);
                     let action_sim = crate::utils::ai_utils::max_pool_sim_bank(&word_emb, word_norm, &action_bank);
                     let op_sim = crate::utils::ai_utils::max_pool_sim_bank(&word_emb, word_norm, &operator_bank);
@@ -1981,7 +1982,7 @@ impl crate::model::LogisModel {
                             if !stems.contains(&s) { stems.push(s); }
                         }
                         if !stems.is_empty() {
-                            let base_emb = self.get_embedding(word.to_string()).await.unwrap_or(vec![0.0; 384]);
+                            let base_emb = self.get_embedding(word.to_string()).await.unwrap_or(vec![0.0; logis_schema::embed_space::EMBED_DIM]);
                             let (_, base_schema) = crate::utils::ai_utils::surprisal_dual_scores_bank(
                                 &base_emb, &filter_tbank, &filter_prej_tbank,
                                 &prop_keys, &prop_banks, &prop_is_filter_owned,
@@ -1990,7 +1991,7 @@ impl crate::model::LogisModel {
 
                             let mut best_stem: Option<(String, f32)> = None;
                             for stem in stems.iter() {
-                                let se = self.get_embedding(stem.clone()).await.unwrap_or(vec![0.0; 384]);
+                                let se = self.get_embedding(stem.clone()).await.unwrap_or(vec![0.0; logis_schema::embed_space::EMBED_DIM]);
                                 if se.iter().all(|&v| v == 0.0) { continue; }
                                 let (_, stem_schema) = crate::utils::ai_utils::surprisal_dual_scores_bank(
                                     &se, &filter_tbank, &filter_prej_tbank,
@@ -2027,7 +2028,7 @@ impl crate::model::LogisModel {
                     //    🌟 숫자를 포함한 단어는 '정도' 가 아니라 '값' 이므로 게이트를 건너뜁니다.
                     //    (word_has_digit 는 ACTION VERB 게이트 직전에 이미 선언되어 있습니다)
                     if !word_has_digit && !all_filter_embs.is_empty() {
-                        let we = self.get_embedding(effective_word.clone()).await.unwrap_or(vec![0.0; 384]);
+                        let we = self.get_embedding(effective_word.clone()).await.unwrap_or(vec![0.0; logis_schema::embed_space::EMBED_DIM]);
                         if !we.iter().all(|&v| v == 0.0) {
                             let (f_scores, s_scores) = crate::utils::ai_utils::surprisal_dual_scores_bank(
                                 &we,
@@ -2142,7 +2143,7 @@ impl crate::model::LogisModel {
                     let mut test_chunk = current_chunk.clone();
                     test_chunk.push(effective_word.clone());
                     let test_text = test_chunk.join(" ");
-                    let test_emb = self.get_embedding(test_text.clone()).await.unwrap_or(vec![0.0; 384]);
+                    let test_emb = self.get_embedding(test_text.clone()).await.unwrap_or(vec![0.0; logis_schema::embed_space::EMBED_DIM]);
 
                     // 🌟 [추가] 1차 핀볼(속성 매칭)에도 동사 페널티(verb_penalty) 및 단어 길이 가중치 적용
                     let word_count = test_chunk.len();
@@ -2208,7 +2209,7 @@ impl crate::model::LogisModel {
                         
                         // Reset Window
                         current_chunk = vec![effective_word.clone()];
-                        let reset_emb = self.get_embedding(effective_word.clone()).await.unwrap_or(vec![0.0; 384]);
+                        let reset_emb = self.get_embedding(effective_word.clone()).await.unwrap_or(vec![0.0; logis_schema::embed_space::EMBED_DIM]);
                         
                         // 🌟 [추가] 리셋 윈도우의 단일 단어에도 동사 페널티 일관되게 적용
                         let r_v_sim = cosine_similarity(&reset_emb, &verb_emb);
@@ -2300,7 +2301,7 @@ impl crate::model::LogisModel {
                             return Ok(json!({ "context": [], "cancelled": true }));
                         }
 
-                        let c_emb = self.get_embedding(pm.chunk.clone()).await.unwrap_or(vec![0.0; 384]);
+                        let c_emb = self.get_embedding(pm.chunk.clone()).await.unwrap_or(vec![0.0; logis_schema::embed_space::EMBED_DIM]);
 
                         // ① 시간성 판정 : 구 단위 Max-Pool 로 time/season 뱅크와 비교
                         //    temporal_phrase_embs 중 time/season 소속 구와의 Max-Pool 이
@@ -2342,7 +2343,7 @@ impl crate::model::LogisModel {
                                 numeric_cmp_chunks.insert(pm.chunk.trim().to_string());
                                 emit_term(&format!("      🔢 [NUMERIC PRE-GATE / EXACT] '{}' 는 (숫자 + 비교 표현 [{}]) 구조입니다. 닫힌 비교 어휘 완전일치 → 문자열/열거형 필드 후보 자격 박탈", pm.chunk, key));
                             } else if !cmp_part.trim().is_empty() {
-                                let cmp_emb = self.get_embedding(cmp_part.clone()).await.unwrap_or(vec![0.0; 384]);
+                                let cmp_emb = self.get_embedding(cmp_part.clone()).await.unwrap_or(vec![0.0; logis_schema::embed_space::EMBED_DIM]);
                                 let mut cmp_pool = 0.0f32;
                                 let mut rank_pool = 0.0f32;
                                 if !op_phrase_embs.is_empty() {
@@ -2513,7 +2514,7 @@ impl crate::model::LogisModel {
                         //    프롬프트 내용만 풍부해져 판정 정확도가 올라갑니다.
                         //    bias.json 수정 없이 all_filter_embs 의 코사인 결과만 동적으로 전달합니다.
                         let filter_context_hint = if !all_filter_embs.is_empty() {
-                            let chunk_emb_hint = self.get_embedding(pm.chunk.trim().to_string()).await.unwrap_or(vec![0.0; 384]);
+                            let chunk_emb_hint = self.get_embedding(pm.chunk.trim().to_string()).await.unwrap_or(vec![0.0; logis_schema::embed_space::EMBED_DIM]);
                             let mut hints: Vec<String> = Vec::new();
                             for (cat, key, emb) in &all_filter_embs {
                                 if emb.iter().all(|&v| v == 0.0) { continue; }
@@ -2563,7 +2564,7 @@ impl crate::model::LogisModel {
 
                         if let Some(new_prop) = picked {
                             if new_prop != owner_prop {
-                                let chunk_emb_verify = self.get_embedding(pm.chunk.trim().to_string()).await.unwrap_or(vec![0.0; 384]);
+                                let chunk_emb_verify = self.get_embedding(pm.chunk.trim().to_string()).await.unwrap_or(vec![0.0; logis_schema::embed_space::EMBED_DIM]);
                                 let old_pi = prop_keys.iter().position(|p| p == &owner_prop);
                                 let new_pi = prop_keys.iter().position(|p| p == &new_prop);
                                 let is_degraded = match (old_pi, new_pi) {
@@ -2668,7 +2669,7 @@ impl crate::model::LogisModel {
                 if stage1_confirmed {
                     emit_term(&format!("  🛡️ [IGNORE GUARD] STAGE-1 이 '{}' 도메인으로 확정한 세그먼트이므로 IGNORE 체크를 건너뜁니다.", seg_type));
                 } else {
-                    let chunk_full_emb = self.get_embedding(current_text.clone()).await.unwrap_or(vec![0.0; 384]);
+                    let chunk_full_emb = self.get_embedding(current_text.clone()).await.unwrap_or(vec![0.0; logis_schema::embed_space::EMBED_DIM]);
                     let chunk_word_count = current_text.split_whitespace().count();
                     let v_sim = cosine_similarity(&chunk_full_emb, &verb_emb);
                     let beta = if chunk_word_count <= 2 { 0.05 } else { 0.10 };
@@ -2679,8 +2680,8 @@ impl crate::model::LogisModel {
                         let s_bias = ignore_obj.get("bias").and_then(|v| v.as_str()).unwrap_or("");
                         let s_prej = ignore_obj.get("prejudice").and_then(|v| v.as_str()).unwrap_or("");
                         if !s_bias.is_empty() {
-                            let ignore_bias_emb = self.get_embedding(s_bias.to_string()).await.unwrap_or(vec![0.0; 384]);
-                            let ignore_prej_emb = self.get_embedding(s_prej.to_string()).await.unwrap_or(vec![0.0; 384]);
+                            let ignore_bias_emb = self.get_embedding(s_bias.to_string()).await.unwrap_or(vec![0.0; logis_schema::embed_space::EMBED_DIM]);
+                            let ignore_prej_emb = self.get_embedding(s_prej.to_string()).await.unwrap_or(vec![0.0; logis_schema::embed_space::EMBED_DIM]);
 
                             let b_score = cosine_similarity(&chunk_full_emb, &ignore_bias_emb);
                             let p_score = cosine_similarity(&chunk_full_emb, &ignore_prej_emb);
@@ -2847,7 +2848,7 @@ impl crate::model::LogisModel {
                 for (k, v) in &plinko_map {
                     let combined_chunk = v.join(" | ");
                     
-                    let chunk_emb = self.get_embedding(combined_chunk.clone()).await.unwrap_or(vec![0.0; 384]);
+                    let chunk_emb = self.get_embedding(combined_chunk.clone()).await.unwrap_or(vec![0.0; logis_schema::embed_space::EMBED_DIM]);
                     let cw_count = v.len();
                     let v_sim_local = cosine_similarity(&chunk_emb, &verb_emb);
                     let local_beta = if cw_count <= 2 { 0.05 } else { 0.10 };
@@ -3005,7 +3006,7 @@ impl crate::model::LogisModel {
                             if !cmp_part.is_empty() {
                                 // ① 비교 표현이 어떤 연산자인지 확정합니다.
                                 //    구 단위 Max-Pool 이 있으면 그것을, 없으면 센트로이드를 사용합니다.
-                                let cmp_emb = self.get_embedding(cmp_part.clone()).await.unwrap_or(vec![0.0; 384]);
+                                let cmp_emb = self.get_embedding(cmp_part.clone()).await.unwrap_or(vec![0.0; logis_schema::embed_space::EMBED_DIM]);
                                 let mut best_cmp_op = String::new();
                                 let mut best_cmp_score = f32::MIN;
                                 // 구 단위 Max-Pool 경로
@@ -3053,7 +3054,7 @@ impl crate::model::LogisModel {
                                     best_cmp_op = key.to_string();
                                     best_cmp_score = 1.0;
                                 }
-                                let chunk_emb_local = self.get_embedding(combined_chunk.clone()).await.unwrap_or(vec![0.0; 384]);
+                                let chunk_emb_local = self.get_embedding(combined_chunk.clone()).await.unwrap_or(vec![0.0; logis_schema::embed_space::EMBED_DIM]);
 
                                 // 🌟 [METRICS FAMILY GATE] 먼저 "이 청크가 어떤 계량 계열인가" 를 판정합니다.
                                 //    "5000원 이하로" → metrics.price ("won" 구와 공명)
@@ -4549,7 +4550,7 @@ impl crate::model::LogisModel {
                     let mut anchor_cache: std::collections::HashMap<String, Vec<f32>> = std::collections::HashMap::new();
                     for dom in &all_doms {
                         let anchor_text = crate::parsing::get_page_type_classification_bias(dom, &query_lang);
-                        let e = self.get_embedding(anchor_text).await.unwrap_or(vec![0.0; 384]);
+                        let e = self.get_embedding(anchor_text).await.unwrap_or(vec![0.0; logis_schema::embed_space::EMBED_DIM]);
                         anchor_cache.insert(dom.to_string(), e);
                     }
 
@@ -4562,7 +4563,7 @@ impl crate::model::LogisModel {
                         let seg_type_val = seg.get("type").and_then(|v| v.as_str()).unwrap_or("").to_string();
                         if seg_type_val.is_empty() || seg_type_val == "ignore" { continue; }
 
-                        let seg_emb = self.get_embedding(seg_text.to_string()).await.unwrap_or(vec![0.0; 384]);
+                        let seg_emb = self.get_embedding(seg_text.to_string()).await.unwrap_or(vec![0.0; logis_schema::embed_space::EMBED_DIM]);
                         if seg_emb.iter().all(|&v| v == 0.0) { continue; }
 
                         let mut rescued: Vec<(String, f32, String, bool)> = Vec::new();
@@ -4591,7 +4592,7 @@ impl crate::model::LogisModel {
                                 let w_emb = match word_emb_cache.get(w) {
                                     Some(e) => e.clone(),
                                     None => {
-                                        let e = self.get_embedding(w.to_string()).await.unwrap_or(vec![0.0; 384]);
+                                        let e = self.get_embedding(w.to_string()).await.unwrap_or(vec![0.0; logis_schema::embed_space::EMBED_DIM]);
                                         word_emb_cache.insert(w.to_string(), e.clone());
                                         e
                                     }

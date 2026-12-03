@@ -100,7 +100,7 @@ pub async fn upsert_alias_chunks(
     let batch_embs = model
         .get_embedding_batch(batch_texts.clone())
         .await
-        .unwrap_or_else(|_| vec![vec![0.0; 384]; batch_texts.len()]);
+        .unwrap_or_else(|_| vec![vec![0.0; logis_schema::embed_space::EMBED_DIM]; batch_texts.len()]);
     if batch_embs.len() < pending_alias.len() * 3 { return 0; }
 
     let mut bulk_rows: Vec<crate::store::ChunkUpsertRow> = Vec::with_capacity(pending_alias.len());
@@ -113,15 +113,15 @@ pub async fn upsert_alias_chunks(
             _ => (0.40f32, 0.30f32, 0.30f32),
         };
 
-        let mut final_vec = vec![0.0f32; 384];
-        for d in 0..384 {
+        let mut final_vec = vec![0.0f32; logis_schema::embed_space::EMBED_DIM];
+        for d in 0..logis_schema::embed_space::EMBED_DIM {
             final_vec[d] = embs[0][d] * w_chunk
                 + embs[1][d] * w_anchor
                 + embs[2][d] * w_local;
         }
         let norm: f32 = final_vec.iter().map(|x| x * x).sum::<f32>().sqrt();
         if norm > 0.0 {
-            for d in 0..384 { final_vec[d] /= norm; }
+            for d in 0..logis_schema::embed_space::EMBED_DIM { final_vec[d] /= norm; }
         }
 
         let alias_chunk_id = format!("{}_{}", base_chunk_id, suffix);
@@ -377,16 +377,16 @@ pub async fn index_item_chunks(
         std::collections::VecDeque::new()
     } else {
         model.get_embedding_batch_pinned(all_phrases.clone()).await
-            .unwrap_or_else(|_| vec![vec![0.0; 384]; all_phrases.len()])
+            .unwrap_or_else(|_| vec![vec![0.0; logis_schema::embed_space::EMBED_DIM]; all_phrases.len()])
             .into()
     };
     for (fname, phrases, weights_inner) in field_phrases.into_iter() {
         let phrase_embs = if !needs_discovery_bank {
             Vec::new()
         } else if phrases.is_empty() {
-            vec![vec![0.0f32; 384]]
+            vec![vec![0.0f32; logis_schema::embed_space::EMBED_DIM]]
         } else {
-            (0..phrases.len()).map(|_| all_embs.pop_front().unwrap_or_else(|| vec![0.0; 384])).collect()
+            (0..phrases.len()).map(|_| all_embs.pop_front().unwrap_or_else(|| vec![0.0; logis_schema::embed_space::EMBED_DIM])).collect()
         };
         // 🌟 weights 는 names 와 같은 인덱스로 하나씩만 넣습니다. 어긋나면 weighted_max_pool_sim 이
         //    다른 필드의 가중치를 읽게 됩니다. (발견 모드 청크가 없으면 빈 가중치)
@@ -414,7 +414,7 @@ pub async fn index_item_chunks(
         &idx_field_formats,
         move |text: String| {
             let m = model_for_embed.clone();
-            async move { m.get_embedding(text).await.unwrap_or(vec![0.0; 384]) }
+            async move { m.get_embedding(text).await.unwrap_or(vec![0.0; logis_schema::embed_space::EMBED_DIM]) }
         },
         move |texts: Vec<String>| {
             let m = model_for_prefetch.clone();
@@ -532,24 +532,36 @@ pub async fn index_item_chunks(
     //   get_embedding_batch 는 입력과 같은 길이를 반환하는 것이 계약이므로
     //   아래 슬라이싱이 항상 안전합니다.
     let total_n = indexable_chunks.len();
-    let mut combined: Vec<String> = Vec::with_capacity(total_n * 3);
-    combined.extend(chunk_texts.iter().cloned());
-    combined.extend(anchor_texts.iter().cloned());
-    combined.extend(localized_texts.iter().cloned());
+    let mut chunk_embs = model
+        .get_document_embedding_batch(chunk_texts.clone())
+        .await
+        .unwrap_or_else(|_| vec![vec![0.0; logis_schema::embed_space::EMBED_DIM]; total_n]);
+    if chunk_embs.len() < total_n {
+        chunk_embs.resize(total_n, vec![0.0; logis_schema::embed_space::EMBED_DIM]);
+    }
+    let mut anchor_combined: Vec<String> = Vec::with_capacity(total_n * 2);
+    anchor_combined.extend(anchor_texts.iter().cloned());
+    anchor_combined.extend(localized_texts.iter().cloned());
 
-    let mut combined_embs = model.get_embedding_batch(combined.clone()).await
-        .unwrap_or_else(|_| vec![vec![0.0; 384]; combined.len()]);
-    if combined_embs.len() < combined.len() {
-        combined_embs.resize(combined.len(), vec![0.0; 384]);
+    let mut anchor_combined_embs = model
+        .get_embedding_batch(anchor_combined.clone())
+        .await
+        .unwrap_or_else(|_| vec![vec![0.0; logis_schema::embed_space::EMBED_DIM]; anchor_combined.len()]);
+    if anchor_combined_embs.len() < anchor_combined.len() {
+        anchor_combined_embs.resize(
+            anchor_combined.len(),
+            vec![0.0; logis_schema::embed_space::EMBED_DIM],
+        );
     }
     emit(&format!(
-        "  🧬 [CROSSOVER] 임베딩 선계산 완료: 텍스트 {}건 | 자유 VRAM {}MB",
-        combined.len(), model.get_free_vram_mb()
+        "  🧬 [CROSSOVER] 임베딩 선계산 완료: 청크(Doc) {}건 + 앵커(Sim) {}건 | 자유 VRAM {}MB",
+        total_n,
+        anchor_combined.len(),
+        model.get_free_vram_mb()
     ));
 
-    let chunk_embs: Vec<Vec<f32>> = combined_embs[0..total_n].to_vec();
-    let anchor_embs: Vec<Vec<f32>> = combined_embs[total_n..total_n * 2].to_vec();
-    let localized_embs: Vec<Vec<f32>> = combined_embs[total_n * 2..total_n * 3].to_vec();
+    let anchor_embs: Vec<Vec<f32>> = anchor_combined_embs[0..total_n].to_vec();
+    let localized_embs: Vec<Vec<f32>> = anchor_combined_embs[total_n..total_n * 2].to_vec();
 
     let metas: Vec<&crate::nl_convert::ChunkMetadata> =
         indexable_chunks.iter().map(|(_, c)| *c).collect();
@@ -579,15 +591,15 @@ pub async fn index_item_chunks(
             _ => (0.40f32, 0.30f32, 0.30f32),
         };
 
-        let mut final_vec = vec![0.0f32; 384];
-        for d in 0..384 {
+        let mut final_vec = vec![0.0f32; logis_schema::embed_space::EMBED_DIM];
+        for d in 0..logis_schema::embed_space::EMBED_DIM {
             final_vec[d] = chunk_embs[ei][d] * w_chunk
                 + anchor_embs[ei][d] * w_anchor
                 + localized_embs[ei][d] * w_local;
         }
         let norm: f32 = final_vec.iter().map(|x| x * x).sum::<f32>().sqrt();
         if norm > 0.0 {
-            for d in 0..384 { final_vec[d] /= norm; }
+            for d in 0..logis_schema::embed_space::EMBED_DIM { final_vec[d] /= norm; }
         }
 
         base_rows.push(crate::store::ChunkUpsertRow {

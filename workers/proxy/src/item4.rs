@@ -38,11 +38,22 @@ pub async fn run(ctx: &mut Ctx, env: &Env) -> R<Flow> {
             // 고침: `var embeddings` 가 앞 아이템의 값을 남겼다 — 아이템마다 비운다
             ctx.embeddings = V::Undef;
             if ctx.models.g("cloudflare")?.truthy() {
-                let out = env.ai_run("@cf/google/embeddinggemma-300m", &obj! { "text" => vec![item.g("semantic")?] }).await?;
+                let prompt = logis_worker_common::embed::format_embed_document(
+                    None,
+                    &item.g("semantic")?.to_str(),
+                );
+                let out = env
+                    .ai_run(
+                        logis_worker_common::embed::WORKERS_AI_EMBED_MODEL,
+                        &obj! { "text" => vec![V::from(prompt.as_str())] },
+                    )
+                    .await?;
                 ctx.embeddings = out.g("data")?;
+                let vals = logis_worker_common::embed::align_vector_to_local_dim(&ctx.embeddings.gi(0)?)
+                    .unwrap_or_else(|| ctx.embeddings.gi(0).unwrap_or(V::Undef));
                 ctx.s_VectorizeVector = V::from(vec![obj! {
                     "id" => item.g("id")?,
-                    "values" => ctx.embeddings.gi(0)?,
+                    "values" => vals,
                     "metadata" => ctx.metadata.clone(),
                 }]);
                 ctx.models.s_("cloudflare", dec(&ctx.models.g("cloudflare")?))?;
@@ -50,16 +61,27 @@ pub async fn run(ctx: &mut Ctx, env: &Env) -> R<Flow> {
             if !ctx.embeddings.truthy() && ctx.models.g("deepinfra")?.truthy() {
                 // 고침(fix-tirm): item.semantic.tirm() → item.semantic.trim()
                 let content = trim_of(&item.g("semantic")?, "item.semantic")?;
+                let prompt = logis_worker_common::embed::format_embed_document(None, &content.to_str());
                 ctx.embeddings = crate::llm::deepinfra(
                     &ctx.deepinfra,
-                    &V::from("google/embeddinggemma-300m"),
+                    &V::from(logis_worker_common::embed::DEEPINFRA_EMBED_MODEL),
                     &V::from(""),
-                    &content,
+                    &V::from(prompt.as_str()),
                     &V::Undef,
                     &V::Undef,
                 )
                 .await?;
-                ctx.s_VectorizeVector = map_vectors(&ctx.embeddings, &item.g("id")?, &ctx.metadata)?;
+                if let Some(aligned) =
+                    logis_worker_common::embed::align_vector_to_local_dim(&ctx.embeddings)
+                {
+                    ctx.s_VectorizeVector = V::from(vec![obj! {
+                        "id" => item.g("id")?,
+                        "values" => aligned,
+                        "metadata" => ctx.metadata.clone(),
+                    }]);
+                } else {
+                    ctx.s_VectorizeVector = map_vectors(&ctx.embeddings, &item.g("id")?, &ctx.metadata)?;
+                }
                 ctx.models.s_("deepinfra", dec(&ctx.models.g("deepinfra")?))?;
             }
             console_log!("typeof embeddings", ctx.embeddings.type_of());

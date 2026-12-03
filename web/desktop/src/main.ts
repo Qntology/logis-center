@@ -274,7 +274,7 @@ let isSearching = false;
 let isExtracting = false;
 let modelStatus: Record<string, boolean> = {};
 const TARGET_MODELS = [
-    'Qwen3', 'Qwen3.5', 'Embedding', 'SigLIP2',
+    'Qwen3', 'Qwen3.5', 'Embedding',
     // stanza-onnx-export 변환본(format 2)이 있는 12개 언어 (apps/core/src/stanza.rs UI_LANGS 와 같음)
     'stanza_korean', 'stanza_english', 'stanza_japanese', 'stanza_chinese',
     'stanza_french', 'stanza_german', 'stanza_spanish', 'stanza_italian',
@@ -6287,8 +6287,7 @@ function renderModelStatusUI(status: any) {
     const models: Array<{ key: string; label: string }> = [
         { key: "Qwen3", label: "Qwen3 (0.6B)" },
         { key: "Qwen3.5", label: "Qwen3.5 (2B)" },
-        { key: "Embedding", label: "Granite Embedding (97m-r2)" },
-        { key: "SigLIP2", label: "SigLIP2 Vision" },
+        { key: "Embedding", label: "EmbeddingGemma-2 (768d Text + Vision)" },
     ];
     
     // 기존 컨테이너 초기화

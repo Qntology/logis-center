@@ -425,7 +425,7 @@ async fn upsert_embed_flag_follows_real_vectors() -> anyhow::Result<()> {
 
     // 같은 digest 라도 새 실벡터가 오면 기록하고 embed=1
     s.upsert_item(
-        "items", "e-1", "goods", json!({"text": "red cap"}), Some(vec![0.5f32; 384]), None,
+        "items", "e-1", "goods", json!({"text": "red cap"}), Some(vec![0.5f32; logis_schema::embed_space::EMBED_DIM]), None,
         Some("f"), Some("t"), Some("c"), Some("b"), Some("r"), Some("dA"),
     )
     .await?;

@@ -1,6 +1,6 @@
 [package]
 name = "logis-vision-doc"
-description = "logis-center 문서 비전: SigLIP2 So400m/16 NaFlex 비전 · 텍스트 타워(safetensors · GGUF, 사용 시 양자화 · 정밀도 지문), 무역 서식 히트맵 · 2단계 문서 분류, 가독성 지도, 크롭 계획(NMS), 값 그라운딩, 레이아웃 · 구 캐시. Tauri · DB 없음"
+description = "logis-center 문서 비전: google/embeddinggemma-2 Slot V 기반 조밀 패치 스캔 · 무역 서식 히트맵 · 2단계 문서 분류, 가독성 지도, 크롭 계획(NMS), 값 그라운딩, 레이아웃 · 구 캐시(GM2P). Tauri · DB 없음"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -36,6 +36,7 @@ lv-kernels.workspace = true
 lv-sds.workspace = true
 memmap2 = "0.9"
 once_cell.workspace = true
+premium-discount-distill.workspace = true
 premium-discount-quant.workspace = true
 rayon = "1.10"
 serde.workspace = true

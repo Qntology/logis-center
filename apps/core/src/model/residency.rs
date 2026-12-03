@@ -72,9 +72,15 @@ impl fmt::Display for Residency {
 }
 
 /// 상주 비용 실측(MB)과 전환 통계. 모든 값이 원자값이라 잠금 없이 읽고 씁니다.
+pub const SLOT_TEXT: usize = 0;
+pub const SLOT_VISION: usize = 1;
+pub const SLOT_AUDIO: usize = 2;
+
 pub struct CostBook {
     /// 임베딩 가중치 (로드 전후 free 차이)
     embed_mb: AtomicU64,
+    /// 3-Way 임베딩 슬롯별 실측 (Slot T=0, Slot V=1, Slot A=2)
+    embed_by_slot: [AtomicU64; 3],
     /// 마지막으로 깨끗하게 잰 생성 모델 (종류 무관)
     gen_mb: AtomicU64,
     /// 생성 모델 종류별 실측
@@ -102,6 +108,7 @@ impl CostBook {
     pub const fn new() -> Self {
         Self {
             embed_mb: AtomicU64::new(0),
+            embed_by_slot: [AtomicU64::new(0), AtomicU64::new(0), AtomicU64::new(0)],
             gen_mb: AtomicU64::new(0),
             gen_by_kind: [AtomicU64::new(0), AtomicU64::new(0), AtomicU64::new(0), AtomicU64::new(0)],
             activation_headroom_mb: AtomicU64::new(0),
@@ -119,6 +126,13 @@ impl CostBook {
 
     pub fn embedding_mb(&self) -> u64 {
         self.embed_mb.load(Ordering::SeqCst)
+    }
+
+    pub fn slot_mb(&self, slot: usize) -> u64 {
+        self.embed_by_slot
+            .get(slot)
+            .map(|a| a.load(Ordering::SeqCst))
+            .unwrap_or(0)
     }
 
     /// 이 종류의 생성 모델 실측. 모르는 종류나 아직 못 잰 종류는 0 입니다.
@@ -172,6 +186,14 @@ impl CostBook {
     pub fn record_embedding_load(&self, free_before: u64, free_after: u64) -> Option<u64> {
         let cost = free_before.checked_sub(free_after).filter(|&c| c > 0)?;
         self.embed_mb.store(cost, Ordering::SeqCst);
+        Some(cost)
+    }
+
+    pub fn record_slot_load(&self, slot: usize, free_before: u64, free_after: u64) -> Option<u64> {
+        let cost = free_before.checked_sub(free_after).filter(|&c| c > 0)?;
+        if let Some(target) = self.embed_by_slot.get(slot) {
+            target.store(cost, Ordering::SeqCst);
+        }
         Some(cost)
     }
 

@@ -71,7 +71,7 @@ async fn trade_anchor_banks(
         let e = model
             .get_embedding_batch(part.to_vec())
             .await
-            .unwrap_or_else(|_| vec![vec![0.0; 384]; part.len()]);
+            .unwrap_or_else(|_| vec![vec![0.0; logis_schema::embed_space::EMBED_DIM]; part.len()]);
         embs.extend(e);
     }
     groups
@@ -179,7 +179,7 @@ pub(crate) async fn resolve_title_values_weighted(
         Vec::new()
     } else {
         model.get_embedding_batch(label_texts.clone()).await
-            .unwrap_or_else(|_| vec![vec![0.0; 384]; label_texts.len()])
+            .unwrap_or_else(|_| vec![vec![0.0; logis_schema::embed_space::EMBED_DIM]; label_texts.len()])
     };
     let mut label_is_title: std::collections::HashMap<String, bool> =
         std::collections::HashMap::new();
@@ -227,7 +227,7 @@ pub(crate) async fn resolve_title_values_weighted(
     }
     if !headless.is_empty() {
         let he = model.get_embedding_batch(headless.clone()).await
-            .unwrap_or_else(|_| vec![vec![0.0; 384]; headless.len()]);
+            .unwrap_or_else(|_| vec![vec![0.0; logis_schema::embed_space::EMBED_DIM]; headless.len()]);
         let mut ts_all: Vec<f32> = Vec::with_capacity(headless.len());
         for i in 0..headless.len() {
             if he[i].iter().all(|&x| x == 0.0) {
@@ -458,7 +458,7 @@ pub async fn probe_trade_document(
         ));
     }
     let val_embs = model.get_embedding_batch(values.clone()).await
-        .unwrap_or_else(|_| vec![vec![0.0; 384]; values.len()]);
+        .unwrap_or_else(|_| vec![vec![0.0; logis_schema::embed_space::EMBED_DIM]; values.len()]);
     // ── ① 무역 서식 전문 + 커머스 페이지 타입을 한 판에 올립니다 ──
     let mut bias_defs: Vec<(String, String, String)> = Vec::new();
     for (code, title) in crate::logic::trade_title_pairs().iter() {
@@ -516,10 +516,10 @@ pub async fn probe_trade_document(
     let mut uniq_embs: Vec<Vec<f32>> = Vec::with_capacity(uniq.len());
     for part in uniq.chunks(200) {
         let e = model.get_embedding_batch(part.to_vec()).await
-            .unwrap_or_else(|_| vec![vec![0.0; 384]; part.len()]);
+            .unwrap_or_else(|_| vec![vec![0.0; logis_schema::embed_space::EMBED_DIM]; part.len()]);
         uniq_embs.extend(e);
     }
-    let zero_anchor = vec![0.0f32; 384];
+    let zero_anchor = vec![0.0f32; logis_schema::embed_space::EMBED_DIM];
     let emb_of = |p: &str| -> Vec<f32> {
         match uniq_index.get(p) {
             Some(&i) => uniq_embs[i].clone(),
@@ -1060,7 +1060,7 @@ fn party_section_evidence(
         }
     }
 
-    let zero: Vec<f32> = vec![0.0; 384];
+    let zero: Vec<f32> = vec![0.0; logis_schema::embed_space::EMBED_DIM];
     let mut verdicts: Vec<PartyRole> = Vec::with_capacity(sections.len());
     for (k, s) in sections.iter().enumerate() {
         let e = section_embs.get(sec_emb[k]).unwrap_or(&zero);
@@ -2271,12 +2271,12 @@ async fn extract_continuation_page(
     // 🌟 [LABEL SURFACE] 'measurement_cbm' 같은 식별자 라벨은 단어 표기로 펼쳐 임베딩합니다.
     let leaf_surfaces: Vec<String> = labels.iter().map(|l| crate::utils::ai_utils::label_embed_surface(l)).collect();
     let leaf_embs = model.get_embedding_batch(leaf_surfaces).await
-        .unwrap_or_else(|_| vec![vec![0.0; 384]; nl]);
+        .unwrap_or_else(|_| vec![vec![0.0; logis_schema::embed_space::EMBED_DIM]; nl]);
     let section_texts: Vec<String> = sections.iter()
         .map(|s| if s.is_empty() { " ".to_string() } else { s.clone() })
         .collect();
     let section_embs = model.get_embedding_batch(section_texts).await
-        .unwrap_or_else(|_| vec![vec![0.0; 384]; nl]);
+        .unwrap_or_else(|_| vec![vec![0.0; logis_schema::embed_space::EMBED_DIM]; nl]);
     let assigned = assign_continuation_pairs(
         &banks, &labels, &vals, &lines, &sections, &carried, &leaf_embs, &section_embs, &mut out, emit_term,
     );
@@ -3019,18 +3019,18 @@ pub async fn process_trading_task(
             if !vals.is_empty() {
                 // 🌟 [DUPLICATE EMBED FIX] 같은 배치를 두 번 부르던 중복 호출을 제거합니다.
                 let ve = model.get_embedding_batch(vals.clone()).await
-                    .unwrap_or_else(|_| vec![vec![0.0; 384]; vals.len()]);
+                    .unwrap_or_else(|_| vec![vec![0.0; logis_schema::embed_space::EMBED_DIM]; vals.len()]);
                 let (tb, tp) = crate::logic::trade_title_bank_defs("title");
                 let mut uq: Vec<String> = Vec::new();
                 for (_, _, p) in tb.iter().chain(tp.iter()) {
                     if !uq.iter().any(|e| e == p) { uq.push(p.clone()); }
                 }
                 let ue = model.get_embedding_batch(uq.clone()).await
-                    .unwrap_or_else(|_| vec![vec![0.0; 384]; uq.len()]);
+                    .unwrap_or_else(|_| vec![vec![0.0; logis_schema::embed_space::EMBED_DIM]; uq.len()]);
                 let te = |p: &str| -> Vec<f32> {
                     match uq.iter().position(|e| e == p) {
                         Some(i) => ue[i].clone(),
-                        None => vec![0.0f32; 384],
+                        None => vec![0.0f32; logis_schema::embed_space::EMBED_DIM],
                     }
                 };
                 let tbb: Vec<(String, String, Vec<f32>)> =
@@ -3148,7 +3148,7 @@ pub async fn process_trading_task(
                 )
                 .await;
                 let le = model.get_embedding_batch(labels.clone()).await
-                    .unwrap_or_else(|_| vec![vec![0.0; 384]; labels.len()]);
+                    .unwrap_or_else(|_| vec![vec![0.0; logis_schema::embed_space::EMBED_DIM]; labels.len()]);
                 for (i, l) in labels.iter().enumerate() {
                     let ss = crate::utils::ai_utils::max_pool_sim(&le[i], &sid[0]);
                     let rs = crate::utils::ai_utils::max_pool_sim(&le[i], &sid[1]);
@@ -3231,7 +3231,7 @@ pub async fn process_trading_task(
     emit_term(&format!("  🧱 [TRADE QUERY LINES] 판정 대상 라인 {}개", doc_lines.len()));
 
     let line_embs = model.get_embedding_batch(doc_lines.clone()).await
-        .unwrap_or_else(|_| vec![vec![0.0; 384]; doc_lines.len()]);
+        .unwrap_or_else(|_| vec![vec![0.0; logis_schema::embed_space::EMBED_DIM]; doc_lines.len()]);
 
     
     let (has_trade_marker, trade_markers) = trade_structural_evidence(&light_pug);
@@ -3278,11 +3278,11 @@ pub async fn process_trading_task(
         if !uniq_group_phrases.iter().any(|e| e == p) { uniq_group_phrases.push(p.clone()); }
     }
     let uniq_group_embs = model.get_embedding_batch(uniq_group_phrases.clone()).await
-        .unwrap_or_else(|_| vec![vec![0.0; 384]; uniq_group_phrases.len()]);
+        .unwrap_or_else(|_| vec![vec![0.0; logis_schema::embed_space::EMBED_DIM]; uniq_group_phrases.len()]);
     let group_phrase_emb = |p: &str| -> Vec<f32> {
         match uniq_group_phrases.iter().position(|e| e == p) {
             Some(i) => uniq_group_embs[i].clone(),
-            None => vec![0.0f32; 384],
+            None => vec![0.0f32; logis_schema::embed_space::EMBED_DIM],
         }
     };
 
@@ -3384,7 +3384,7 @@ pub async fn process_trading_task(
                 Vec::new()
             } else {
                 model.get_embedding_batch(label_texts.clone()).await
-                    .unwrap_or_else(|_| vec![vec![0.0; 384]; label_texts.len()])
+                    .unwrap_or_else(|_| vec![vec![0.0; logis_schema::embed_space::EMBED_DIM]; label_texts.len()])
             };
             let mut label_is_title: std::collections::HashMap<String, bool> =
                 std::collections::HashMap::new();
@@ -3436,7 +3436,7 @@ pub async fn process_trading_task(
                     value_texts.iter().take(8).collect::<Vec<_>>()
                 ));
                 let val_embs = model.get_embedding_batch(value_texts.clone()).await
-                    .unwrap_or_else(|_| vec![vec![0.0; 384]; value_texts.len()]);
+                    .unwrap_or_else(|_| vec![vec![0.0; logis_schema::embed_space::EMBED_DIM]; value_texts.len()]);
                 let (t_bias, t_prej) = crate::logic::trade_title_bank_defs("title");
                 emit_term(&format!(
                     "  📖 [TITLE BANK / ML] 서식 전문 {}구 · 교차 편견 {}구 — 12개 언어 전문을 합치고, 같은 전문을 공유하는 쌍둥이 코드(BC↔BK, CA↔COA, PHYTO↔PC, INS↔IP)에서 자기 전문이 자기 편견으로도 들어가 상쇄되던 결함을 함께 막았습니다.",
@@ -3447,11 +3447,11 @@ pub async fn process_trading_task(
                     if !uniq_t.iter().any(|e| e == p) { uniq_t.push(p.clone()); }
                 }
                 let uniq_t_embs = model.get_embedding_batch(uniq_t.clone()).await
-                    .unwrap_or_else(|_| vec![vec![0.0; 384]; uniq_t.len()]);
+                    .unwrap_or_else(|_| vec![vec![0.0; logis_schema::embed_space::EMBED_DIM]; uniq_t.len()]);
                 let t_emb = |p: &str| -> Vec<f32> {
                     match uniq_t.iter().position(|e| e == p) {
                         Some(i) => uniq_t_embs[i].clone(),
-                        None => vec![0.0f32; 384],
+                        None => vec![0.0f32; logis_schema::embed_space::EMBED_DIM],
                     }
                 };
                 let t_bias_bank: Vec<(String, String, Vec<f32>)> = t_bias.iter()
@@ -3613,11 +3613,11 @@ pub async fn process_trading_task(
         if !uniq_code_phrases.iter().any(|e| e == p) { uniq_code_phrases.push(p.clone()); }
     }
     let uniq_code_embs = model.get_embedding_batch(uniq_code_phrases.clone()).await
-        .unwrap_or_else(|_| vec![vec![0.0; 384]; uniq_code_phrases.len()]);
+        .unwrap_or_else(|_| vec![vec![0.0; logis_schema::embed_space::EMBED_DIM]; uniq_code_phrases.len()]);
     let code_phrase_emb = |p: &str| -> Vec<f32> {
         match uniq_code_phrases.iter().position(|e| e == p) {
             Some(i) => uniq_code_embs[i].clone(),
-            None => vec![0.0f32; 384],
+            None => vec![0.0f32; logis_schema::embed_space::EMBED_DIM],
         }
     };
 
@@ -3946,12 +3946,12 @@ pub async fn process_trading_task(
         // 🌟 [LABEL SURFACE] 'measurement_cbm' 같은 식별자 라벨은 단어 표기로 펼쳐 임베딩합니다.
         let leaf_surfaces: Vec<String> = unique_leaf.iter().map(|l| crate::utils::ai_utils::label_embed_surface(l)).collect();
         let leaf_embs = model.get_embedding_batch(leaf_surfaces).await
-            .unwrap_or_else(|_| vec![vec![0.0; 384]; unique_leaf.len()]);
+            .unwrap_or_else(|_| vec![vec![0.0; logis_schema::embed_space::EMBED_DIM]; unique_leaf.len()]);
         let section_texts: Vec<String> = unique_section.iter()
             .map(|s| if s.is_empty() { " ".to_string() } else { s.clone() })
             .collect();
         let section_embs = model.get_embedding_batch(section_texts.clone()).await
-            .unwrap_or_else(|_| vec![vec![0.0; 384]; section_texts.len()]);
+            .unwrap_or_else(|_| vec![vec![0.0; logis_schema::embed_space::EMBED_DIM]; section_texts.len()]);
 
         
         let mut phrase_single: Vec<String> = vec![String::new(); unique_labels.len()];
@@ -3998,11 +3998,11 @@ pub async fn process_trading_task(
                 if !uniq.iter().any(|e| e == p) { uniq.push(p.clone()); }
             }
             let uniq_embs = model.get_embedding_batch(uniq.clone()).await
-                .unwrap_or_else(|_| vec![vec![0.0; 384]; uniq.len()]);
+                .unwrap_or_else(|_| vec![vec![0.0; logis_schema::embed_space::EMBED_DIM]; uniq.len()]);
             let emb_of = |p: &str| -> Vec<f32> {
                 match uniq.iter().position(|e| e == p) {
                     Some(i) => uniq_embs[i].clone(),
-                    None => vec![0.0f32; 384],
+                    None => vec![0.0f32; logis_schema::embed_space::EMBED_DIM],
                 }
             };
             let self_embs: Vec<Vec<f32>> = self_phrases.iter().map(|p| emb_of(p)).collect();
@@ -4014,7 +4014,7 @@ pub async fn process_trading_task(
                 s.split_whitespace().collect::<Vec<_>>().join(" ").trim().to_lowercase()
             }).collect();
             let gate_embs = model.get_embedding_batch(gate_surface.clone()).await
-                .unwrap_or_else(|_| vec![vec![0.0; 384]; gate_surface.len()]);
+                .unwrap_or_else(|_| vec![vec![0.0; logis_schema::embed_space::EMBED_DIM]; gate_surface.len()]);
             let mut sc: Vec<f32> = vec![f32::MIN; unique_labels.len()];
             let mut rc: Vec<f32> = vec![f32::MIN; unique_labels.len()];
             for h in 0..unique_labels.len() {
@@ -4239,9 +4239,9 @@ pub async fn process_trading_task(
                 }
             }
             let re = model.get_embedding_batch(role_phrases.clone()).await
-                .unwrap_or_else(|_| vec![vec![0.0; 384]; role_phrases.len()]);
+                .unwrap_or_else(|_| vec![vec![0.0; logis_schema::embed_space::EMBED_DIM]; role_phrases.len()]);
             let me = model.get_embedding_batch(main_phrases.clone()).await
-                .unwrap_or_else(|_| vec![vec![0.0; 384]; main_phrases.len()]);
+                .unwrap_or_else(|_| vec![vec![0.0; logis_schema::embed_space::EMBED_DIM]; main_phrases.len()]);
             let ready = !re.is_empty() && !me.is_empty();
             emit_term(&format!(
                 "  🧑‍💼 [ROLE PARTY ANCHOR] 역할 당사자 구 {}개 | 주요 당사자 구 {}개 준비 (활성: {})",
@@ -4771,7 +4771,7 @@ pub async fn process_trading_task(
             emit_term("  ⚪ [PRESENCE GATE] 증거 라인 또는 라벨 뱅크가 없어 전 필드를 존재로 간주합니다. (fail-open)");
         } else {
             let ev_embs = model.get_embedding_batch(evidence.clone()).await
-                .unwrap_or_else(|_| vec![vec![0.0; 384]; evidence.len()]);
+                .unwrap_or_else(|_| vec![vec![0.0; logis_schema::embed_space::EMBED_DIM]; evidence.len()]);
 
             let mut bias_bank: Vec<(String, String, Vec<f32>)> = Vec::new();
             for f in 0..t_field_names.len() {
@@ -4978,7 +4978,7 @@ pub async fn process_trading_task(
     }
 
     pending_cats.sort_by_key(|(cat, fields, absent, _)| {
-        let weight = crate::models::siglip2::vision_crop::crop_lpt_category_weight(
+        let weight = crate::models::doc_vision::vision_crop::crop_lpt_category_weight(
             cat,
             crate::logic::TRADE_ARRAY_CATEGORIES,
         );
@@ -5358,7 +5358,7 @@ pub async fn process_trading_task(
 
     let text_to_embed = extracted_data.get("text").and_then(|v| v.as_str()).map(|s| s.to_string()).unwrap_or_default();
     let item_digest = crate::utils::hash::digest(&text_to_embed);
-    let item_vector = model.get_embedding(text_to_embed.clone()).await.unwrap_or(vec![0.0; 384]);
+    let item_vector = model.get_embedding(text_to_embed.clone()).await.unwrap_or(vec![0.0; logis_schema::embed_space::EMBED_DIM]);
 
     let (cc_val, bcc, ref_val) = crate::parsing::trading_envelope(
         &team_id,
@@ -5413,7 +5413,7 @@ pub async fn process_trading_task(
             obj.insert("masked_text".to_string(), json!(carried_text.clone()));
         }
         let carried_digest = crate::utils::hash::digest(&carried_text);
-        let carried_vector = model.get_embedding(carried_text).await.unwrap_or(vec![0.0; 384]);
+        let carried_vector = model.get_embedding(carried_text).await.unwrap_or(vec![0.0; logis_schema::embed_space::EMBED_DIM]);
         (carried_digest, carried_vector)
     };
 
@@ -5593,7 +5593,7 @@ pub async fn process_trading_task(
                 let merged_vector = if is_placeholder {
                     None
                 } else {
-                    Some(model.get_embedding(merged_text.clone()).await.unwrap_or(vec![0.0; 384]))
+                    Some(model.get_embedding(merged_text.clone()).await.unwrap_or(vec![0.0; logis_schema::embed_space::EMBED_DIM]))
                 };
                 foreign_data.as_object_mut().unwrap().insert("text".to_string(), json!(merged_text.clone()));
                 foreign_data.as_object_mut().unwrap().insert("masked_text".to_string(), json!(merged_text));
@@ -5979,7 +5979,7 @@ mod continuation_tests {
         use crate::models::embedding::{forward_mode, EmbeddingModel};
         let model_dir = std::env::var("LOGIS_EMBED_MODEL_DIR")
             .map(std::path::PathBuf::from)
-            .unwrap_or_else(|_| crate::utils::get_app_dir().join("models").join("granite-embedding-97m-multilingual-r2"));
+            .unwrap_or_else(|_| crate::utils::get_app_dir().join("models").join(logis_schema::embed_space::EMBED_MODEL_DIR_NAME));
         let device = candle_core::Device::new_cuda(0).unwrap_or(candle_core::Device::Cpu);
         let m = EmbeddingModel::new_with_device_and_mode(&model_dir, &device, forward_mode()).expect("모델 적재");
         let embed = |texts: &[String]| -> Vec<Vec<f32>> { m.embed_many(texts, &m.batch_opts()).expect("embed_many") };

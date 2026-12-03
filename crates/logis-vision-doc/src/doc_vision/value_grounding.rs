@@ -1,4 +1,4 @@
-use crate::siglip2::legibility::LegibilityMap;
+use crate::doc_vision::legibility::LegibilityMap;
 use logis_pug::utils::ai_utils::gumbel_expected_z;
 
 /// [SOURCE BLANK SURGE] 출처 여백 비율 띠의 위쪽 경계: 평균 + 이 값 × σ (verify_claims_v2 설명의 실측으로 정함).
@@ -69,15 +69,15 @@ pub fn verify_claims<F>(
     grid_cols: usize,
     orig_w: u32,
     orig_h: u32,
-    legibility: &crate::siglip2::legibility::LegibilityMap,
+    legibility: &crate::doc_vision::legibility::LegibilityMap,
     encode_batch_fn: F,
     emit: &dyn Fn(&str),
 ) -> Vec<GroundingVerdict>
 where
     F: FnOnce(&[String]) -> Vec<Vec<f32>>,
 {
-    use crate::siglip2::legibility::PatchLegibility;
-    use crate::siglip2::vision_encoder::PatchPhraseDots;
+    use crate::doc_vision::legibility::PatchLegibility;
+    use crate::doc_vision::vision_encoder::PatchPhraseDots;
 
     let n = patch_embs.len();
     let mut out: Vec<GroundingVerdict> = Vec::with_capacity(claims.len());

@@ -195,8 +195,8 @@ pub fn trade_resolve_condition_operator(field: &str, chunk: &str) -> String {
 }
 
 pub fn cross_field_duplicate_groups(
-    claims: &[crate::models::siglip2::value_grounding::GroundingClaim],
-    verdicts: &[crate::models::siglip2::value_grounding::GroundingVerdict],
+    claims: &[crate::models::doc_vision::value_grounding::GroundingClaim],
+    verdicts: &[crate::models::doc_vision::value_grounding::GroundingVerdict],
 ) -> Vec<(String, Vec<(String, String, String)>)> {
     use crate::utils::ai_utils::FieldFormat;
     let mut groups: Vec<(String, Vec<(String, String, String)>)> = Vec::new();
@@ -259,8 +259,8 @@ pub fn resolve_cross_field_duplicates(
     doc_lang: &str,
     bank_type: &str,
     emit: &dyn Fn(&str),
-) -> Vec<crate::models::siglip2::value_grounding::GroundingVerdict> {
-    let mut out: Vec<crate::models::siglip2::value_grounding::GroundingVerdict> = Vec::new();
+) -> Vec<crate::models::doc_vision::value_grounding::GroundingVerdict> {
+    let mut out: Vec<crate::models::doc_vision::value_grounding::GroundingVerdict> = Vec::new();
     for (value, owners) in groups.iter() {
         let q = match lookup.get(value) {
             Some(v) => v,
@@ -311,7 +311,7 @@ pub fn resolve_cross_field_duplicates(
                     "    🧭 [VALUE OWNER] \"{}\" | {}.{} (중립점수 {:+.4}, 라벨 {}구) 가 {}.{} (중립점수 {:+.4}, 라벨 {}구) 를 pooled σ 한 칸 이상 앞섭니다. 인쇄된 한 자리는 라벨을 하나만 가지므로 후자의 값을 폐기합니다. 원시 Max-Pool 은 라벨 구가 많은 축이 구조적으로 이기므로 표본 수 기대 최댓값을 차감한 뒤 비교합니다.",
                     l_raw, w_cat, w_field, w_z, w_cnt, l_cat, l_field, l_z, l_cnt
                 ));
-                out.push(crate::models::siglip2::value_grounding::GroundingVerdict {
+                out.push(crate::models::doc_vision::value_grounding::GroundingVerdict {
                     category: l_cat.clone(),
                     field: l_field.clone(),
                     value: l_raw.clone(),
@@ -320,7 +320,7 @@ pub fn resolve_cross_field_duplicates(
                     top_patch: 0,
                     top_legible: true,
                     accepted: false,
-                    gate: crate::models::siglip2::value_grounding::VerdictGate::Prejudice,
+                    gate: crate::models::doc_vision::value_grounding::VerdictGate::Prejudice,
                     reason: "필드 소유권 경쟁 패배 (다른 축이 같은 값을 더 잘 설명함)".to_string(),
                 });
             } else {
@@ -2627,12 +2627,12 @@ pub fn record_claim_violations(
 ///   접지 검증은 반드시 '값 ↔ 그 값을 주장한 픽셀 영역' 쌍이 있어야 성립하므로
 ///   주장 시점에 붙잡아 둡니다.
 pub fn record_grounding_claims(
-    out: &mut Vec<crate::models::siglip2::value_grounding::GroundingClaim>,
+    out: &mut Vec<crate::models::doc_vision::value_grounding::GroundingClaim>,
     category: &str,
     incoming: &Value,
     bbox: (u32, u32, u32, u32),
 ) {
-    use crate::models::siglip2::value_grounding::GroundingClaim;
+    use crate::models::doc_vision::value_grounding::GroundingClaim;
 
     fn push_obj(
         out: &mut Vec<GroundingClaim>,
@@ -2702,7 +2702,7 @@ pub fn record_grounding_claims(
 ///   "이미 채워진 스칼라" 로 오인될 여지가 없어야 하므로 키 자체를 제거합니다.
 pub fn apply_grounding_verdicts(
     merged: &mut serde_json::Map<String, Value>,
-    verdicts: &[crate::models::siglip2::value_grounding::GroundingVerdict],
+    verdicts: &[crate::models::doc_vision::value_grounding::GroundingVerdict],
     emit: &dyn Fn(&str),
 ) {
     // 🌟 [SDS / V-1] 분모를 먼저 세웁니다.
@@ -2740,13 +2740,13 @@ pub fn apply_grounding_verdicts(
         for v in verdicts.iter() {
             crate::utils::score_dynamics::record_field_seen(&v.field);
             seen += 1;
-            if v.gate == crate::models::siglip2::value_grounding::VerdictGate::Held {
+            if v.gate == crate::models::doc_vision::value_grounding::VerdictGate::Held {
                 held += 1;
                 continue;
             }
             if !v.accepted {
                 let kind = match v.gate {
-                    crate::models::siglip2::value_grounding::VerdictGate::Prejudice =>
+                    crate::models::doc_vision::value_grounding::VerdictGate::Prejudice =>
                         crate::utils::score_dynamics::GateKind::Prejudice,
                     _ => crate::utils::score_dynamics::GateKind::Format,
                 };
@@ -2778,7 +2778,7 @@ pub fn apply_grounding_verdicts(
             ));
         }
     }
-    let rejected: Vec<&crate::models::siglip2::value_grounding::GroundingVerdict> =
+    let rejected: Vec<&crate::models::doc_vision::value_grounding::GroundingVerdict> =
         verdicts.iter().filter(|v| !v.accepted).collect();
     if rejected.is_empty() {
         emit("  ✅ [GROUNDING APPLY] 폐기 대상이 없습니다. 전 값이 이미지에 접지되어 있습니다.");
@@ -3670,9 +3670,9 @@ mod purge_timing_tests {
     }
 
     #[test]
-    #[ignore = "timing: 87축 · 약 2.4천 구 · 384차원 라벨 뱅크의 정화 비용"]
+    #[ignore = "timing: 87축 · 약 2.4천 구 · 768차원 라벨 뱅크의 정화 비용"]
     fn purge_timing_at_label_bank_scale() {
-        const DIM: usize = 384;
+        const DIM: usize = logis_schema::embed_space::EMBED_DIM;
         let mut banks: Vec<(String, Vec<Vec<f32>>, Vec<f32>)> = Vec::new();
         let mut total = 0usize;
         for f in 0..87usize {

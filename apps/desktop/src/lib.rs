@@ -562,15 +562,16 @@ async fn check_model_status_body() -> Result<serde_json::Value, String> {
     
     let qwen3_dir = base_path.join("Qwen3-0.6B-Instruct-gguf");
     let qwen3_5_dir = base_path.join("Qwen3.5-2B-Instruct-gguf");
-    let embed_dir = base_path.join("granite-embedding-97m-multilingual-r2");
+    let embed_dir = base_path.join(logis_app::models::embedding::EMBED_MODEL_DIR_NAME);
 
-    let siglip2_dir = base_path.join("siglip2-so400m-patch16-naflex");
+    let embed_ready = has_valid_model(&embed_dir)
+        && embed_dir.join("config.json").exists()
+        && embed_dir.join("tokenizer.json").exists();
 
     let mut status_map = serde_json::Map::new();
     status_map.insert("Qwen3".to_string(), serde_json::json!(has_valid_model(&qwen3_dir)));
     status_map.insert("Qwen3.5".to_string(), serde_json::json!(has_valid_model(&qwen3_5_dir)));
-    status_map.insert("Embedding".to_string(), serde_json::json!(has_valid_model(&embed_dir)));
-    status_map.insert("SigLIP2".to_string(), serde_json::json!(has_valid_model(&siglip2_dir)));
+    status_map.insert("Embedding".to_string(), serde_json::json!(embed_ready));
 
     // 🌟 [STANZA] 변환본이 있는 12개 언어 (stanza-onnx-export format 2). vocab.json 과 그 파일 목록이 모두 있어야 설치로 봅니다.
     for (lang, code) in crate::stanza::UI_LANGS.iter() {

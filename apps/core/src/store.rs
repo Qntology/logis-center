@@ -842,7 +842,7 @@ impl VectorStore {
     //  → LanceDB 는 '벡터 + FTS + 스코프 프리필터' 만 담당하고,
     //    도메인 조건(가격/수량/송장번호/상태...)은 Dexie 가 data.* 인덱스로 처리합니다.
     //  → 도메인 필드가 늘어나도 이 스키마는 영원히 그대로입니다. (Rust 재빌드 불필요)
-    pub const SCHEMA_VERSION: &'static str = "v5:vision-vector";
+    pub const SCHEMA_VERSION: &'static str = "v6:gemma2-768";
 
     pub async fn init_all_tables(&self) -> Result<()> {
         // 🌟 [TABLE COLLAPSE] sales / tracking / event 물리 테이블을 폐기합니다.
@@ -882,12 +882,12 @@ impl VectorStore {
             Field::new("created_at", DataType::Int64, false),
             Field::new("updated_at", DataType::Int64, false),
             // ── 검색 부품 : LanceDB 전용. 도메인 컬럼이 아님 ──
-            Field::new("vector", DataType::FixedSizeList(Arc::new(item_field), 384), true),
-            // 🌟 [비전 벡터] SigLIP2 풀링 벡터 (1152차원).
+            Field::new("vector", DataType::FixedSizeList(Arc::new(item_field), logis_schema::embed_space::EMBED_DIM as i32), true),
+            // 🌟 [비전 벡터] DocVision (Slot V / unified 768d) 풀링 벡터.
             //    이미지 추출 문서에만 실제 값이 들어가고,
             //    텍스트 전용 문서는 0 벡터입니다.
             //    컬럼 순서: 12=vector, 13=vision_vec, 14=text, 15=masked_text, 16=schema_v4
-            Field::new("vision_vec", DataType::FixedSizeList(Arc::new(vision_field), 1152), true),
+            Field::new("vision_vec", DataType::FixedSizeList(Arc::new(vision_field), logis_schema::embed_space::VISION_EMBED_DIM as i32), true),
             Field::new("text", DataType::Utf8, false),
             Field::new("masked_text", DataType::Utf8, true),
             // ── 스키마 세대 각인 : 세대가 바뀌면 전량 재생성 ──
@@ -904,6 +904,14 @@ impl VectorStore {
                         let current_schema = table.schema().await.unwrap_or_else(|_| Arc::new(Schema::new(Vec::<Field>::new())));
                         let is_v4 = current_schema.field_with_name("schema_v4").is_ok();
                         let has_vision_vec = current_schema.field_with_name("vision_vec").is_ok();
+                        let vector_dim_ok = matches!(
+                            current_schema.field_with_name("vector").map(|f| f.data_type()),
+                            Ok(DataType::FixedSizeList(_, n)) if *n == logis_schema::embed_space::EMBED_DIM as i32
+                        );
+                        let vision_dim_ok = matches!(
+                            current_schema.field_with_name("vision_vec").map(|f| f.data_type()),
+                            Ok(DataType::FixedSizeList(_, n)) if *n == logis_schema::embed_space::VISION_EMBED_DIM as i32
+                        );
 
                         let mut version_ok = true;
                         if is_v4 {
@@ -930,8 +938,8 @@ impl VectorStore {
                             || current_schema.field_with_name("amount").is_ok()
                             || current_schema.field_with_name("is_masked").is_ok();
 
-                        if !is_v4 || !has_vision_vec || has_legacy_domain || !version_ok {
-                            println!("[Store] Schema generation mismatch for {} (v4: {}, legacy_domain: {}). Recreating...", name, is_v4, has_legacy_domain);
+                        if !is_v4 || !has_vision_vec || !vector_dim_ok || !vision_dim_ok || has_legacy_domain || !version_ok {
+                            println!("[Store] Schema generation mismatch for {} (v4: {}, vec_ok: {}, vis_ok: {}, legacy_domain: {}). Recreating...", name, is_v4, vector_dim_ok, vision_dim_ok, has_legacy_domain);
                             let _ = self.conn.drop_table(name, &[]).await;
                             let _ = std::fs::remove_dir_all(format!("{}/{}.lance", uri, name));
                         } else {
@@ -1234,7 +1242,7 @@ impl VectorStore {
         };
         for b in batches {
             if b.num_rows() == 0 { continue; }
-            // 컬럼 순서: 9 = data, 12 = vector(384), 13 = vision_vec(1152)
+            // 컬럼 순서: 9 = data, 12 = vector(768), 13 = vision_vec(768)
             // 🌟 [EMBED SPACE] 텍스트 벡터는 저장 행이 embed=1 일 때만 승계합니다. 실벡터를 쓰는 행은 언제나
             //    embed=1 로 기록되므로, embed=0 인데 벡터가 남은 행은 migrate_embedding_space 가 대기열로 돌린
             //    예전 공간 벡터입니다. 그 벡터를 승계하면 동기화 한 번에 embed=1 로 되살아나 재색인에서 빠집니다.
@@ -1247,8 +1255,8 @@ impl VectorStore {
                     let s = d.value(0);
                     s.contains("\"embed\":1") || s.contains("\"embed\":true")
                 });
-            let text_vec = if embedded { read_fsl(&b, 12, 384) } else { None };
-            return (text_vec, read_fsl(&b, 13, 1152));
+            let text_vec = if embedded { read_fsl(&b, 12, logis_schema::embed_space::EMBED_DIM) } else { None };
+            return (text_vec, read_fsl(&b, 13, logis_schema::embed_space::VISION_EMBED_DIM));
         }
         (None, None)
     }
@@ -1319,9 +1327,9 @@ impl VectorStore {
         //   어느 쪽이든 '0 으로 지우기' 가 정답인 경우는 없습니다.
         let (stored_vec, stored_vision) = self.read_existing_vectors(target, &final_id).await;
         let vector_gain = stored_vec.is_none()
-            && vector.as_ref().map_or(false, |v| v.len() == 384 && v.iter().any(|&x| x != 0.0));
+            && vector.as_ref().map_or(false, |v| v.len() == logis_schema::embed_space::EMBED_DIM && v.iter().any(|&x| x != 0.0));
         let vision_gain = stored_vision.is_none()
-            && vision_vec.as_ref().map_or(false, |v| v.len() == 1152 && v.iter().any(|&x| x != 0.0));
+            && vision_vec.as_ref().map_or(false, |v| v.len() == logis_schema::embed_space::VISION_EMBED_DIM && v.iter().any(|&x| x != 0.0));
         let vector = vector.filter(|v| !v.is_empty()).or(stored_vec);
         let vision_vec = vision_vec.filter(|v| !v.is_empty()).or(stored_vision);
         // 🌟 [SKIP GUARD v2] digest 는 이제 물리 컬럼이 아니라 data.digest 입니다.
@@ -1446,11 +1454,11 @@ impl VectorStore {
 
         let has_real_vision = vision_vec
             .as_ref()
-            .map(|v| v.len() == 1152 && v.iter().any(|&x| x != 0.0))
+            .map(|v| v.len() == logis_schema::embed_space::VISION_EMBED_DIM && v.iter().any(|&x| x != 0.0))
             .unwrap_or(false);
         let has_real_vector = vector
             .as_ref()
-            .map(|v| v.len() == 384 && v.iter().any(|&x| x != 0.0))
+            .map(|v| v.len() == logis_schema::embed_space::EMBED_DIM && v.iter().any(|&x| x != 0.0))
             .unwrap_or(false);
         let presence_id = final_id.clone();
 
@@ -1562,19 +1570,19 @@ impl VectorStore {
         let schema = table.schema().await?;
 
         let safe_vector = match vector {
-            Some(v) if v.len() == 384 => v,
-            _ => vec![0.0; 384],
+            Some(v) if v.len() == logis_schema::embed_space::EMBED_DIM => v,
+            _ => vec![0.0; logis_schema::embed_space::EMBED_DIM],
         };
         let values_builder = Float32Array::from(safe_vector);
         let list_field = Field::new("item", DataType::Float32, true);
-        let list_array = FixedSizeListArray::try_new(Arc::new(list_field), 384, Arc::new(values_builder), None)?;
+        let list_array = FixedSizeListArray::try_new(Arc::new(list_field), logis_schema::embed_space::EMBED_DIM as i32, Arc::new(values_builder), None)?;
         let safe_vision_vec = match vision_vec {
-            Some(v) if v.len() == 1152 => v,
-            _ => vec![0.0; 1152],
+            Some(v) if v.len() == logis_schema::embed_space::VISION_EMBED_DIM => v,
+            _ => vec![0.0; logis_schema::embed_space::VISION_EMBED_DIM],
         };
         let vision_values_builder = Float32Array::from(safe_vision_vec);
         let vision_list_field = Field::new("item", DataType::Float32, true);
-        let vision_list_array = FixedSizeListArray::try_new(Arc::new(vision_list_field), 1152, Arc::new(vision_values_builder), None)?;
+        let vision_list_array = FixedSizeListArray::try_new(Arc::new(vision_list_field), logis_schema::embed_space::VISION_EMBED_DIM as i32, Arc::new(vision_values_builder), None)?;
         let batch = RecordBatch::try_new(schema.clone(), vec![
             Arc::new(StringArray::from(vec![final_id])),
             Arc::new(StringArray::from(vec![type_])),
@@ -1936,11 +1944,12 @@ impl VectorStore {
          }
         if let Some(ref vvec) = vision_query_vec {
             let is_empty_vvec = vvec.iter().all(|&x| x == 0.0);
-            let dim_ok = vvec.len() == 1152;
+            let dim_ok = vvec.len() == logis_schema::embed_space::VISION_EMBED_DIM;
             if !dim_ok {
                 println!(
-                    "[STORE] ⚠️ Vision query vector dim {} != 1152. Vision track skipped.",
-                    vvec.len()
+                    "[STORE] ⚠️ Vision query vector dim {} != {}. Vision track skipped.",
+                    vvec.len(),
+                    logis_schema::embed_space::VISION_EMBED_DIM
                 );
             }
             if !is_empty_vvec && dim_ok {
@@ -2203,8 +2212,12 @@ impl VectorStore {
                     let has_vector = current_schema.field_with_name("vector").is_ok();
                     let has_property = current_schema.field_with_name("property").is_ok();
                     let has_recipe_v3 = current_schema.field_with_name("embed_recipe_v3").is_ok();
-                    if !has_chunk_id || !has_vector || !has_property || !has_recipe_v3 {
-                        println!("[Store] item_chunks schema mismatch. Dropping for recreation.");
+                    let vector_dim_ok = matches!(
+                        current_schema.field_with_name("vector").map(|f| f.data_type()),
+                        Ok(DataType::FixedSizeList(_, n)) if *n == logis_schema::embed_space::EMBED_DIM as i32
+                    );
+                    if !has_chunk_id || !has_vector || !has_property || !has_recipe_v3 || !vector_dim_ok {
+                        println!("[Store] item_chunks schema mismatch (vec_ok: {}). Dropping for recreation.", vector_dim_ok);
                         let _ = self.conn.drop_table("item_chunks", &[]).await;
                         let _ = std::fs::remove_dir_all(format!("{}/item_chunks.lance", uri));
                     } else {
@@ -2233,9 +2246,9 @@ impl VectorStore {
                 Field::new("property_format", DataType::Utf8, false),
                 Field::new("value_part", DataType::Utf8, true),
 
-                // 임베딩 (granite-embedding-97m-multilingual-r2 = 384차원)
+                // 임베딩 (embeddinggemma-2 = 768차원)
                 Field::new("vector", DataType::FixedSizeList(
-                    Arc::new(Field::new("item", DataType::Float32, true)), 384
+                    Arc::new(Field::new("item", DataType::Float32, true)), logis_schema::embed_space::EMBED_DIM as i32
                 ), true),
 
                 // 메타데이터
@@ -2279,7 +2292,7 @@ impl VectorStore {
         let table = self.conn.open_table("item_chunks").execute().await?;
         let _ = table.delete(&format!("chunk_id = '{}'", chunk_id)).await;
         let safe_vector = match vector {
-            Some(v) if v.len() == 384 => {
+            Some(v) if v.len() == logis_schema::embed_space::EMBED_DIM => {
                 let norm: f32 = v.iter().map(|x| x * x).sum::<f32>().sqrt();
                 if norm > 0.0 {
                     v.iter().map(|x| x / norm).collect::<Vec<f32>>()
@@ -2287,14 +2300,14 @@ impl VectorStore {
                     v
                 }
             },
-            _ => vec![0.0; 384],
+            _ => vec![0.0; logis_schema::embed_space::EMBED_DIM],
         };
         let now = chrono::Utc::now().timestamp_millis();
 
         let values_builder = Float32Array::from(safe_vector);
         let list_field = Field::new("item", DataType::Float32, true);
         let list_array = FixedSizeListArray::try_new(
-            Arc::new(list_field), 384, Arc::new(values_builder), None
+            Arc::new(list_field), logis_schema::embed_space::EMBED_DIM as i32, Arc::new(values_builder), None
         )?;
 
         let schema = table.schema().await?;
@@ -2352,7 +2365,7 @@ impl VectorStore {
         let mut properties = Vec::with_capacity(n);
         let mut property_formats = Vec::with_capacity(n);
         let mut value_parts = Vec::with_capacity(n);
-        let mut flat_vecs = Vec::with_capacity(n * 384);
+        let mut flat_vecs = Vec::with_capacity(n * logis_schema::embed_space::EMBED_DIM);
         let mut ccs = Vec::with_capacity(n);
         let mut bccs = Vec::with_capacity(n);
         let mut refs = Vec::with_capacity(n);
@@ -2369,7 +2382,7 @@ impl VectorStore {
             property_formats.push(row.property_format.as_str());
             value_parts.push(row.value_part.as_str());
             match &row.vector {
-                Some(v) if v.len() == 384 => {
+                Some(v) if v.len() == logis_schema::embed_space::EMBED_DIM => {
                     let norm: f32 = v.iter().map(|x| x * x).sum::<f32>().sqrt();
                     if norm > 0.0 {
                         flat_vecs.extend(v.iter().map(|x| x / norm));
@@ -2377,7 +2390,7 @@ impl VectorStore {
                         flat_vecs.extend_from_slice(v);
                     }
                 }
-                _ => flat_vecs.extend(std::iter::repeat_n(0.0f32, 384)),
+                _ => flat_vecs.extend(std::iter::repeat_n(0.0f32, logis_schema::embed_space::EMBED_DIM)),
             }
             ccs.push(row.cc.as_deref().unwrap_or(""));
             bccs.push(row.bcc.as_deref().unwrap_or(""));
@@ -2391,7 +2404,7 @@ impl VectorStore {
         let list_field = Field::new("item", DataType::Float32, true);
         let list_array = FixedSizeListArray::try_new(
             Arc::new(list_field),
-            384,
+            logis_schema::embed_space::EMBED_DIM as i32,
             Arc::new(values_builder),
             None,
         )?;
@@ -2739,8 +2752,8 @@ mod embed_space_tests {
     }
 
     fn unit(i: usize) -> Vec<f32> {
-        let mut v = vec![0.0f32; 384];
-        v[i % 384] = 1.0;
+        let mut v = vec![0.0f32; logis_schema::embed_space::EMBED_DIM];
+        v[i % logis_schema::embed_space::EMBED_DIM] = 1.0;
         v
     }
 
@@ -2832,6 +2845,56 @@ mod embed_space_tests {
         let moved = store.migrate_embedding_space().await.unwrap();
         assert_eq!(moved.map(|m| (m.0, m.2)), Some(("legacy".to_string(), 2)), "a1 · a4 가 임베딩된 행입니다");
         assert_eq!(embed_flag(&store, "a4").await, Some(0));
+        drop(store);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn width_migration_recreates_384d_tables_to_768d() {
+        let dir = temp_db("width-migration");
+        let store = VectorStore::new(dir.to_str().unwrap()).await.unwrap();
+        let legacy_items = Arc::new(Schema::new(vec![
+            Field::new("id", DataType::Utf8, false),
+            Field::new("vector", DataType::FixedSizeList(Arc::new(Field::new("item", DataType::Float32, true)), 384), true),
+            Field::new("vision_vec", DataType::FixedSizeList(Arc::new(Field::new("item", DataType::Float32, true)), 1152), true),
+            Field::new("schema_v4", DataType::Utf8, true),
+        ]));
+        store.conn.create_empty_table("items", legacy_items).execute().await.unwrap();
+        let legacy_chunks = Arc::new(Schema::new(vec![
+            Field::new("chunk_id", DataType::Utf8, false),
+            Field::new("vector", DataType::FixedSizeList(Arc::new(Field::new("item", DataType::Float32, true)), 384), true),
+            Field::new("property", DataType::Utf8, false),
+            Field::new("embed_recipe_v3", DataType::Utf8, true),
+        ]));
+        store.conn.create_empty_table("item_chunks", legacy_chunks).execute().await.unwrap();
+
+        store.init_all_tables().await.unwrap();
+        store.init_chunks_table().await.unwrap();
+
+        let items_schema = store.conn.open_table("items").execute().await.unwrap().schema().await.unwrap();
+        assert!(matches!(
+            items_schema.field_with_name("vector").unwrap().data_type(),
+            DataType::FixedSizeList(_, n) if *n == logis_schema::embed_space::EMBED_DIM as i32
+        ));
+        assert!(matches!(
+            items_schema.field_with_name("vision_vec").unwrap().data_type(),
+            DataType::FixedSizeList(_, n) if *n == logis_schema::embed_space::VISION_EMBED_DIM as i32
+        ));
+        let chunks_schema = store.conn.open_table("item_chunks").execute().await.unwrap().schema().await.unwrap();
+        assert!(matches!(
+            chunks_schema.field_with_name("vector").unwrap().data_type(),
+            DataType::FixedSizeList(_, n) if *n == logis_schema::embed_space::EMBED_DIM as i32
+        ));
+
+        store
+            .upsert_item("items", "m1", "goods", json!({ "id": "m1", "type": "goods", "title": "migrated", "mode": "commerce" }), Some(unit(0)), Some(unit(1)), None, None, None, None, None, None)
+            .await
+            .unwrap();
+        store
+            .upsert_chunk("m1_0", "m1", "goods", "migrated chunk", "title", "Text", "migrated", Some(unit(2)), None, None, None, None)
+            .await
+            .unwrap();
+        assert_eq!(store.count_chunks_by_item("m1").await.unwrap(), 1);
         drop(store);
         let _ = std::fs::remove_dir_all(&dir);
     }

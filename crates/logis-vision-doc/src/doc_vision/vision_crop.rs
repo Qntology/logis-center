@@ -1,6 +1,6 @@
 use image::DynamicImage;
 
-use super::preprocessor::patch_index_to_bbox;
+use super::patch_index_to_bbox;
 use super::vision_encoder::{CategoryHeatmap, PatchGrid};
 use logis_pug::utils::ai_utils::exclusive_assign_by_score;
 
@@ -617,7 +617,7 @@ fn presence_gate(
     heatmaps: &[CategoryHeatmap],
     n: usize,
     identity_category: &str,
-    legibility: &crate::siglip2::legibility::LegibilityMap,
+    legibility: &crate::doc_vision::legibility::LegibilityMap,
     emit: &dyn Fn(&str),
 ) -> (std::collections::HashSet<String>, Vec<Option<usize>>) {
     use std::collections::{HashMap, HashSet};
@@ -705,7 +705,7 @@ fn ensure_identity_band_crop(
     content: &[f32],
     content_gate: f32,
     grid: &PatchGrid,
-    legibility: &crate::siglip2::legibility::LegibilityMap,
+    legibility: &crate::doc_vision::legibility::LegibilityMap,
     identity_category: &str,
     identity_field: &str,
     emit: &dyn Fn(&str),
@@ -840,7 +840,7 @@ fn rescue_uncovered_cells(
     content: &[f32],
     content_gate: f32,
     grid: &PatchGrid,
-    legibility: &crate::siglip2::legibility::LegibilityMap,
+    legibility: &crate::doc_vision::legibility::LegibilityMap,
     area_cap: usize,
     emit: &dyn Fn(&str),
 ) {
@@ -1189,7 +1189,7 @@ pub fn split_coverage_floor(band: Option<(f32, f32, u64)>) -> f32 {
 pub fn plan_crops(
     heatmaps: &[CategoryHeatmap],
     grid: &PatchGrid,
-    legibility: &crate::siglip2::legibility::LegibilityMap,
+    legibility: &crate::doc_vision::legibility::LegibilityMap,
     table_categories: &[&str],
     identity_category: &str,
     identity_field: &str,
@@ -2343,7 +2343,7 @@ pub fn audit_crops(
     plans: &mut Vec<CropPlan>,
     heatmaps: &[CategoryHeatmap],
     grid: &PatchGrid,
-    legibility: &crate::siglip2::legibility::LegibilityMap,
+    legibility: &crate::doc_vision::legibility::LegibilityMap,
     emit: &dyn Fn(&str),
 ) {
     use logis_pug::utils::ai_utils::gumbel_expected_z;
@@ -2875,7 +2875,7 @@ pub fn decide_tile_count(
     plan: &CropPlan,
     heatmaps: &[CategoryHeatmap],
     grid: &PatchGrid,
-    legibility: &crate::siglip2::legibility::LegibilityMap,
+    legibility: &crate::doc_vision::legibility::LegibilityMap,
     table_categories: &[&str],
     emit: &dyn Fn(&str),
 ) -> (usize, String) {

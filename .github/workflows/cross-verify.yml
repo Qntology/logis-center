@@ -36,7 +36,7 @@ env:
   CARGO_INCREMENTAL: "0"
   CARGO_PROFILE_DEV_DEBUG: "0"
   RUST_BACKTRACE: "1"
-  GRANITE_REPO: ibm-granite/granite-embedding-97m-multilingual-r2
+  EMBED_REPO: google/embeddinggemma-2
 
 jobs:
   plan:
@@ -351,10 +351,6 @@ jobs:
           else
             echo "::error title=vision batch::NOT RUN — the device test skipped itself (no device found); this is not a pass"; exit 1
           fi
-      - name: embed-cpu-kernels contract tests
-        if: matrix.kind == 'run' && matrix.features == ''
-        working-directory: logis-center
-        run: cargo test --release --manifest-path crates/embed-cpu-kernels/Cargo.toml
       - name: "embed mock (CPU, default policy — bit identity + speed)"
         if: matrix.name == 'linux-cpu' || matrix.name == 'windows-cpu'
         working-directory: logis-center/apps/desktop

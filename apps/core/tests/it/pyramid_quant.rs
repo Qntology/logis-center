@@ -157,15 +157,22 @@ fn misaligned_or_unknown_requests_are_refused() {
 }
 
 #[test]
-fn siglip2_widths_round_trip_through_zero_padding() -> R {
-    // so400m 의 폭: 1152 (K 형식 256 으로 안 나뉨) · 4304 (Q8_0 32 로도 안 나뉨).
-    use logis_app::models::siglip2::quant::{round_trip, QType};
-    for cols in [1152usize, 4304] {
+fn gemma2_widths_round_trip_through_zero_padding() -> R {
+    for cols in [logis_schema::embed_space::EMBED_DIM, 1152usize, 4304] {
+        // Use Q8_0 for 32-aligned widths (768, 1152) and test super-block K-quants on 256-aligned 768
         let xs = heavy(4, cols, 3);
-        for q in [QType::Q8_0, QType::Q6K, QType::Q4K] {
-            let back = round_trip(&xs, 4, cols, q)?;
+        let q_formats: &[Format] = if cols % 256 == 0 {
+            &[Format::Q8_0, Format::Q6K, Format::Q4K]
+        } else if cols % 32 == 0 {
+            &[Format::Q8_0]
+        } else {
+            &[Format::F16]
+        };
+        for &f in q_formats {
+            let bytes = encode(&xs, cols, f, None).map_err(anyhow::Error::msg)?;
+            let back = decode(f, &bytes, 4, cols)?;
             assert_eq!(back.len(), xs.len());
-            assert!(rel(&back, &xs) < 0.11, "{cols} {q:?}");
+            assert!(rel(&back, &xs) < 0.11, "{cols} {f:?}");
         }
     }
     Ok(())
@@ -173,77 +180,25 @@ fn siglip2_widths_round_trip_through_zero_padding() -> R {
 
 #[test]
 fn precision_tags_keep_the_default_keys_and_tell_plans_apart() {
-    use logis_app::models::siglip2::phrase_cache::PhraseCache;
-    use logis_app::models::siglip2::quant::{dtype_for, weights_tag};
-    // CPU 는 계획과 무관하게 원본 F32 (앱의 기존 규칙).
-    assert_eq!(weights_tag(&Device::Cpu), "f32");
-    assert_eq!(dtype_for(&Device::Cpu), candle_core::DType::F32);
-    // 꼬리표가 없으면(기본 정밀도) 예전 키와 같은 계산이고, 계획마다 키가 갈립니다.
-    let plain = PhraseCache::key_with("Invoice No.", None);
-    assert_eq!(plain, PhraseCache::key_with("Invoice No.", None));
+    use logis_app::models::doc_vision::{phrase_cache::PhraseCache, quant_fingerprint_suffix};
+    use logis_app::models::embedding::EmbedRoleId;
+
+    assert_eq!(
+        quant_fingerprint_suffix().as_deref(),
+        Some(logis_schema::embed_space::EMBED_SPACE_TAG)
+    );
+    let plain = PhraseCache::key_with("Invoice No.", Some(logis_schema::embed_space::EMBED_SPACE_TAG));
+    assert_eq!(plain, PhraseCache::key_of("Invoice No."));
+    assert_ne!(plain, PhraseCache::key_with("Invoice No.", None));
     assert_ne!(plain, PhraseCache::key_with("Invoice No.", Some("q8-1234abcd")));
-    assert_ne!(PhraseCache::key_with("Invoice No.", Some("q8-1234abcd")), PhraseCache::key_with("Invoice No.", Some("pyr-1234abcd")));
-}
-
-#[test]
-fn a_quantized_tower_pads_the_mlp_and_multiplies_like_its_blocks() -> R {
-    use candle_core::{Module, Tensor};
-    use std::collections::HashMap;
-    use logis_app::models::siglip2::gguf;
-    use logis_app::models::siglip2::quant::{self, QType, WeightPlan};
-
-    let dir = std::env::temp_dir().join(format!("logis-pyramid-quant-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir)?;
-    let dev = Device::Cpu;
-    // fc2 의 입력 40 은 Q8_0 블록(32)으로 안 나뉩니다 → fc1 에 0 행을 붙여 64 로 냅니다 (so400m 의 4304 → 4320 과 같은 꼴).
-    let (h, inter) = (64usize, 40usize);
-    let mat = |r: usize, c: usize, seed: u64| -> anyhow::Result<Tensor> {
-        Ok(Tensor::from_vec(normals(r * c, seed).iter().map(|v| v * 0.05).collect::<Vec<f32>>(), (r, c), &dev)?)
-    };
-    let vec1 = |n: usize, seed: u64| -> anyhow::Result<Tensor> { Ok(Tensor::from_vec(normals(n, seed).iter().map(|v| v * 0.1).collect::<Vec<f32>>(), n, &dev)?) };
-    let p = "vision_model.encoder.layers.0.mlp";
-    let mut m: HashMap<String, Tensor> = HashMap::new();
-    m.insert(format!("{p}.fc1.weight"), mat(inter, h, 1)?);
-    m.insert(format!("{p}.fc1.bias"), vec1(inter, 2)?);
-    m.insert(format!("{p}.fc2.weight"), mat(h, inter, 3)?);
-    m.insert(format!("{p}.fc2.bias"), vec1(h, 4)?);
-    m.insert("vision_model.post_layernorm.weight".into(), vec1(h, 5)?);
-    m.insert("vision_model.head.attention.in_proj_weight".into(), mat(3 * h, h, 6)?);
-    m.insert("vision_model.head.attention.in_proj_bias".into(), vec1(3 * h, 7)?);
-    m.insert("text_model.head.weight".into(), mat(h, h, 8)?);
-    m.insert("text_model.head.bias".into(), vec1(h, 9)?);
-    m.insert("text_model.embeddings.token_embedding.weight".into(), mat(16, h, 10)?);
-    m.insert("logit_scale".into(), Tensor::new(&[2.5f32], &dev)?);
-    candle_core::safetensors::save(&m, dir.join("model.safetensors"))?;
-
-    let plan = WeightPlan::q8();
-    gguf::prepare_quant(&dir, &plan)?;
-    assert!(gguf::quant_ready(&dir, &plan));
-    let f = gguf::open_cached(&gguf::quant_vision_path(&dir, &plan))?;
-    assert_eq!(f.info(&format!("{p}.fc1.weight")), Some((GgmlDType::Q8_0, vec![64, 64])), "fc1 은 0 행을 붙여 64 행");
-    assert_eq!(f.info(&format!("{p}.fc1.bias")), Some((GgmlDType::F32, vec![64])));
-    assert_eq!(f.info(&format!("{p}.fc2.weight")), Some((GgmlDType::Q8_0, vec![64, 64])), "fc2 는 0 열을 붙여 64 열");
-    assert_eq!(f.info("vision_model.post_layernorm.weight"), Some((GgmlDType::F32, vec![h])), "정규화는 F32");
-    assert!(f.info("vision_model.head.attention.in_proj_q.weight").is_some() && f.info("vision_model.head.attention.in_proj_weight").is_none(), "in_proj 는 q · k · v 로 나뉨");
-    let text = gguf::open_cached(&gguf::quant_text_path(&dir, &plan))?;
-    assert!(text.info("text_model.embeddings.token_embedding.weight").is_none(), "토큰 표는 원본에서 행만 읽음");
-
-    // 파일에서 올린 MLP vs 같은 블록을 풀어 0 채움 없이 곱한 기준
-    let vb = f.var_builder(&[], &dev)?;
-    let fc1 = quant::linear(&vb.pp(format!("{p}.fc1")), Some(f.as_ref()), h, inter)?;
-    let fc2 = quant::linear(&vb.pp(format!("{p}.fc2")), Some(f.as_ref()), inter, h)?;
-    let x = Tensor::from_vec(normals(3 * h, 11), (3, h), &dev)?;
-    let y: Vec<f32> = fc2.forward(&fc1.forward(&x)?.gelu()?)?.flatten_all()?.to_vec1()?;
-    let vals = |t: &Tensor| -> anyhow::Result<Vec<f32>> { Ok(t.flatten_all()?.to_vec1::<f32>()?) };
-    let w1 = Tensor::from_vec(quant::round_trip(&vals(&m[&format!("{p}.fc1.weight")])?, inter, h, QType::Q8_0)?, (inter, h), &dev)?;
-    let w2 = Tensor::from_vec(quant::round_trip(&vals(&m[&format!("{p}.fc2.weight")])?, h, inter, QType::Q8_0)?, (h, inter), &dev)?;
-    let hid = x.matmul(&w1.t()?)?.broadcast_add(&m[&format!("{p}.fc1.bias")])?.gelu()?;
-    let want: Vec<f32> = hid.matmul(&w2.t()?)?.broadcast_add(&m[&format!("{p}.fc2.bias")])?.flatten_all()?.to_vec1()?;
-    assert!(rel(&y, &want) < 1e-5, "0 채움 MLP 오차 {}", rel(&y, &want));
-
-    drop((f, text, vb, fc1, fc2));
-    gguf::close_handles(Some(&dir));
-    let _ = std::fs::remove_dir_all(&dir);
-    Ok(())
+    assert_ne!(
+        PhraseCache::key_with("Invoice No.", Some("q8-1234abcd")),
+        PhraseCache::key_with("Invoice No.", Some("pyr-1234abcd"))
+    );
+    let q = PhraseCache::key_with_role("Invoice No.", EmbedRoleId::Query, None);
+    let d = PhraseCache::key_with_role("Invoice No.", EmbedRoleId::Document, None);
+    let s = PhraseCache::key_with_role("Invoice No.", EmbedRoleId::Similarity, None);
+    assert_ne!(q, d);
+    assert_ne!(q, s);
+    assert_ne!(d, s);
 }

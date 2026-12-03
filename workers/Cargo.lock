@@ -1058,7 +1058,7 @@ checksum = "925383efa346730478fb4838dbe9137d2a47675ad789c546d150a6e1dd4ab31c"
 [[package]]
 name = "premium-discount-identity"
 version = "0.1.0"
-source = "git+https://github.com/Qntology/premium-discount?rev=25497674a0b86756ba56a17d69a8c5173e95a6dd#25497674a0b86756ba56a17d69a8c5173e95a6dd"
+source = "git+https://github.com/Qntology/premium-discount?rev=8043b4d9b1d18d9c2aa7f47fff4fe4b246a8c478#8043b4d9b1d18d9c2aa7f47fff4fe4b246a8c478"
 dependencies = [
  "getrandom",
  "hmac",

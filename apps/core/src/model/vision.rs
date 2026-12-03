@@ -58,8 +58,8 @@ impl crate::model::LogisModel {
 
         // 🌟 SigLIP2 로드: 비전만 먼저 로드하여 메모리 피크 최소화
         //    텍스트 인코더는 코드 분류 단계에서 필요하므로 나중에 로드합니다.
-        self.check_siglip2_downloaded().await?;
-        self.ensure_siglip2_ext(true, false).await?;
+        self.check_doc_vision_downloaded().await?;
+        self.ensure_doc_vision_ext(true, false).await?;
 
         // 🌟 [VRAM SETTLE BEFORE QWEN3.5] SigLIP2 로드 후 실제 여유 메모리 확인
         if !self.is_cpu_mode {
@@ -72,37 +72,37 @@ impl crate::model::LogisModel {
             let mut is_trade_doc = search_mode == "shipping";
             let mut extracted_data = json!({});
             let grid = {
-                let mut siglip_guard = self.siglip2_model.lock().await;
+                let mut siglip_guard = self.doc_vision_model.lock().await;
                 let siglip = siglip_guard.as_mut()
                     .ok_or_else(|| anyhow::anyhow!("SigLIP2 model not loaded"))?;
-                crate::models::siglip2::vision_encoder::encode_image_and_release(
+                crate::models::doc_vision::vision_encoder::encode_image_and_release(
                     siglip, &dynamic_image
                 ).map_err(|e| anyhow::anyhow!("SigLIP2 encode failed: {}", e))?
             };
             emit_term(&format!(
                 "  🧬 [PATCH GRID READY] {}x{} = {} patches (host {:.2}MB) | 비전 반납 완료, 텍스트는 캐시 미스 시에만 로드",
                 grid.grid_rows, grid.grid_cols, grid.len(),
-                (grid.len() * 1152 * 4) as f64 / 1e6
+                (grid.len() * logis_schema::embed_space::VISION_EMBED_DIM * 4) as f64 / 1e6
             ));
-            let legibility = crate::models::siglip2::legibility::build_legibility_map(
+            let legibility = crate::models::doc_vision::legibility::build_legibility_map(
                 &dynamic_image,
                 grid.grid_rows,
                 grid.grid_cols,
                 &emit_term,
             );
             let mut grounding_claims:
-                Vec<crate::models::siglip2::value_grounding::GroundingClaim> = Vec::new();
+                Vec<crate::models::doc_vision::value_grounding::GroundingClaim> = Vec::new();
             let mut relay_plan: Vec<(&'static str, crate::parsing::TradeRelayKey)> = Vec::new();
             let mut cached_verdict:
-                Option<crate::models::siglip2::vision_encoder::DocTypeVerdict> = None;
-            let layout_hit = crate::models::siglip2::layout_cache::LAYOUT_CACHE.probe(
+                Option<crate::models::doc_vision::vision_encoder::DocTypeVerdict> = None;
+            let layout_hit = crate::models::doc_vision::layout_cache::LAYOUT_CACHE.probe(
                 &grid,
                 &legibility,
                 !is_trade_doc,
                 &emit_term,
             );
             let layout_reuse = layout_hit.as_ref().map_or(false, |h| h.reuse());
-            let mut layout_fresh: Option<Vec<crate::models::siglip2::layout_cache::CachedHeatmap>> = None;
+            let mut layout_fresh: Option<Vec<crate::models::doc_vision::layout_cache::CachedHeatmap>> = None;
             if let Some(h) = layout_hit.as_ref().filter(|h| h.reuse()) {
                 cached_verdict = h.verdict();
                 if h.route_trade && !is_trade_doc {
@@ -117,8 +117,8 @@ impl crate::model::LogisModel {
             if !is_trade_doc && !layout_reuse {
                 // 🌟 [LAZY TEXT] 앵커가 전부 캐시에 있으면 텍스트 인코더 없이 판정됩니다.
                 match self
-                    .with_siglip_text("doc type classification (reroute probe)", |m| {
-                        crate::models::siglip2::vision_encoder::classify_doc_type(m, &grid, &emit_term)
+                    .with_doc_vision("doc type classification (reroute probe)", |m| {
+                        crate::models::doc_vision::vision_encoder::classify_doc_type(m, &grid, &emit_term)
                     })
                     .await
                 {
@@ -159,8 +159,8 @@ impl crate::model::LogisModel {
                         v
                     }
                     None => self
-                        .with_siglip_text("doc type classification (step 2)", |m| {
-                            crate::models::siglip2::vision_encoder::classify_doc_type(m, &grid, &emit_term)
+                        .with_doc_vision("doc type classification (step 2)", |m| {
+                            crate::models::doc_vision::vision_encoder::classify_doc_type(m, &grid, &emit_term)
                         })
                         .await
                         .map_err(|e| anyhow::anyhow!("SigLIP2 classify failed: {}", e))?,
@@ -196,12 +196,12 @@ impl crate::model::LogisModel {
                         "  🗂️ [LAYOUT CACHE / VERDICT] 신뢰 템플릿 '{}' 의 확정 서식 '{}' 을 그대로 씁니다. 이 서식에서 LLM 재판정이 필요했던 경우에도 그 결과가 템플릿에 들어 있으므로 다시 묻지 않습니다.",
                         t.template_id, t.detected_type
                     ));
-                } else if verdict.title_confirmed && !conflict && leads && (tie_candidates.len() <= 1 || tie_margin >= crate::models::siglip2::vision_encoder::TITLE_TRUST_MARGIN) {
+                } else if verdict.title_confirmed && !conflict && leads && (tie_candidates.len() <= 1 || tie_margin >= crate::models::doc_vision::vision_encoder::TITLE_TRUST_MARGIN) {
                     emit_term(&format!(
                         "  🪪 [TITLE VERDICT TRUSTED] 판정 '{}' 은 상단 제목 행에 인쇄된 서식 전문의 선두이고 바디 축과 충돌하지 않습니다. 제목 행 밴드 안 1·2위 마진 {:+.4}. 밴드 밖 코드는 이미 후보가 아니므로 재판정 여부는 밴드 안 마진으로 정합니다. LLM 재판정을 열지 않습니다.",
                         verdict.code, tie_margin
                     ));
-                } else if tie_candidates.len() > 1 && (conflict || !leads || tie_margin < crate::models::siglip2::vision_encoder::TITLE_TRUST_MARGIN) {
+                } else if tie_candidates.len() > 1 && (conflict || !leads || tie_margin < crate::models::doc_vision::vision_encoder::TITLE_TRUST_MARGIN) {
                     if conflict || !leads {
                         emit_term(&format!(
                             "  ⚔️ [TIE BREAK / TITLE-BODY CONFLICT] 판정 '{}' 이 제목 행 밴드의 선두가 아니거나, 바디 축이 결정 기준을 넘어 다른 서식을 가리킵니다. 제목 행 밴드와 두 축의 1위를 합친 후보 {}개로 LLM 재판정 1회 수행: {:?}",
@@ -256,7 +256,7 @@ impl crate::model::LogisModel {
                 crate::utils::score_dynamics::refine_primary(&detected_type);
                 if detected_type == "TRACKING" {
                     emit_term("[STAGE-2] 📦 Fast-Tracking Parcel Label...");
-                    self.release_siglip2("TRACKING fast-track, before Qwen3.5 load").await;
+                    self.release_doc_vision("TRACKING fast-track, before Qwen3.5 load").await;
                     let prompt = crate::parsing::get_image_extraction_prompt("kr", &language, "tracking", "");
                     let (_track_bias, track_prej) = crate::parsing::get_vision_tracking_bias(&language);
                     let result_str = self.chat_with_qwen3_5_image_spinner(
@@ -298,16 +298,16 @@ impl crate::model::LogisModel {
                         }
                         None => {
                             let hm = self
-                                .with_siglip_text("column heatmaps (trade)", |m| {
-                                    crate::models::siglip2::vision_encoder::build_column_heatmaps(
+                                .with_doc_vision("column heatmaps (trade)", |m| {
+                                    crate::models::doc_vision::vision_encoder::build_column_heatmaps(
                                         m, &grid, &detected_type, &language, Some(&legibility), &title_prej, &emit_term
                                     )
                                 })
                                 .await
                                 .map_err(|e| anyhow::anyhow!("Heatmap build failed: {}", e))?;
-                            let snap = crate::models::siglip2::layout_cache::snapshot(&hm);
+                            let snap = crate::models::doc_vision::layout_cache::snapshot(&hm);
                             if let Some(h) = layout_hit.as_ref() {
-                                crate::models::siglip2::layout_cache::LAYOUT_CACHE.observe(h, &detected_type, &snap, &emit_term);
+                                crate::models::doc_vision::layout_cache::LAYOUT_CACHE.observe(h, &detected_type, &snap, &emit_term);
                             }
                             layout_fresh = Some(snap);
                             hm
@@ -403,7 +403,7 @@ impl crate::model::LogisModel {
                         let mut protect: Vec<&str> =
                             crate::logic::TRADE_ARRAY_CATEGORIES.to_vec();
                         protect.push(crate::logic::TRADE_IDENTITY_CATEGORY);
-                        let arena = crate::models::siglip2::nms_arena::run_arena(
+                        let arena = crate::models::doc_vision::nms_arena::run_arena(
                             &heatmaps, &grid, &legibility, &protect, &emit_term,
                         );
                         crate::utils::score_dynamics::record_baseline(
@@ -421,7 +421,7 @@ impl crate::model::LogisModel {
                                     / (grid.grid_rows * grid.grid_cols).max(1) as f32,
                             );
                         }
-                        crate::models::siglip2::nms_arena::apply_arena(
+                        crate::models::doc_vision::nms_arena::apply_arena(
                             &mut heatmaps, &arena, &emit_term,
                         );
                     }
@@ -429,10 +429,10 @@ impl crate::model::LogisModel {
                     // ── STEP 4 : Vision NMS & Cropping ──
                     emit_term("[STAGE-4] ✂️ Vision NMS & Cropping...");
                     let height_baseline =
-                        crate::models::siglip2::vision_crop::measure_doc_text_height(
+                        crate::models::doc_vision::vision_crop::measure_doc_text_height(
                             &dynamic_image, &emit_term,
                         );
-                    let mut plans = crate::models::siglip2::vision_crop::plan_crops(
+                    let mut plans = crate::models::doc_vision::vision_crop::plan_crops(
                         &heatmaps,
                         &grid,
                         &legibility,
@@ -441,18 +441,18 @@ impl crate::model::LogisModel {
                         crate::logic::TRADE_IDENTITY_FIELD,
                         &emit_term,
                     );
-                    emit_term(&format!("  🧾 [PLAN DONE] 크롭 계획 {}건 확정. release_siglip2 진입 전...", plans.len()));
+                    emit_term(&format!("  🧾 [PLAN DONE] 크롭 계획 {}건 확정. release_doc_vision 진입 전...", plans.len()));
                     if plans.is_empty() {
                         let cats = crate::parsing::get_trade_doc_categories(&detected_type);
                         emit_term(&format!(
                             "  🛟 [FALLBACK] 크롭 영역 미확정. 전체 페이지를 {}개 카테고리에 넘깁니다.",
                             cats.len()
                         ));
-                        plans = crate::models::siglip2::vision_crop::whole_page_fallback(&cats, &grid);
+                        plans = crate::models::doc_vision::vision_crop::whole_page_fallback(&cats, &grid);
                     }
                     // 🌟 [PART 1 / LPT] IDENTITY FIRST 의미 계약을 보존하면서
                     //    (카테고리 가중치, 28px 스냅 패치 면적) 내림차순 + 동일 격자 버킷으로 정렬합니다.
-                    crate::models::siglip2::vision_crop::sort_plans_lpt(
+                    crate::models::doc_vision::vision_crop::sort_plans_lpt(
                         &mut plans,
                         crate::logic::TRADE_ARRAY_CATEGORIES,
                         crate::logic::TRADE_IDENTITY_CATEGORY,
@@ -464,7 +464,7 @@ impl crate::model::LogisModel {
                     //    이 해제가 없으면 ensure_qwen3_5 의 `SigLIP2 is resident` 가드가 발동해
                     //    deep purge 가 통째로 생략되고, 첫 크롭 시 free VRAM 이 147MB 까지 떨어집니다.
                     //    pooled 벡터는 STEP 1 의 grid.pooled 를 재사용하므로 여기서 내려도 안전합니다.
-                    self.release_siglip2("STEP 1~4 complete, before Qwen3.5 crop OCR").await;
+                    self.release_doc_vision("STEP 1~4 complete, before Qwen3.5 crop OCR").await;
 
                     emit_term(&format!("[STAGE-5] 🤖 크롭 {}개 정제 추출", plans.len()));
 
@@ -737,7 +737,7 @@ impl crate::model::LogisModel {
                                         pf == f
                                             && in_box(centre_of(*patch), plan.bbox)
                                             && legibility.verdict.get(*patch).copied()
-                                                == Some(crate::models::siglip2::legibility::PatchLegibility::Legible)
+                                                == Some(crate::models::doc_vision::legibility::PatchLegibility::Legible)
                                             && !heatmaps.iter().any(|h2| {
                                                 h2.field_peaks.iter().any(|(of, op, _)| {
                                                     op == patch
@@ -782,7 +782,7 @@ impl crate::model::LogisModel {
                         } else {
                             crate::logic::TRADE_ARRAY_CATEGORIES
                         };
-                        let (tile_count, _why) = crate::models::siglip2::vision_crop::decide_tile_count(
+                        let (tile_count, _why) = crate::models::doc_vision::vision_crop::decide_tile_count(
                             plan,
                             &heatmaps,
                             &grid,
@@ -791,7 +791,7 @@ impl crate::model::LogisModel {
                             &emit_term,
                         );
                         let table_evidence = if row_tile_cat {
-                            Some(crate::models::siglip2::vision_crop::table_row_evidence(&dynamic_image, plan.bbox))
+                            Some(crate::models::doc_vision::vision_crop::table_row_evidence(&dynamic_image, plan.bbox))
                         } else {
                             None
                         };
@@ -803,20 +803,20 @@ impl crate::model::LogisModel {
                                     bands, min_cols, table_rows
                                 ));
                                 crate::utils::score_dynamics::record_baseline("vision.non_table_array", 1.0);
-                                crate::models::siglip2::vision_crop::plan_overlap_tiles(plan.bbox, 1, 0.25)
+                                crate::models::doc_vision::vision_crop::plan_overlap_tiles(plan.bbox, 1, 0.25)
                             }
                             Some(_) if tile_count > 1 => {
                                 crate::utils::score_dynamics::record_baseline("vision.non_table_array", 0.0);
-                                crate::models::siglip2::vision_crop::plan_row_tiles(
+                                crate::models::doc_vision::vision_crop::plan_row_tiles(
                                     &dynamic_image, plan.bbox, &emit_term
                                 )
                                 .unwrap_or_else(|| {
-                                    crate::models::siglip2::vision_crop::plan_overlap_tiles(
+                                    crate::models::doc_vision::vision_crop::plan_overlap_tiles(
                                         plan.bbox, tile_count, 0.25
                                     )
                                 })
                             }
-                            _ => crate::models::siglip2::vision_crop::plan_overlap_tiles(
+                            _ => crate::models::doc_vision::vision_crop::plan_overlap_tiles(
                                 plan.bbox, tile_count, 0.25
                             ),
                         };
@@ -826,11 +826,11 @@ impl crate::model::LogisModel {
                         // 🌟 [PART 1 / CROP DIET & PREFETCH / SPD-10] 타일 크롭을 2차 Qwen3.5-VL 진입 직전
                         //    (고DPI 다운스케일 + 노이즈 제거 잉크 BBox + 32px 종이색 Pad 스냅) 으로 정규화합니다.
                         //    멀티 타일(tiles.len() > 1)은 Rayon 병렬로 전처리하되 로그는 타일 순서를 100% 결정적으로 출력합니다.
-                        let diet_cfg = crate::models::siglip2::vision_crop::CropDietConfig::for_qwen3_5();
-                        let prepare_one = |tile: &crate::models::siglip2::vision_crop::TilePlan, emit: &dyn Fn(&str)| {
+                        let diet_cfg = crate::models::doc_vision::vision_crop::CropDietConfig::for_qwen3_5();
+                        let prepare_one = |tile: &crate::models::doc_vision::vision_crop::TilePlan, emit: &dyn Fn(&str)| {
                             // 🌟 [PRC-06] crop_tile 의 실제 업스케일 배율을 전달해 tighten_and_snap_crop_for_vlm 의
                             //    이중 업스케일(소형 행 타일 4x 팽창)을 방지합니다.
-                            let (raw, applied_scale) = crate::models::siglip2::vision_crop::crop_tile_with_scale(
+                            let (raw, applied_scale) = crate::models::doc_vision::vision_crop::crop_tile_with_scale(
                                 &dynamic_image, plan, tile, 512,
                             );
                             let master_bounds = if tile.header_band.is_none() {
@@ -852,7 +852,7 @@ impl crate::model::LogisModel {
                             };
                             let tile_baseline = height_baseline
                                 .map(|(lo, hi)| (lo * applied_scale, hi * applied_scale));
-                            crate::models::siglip2::vision_crop::tighten_and_snap_crop_for_vlm(
+                            crate::models::doc_vision::vision_crop::tighten_and_snap_crop_for_vlm(
                                 raw,
                                 &plan.category,
                                 est_h,
@@ -862,10 +862,10 @@ impl crate::model::LogisModel {
                                 emit,
                             )
                         };
-                        let prepared_tiles: Vec<(&crate::models::siglip2::vision_crop::TilePlan, image::DynamicImage)> =
+                        let prepared_tiles: Vec<(&crate::models::doc_vision::vision_crop::TilePlan, image::DynamicImage)> =
                             if tiles.len() > 1 {
                                 use rayon::prelude::*;
-                                let results: Vec<(&crate::models::siglip2::vision_crop::TilePlan, image::DynamicImage, Vec<String>)> =
+                                let results: Vec<(&crate::models::doc_vision::vision_crop::TilePlan, image::DynamicImage, Vec<String>)> =
                                     tiles
                                         .par_iter()
                                         .map(|tile| {
@@ -925,7 +925,7 @@ impl crate::model::LogisModel {
 
                             let identity_pass: Option<(std::collections::HashSet<String>, std::collections::HashSet<String>)> =
                                 if plan.category == crate::logic::TRADE_IDENTITY_CATEGORY {
-                                    let band_bottom = crate::models::siglip2::vision_crop::identity_band_bottom_px(&grid);
+                                    let band_bottom = crate::models::doc_vision::vision_crop::identity_band_bottom_px(&grid);
                                     if plan.bbox.1 >= band_bottom {
                                         emit_term(&format!(
                                             "    🪪 [IDENTITY PASS EXEMPT] header 크롭 px({},{})-({},{}) 는 식별 밴드 하한 y{} 아래에 있습니다. 문서번호·참조 축은 식별 밴드에서만 인쇄되므로 식별 축을 묻는 스키마 패스를 열지 않고 라벨↔값 쌍 읽기만 수행합니다.",
@@ -2398,7 +2398,7 @@ impl crate::model::LogisModel {
                         }
                     }
                     {
-                        let dropped = crate::models::siglip2::value_grounding::retain_merged_claims(
+                        let dropped = crate::models::doc_vision::value_grounding::retain_merged_claims(
                             &mut grounding_claims,
                             &final_data_map,
                         );
@@ -2644,7 +2644,7 @@ impl crate::model::LogisModel {
                             for (field, patch, z) in hm.field_peaks.iter() {
                                 if field.starts_with("__") || field == "doc_type" { continue; }
                                 let legible = legibility.verdict.get(*patch).copied()
-                                    == Some(crate::models::siglip2::legibility::PatchLegibility::Legible);
+                                    == Some(crate::models::doc_vision::legibility::PatchLegibility::Legible);
                                 if !legible { continue; }
                                 if is_filled(field) {
                                     if crate::utils::ai_utils::detect_field_format(field) != crate::utils::ai_utils::FieldFormat::Text { continue; }
@@ -2826,7 +2826,7 @@ impl crate::model::LogisModel {
                                 }
                                 let (lg, _, _) = legibility.count_in_bbox(bbox, grid.orig_width, grid.orig_height);
                                 if lg == 0 { continue; }
-                                let micro_plan = crate::models::siglip2::vision_crop::CropPlan {
+                                let micro_plan = crate::models::doc_vision::vision_crop::CropPlan {
                                     category: fields[0].0.clone(),
                                     bbox,
                                     score: fields[0].2,
@@ -2836,19 +2836,19 @@ impl crate::model::LogisModel {
                                     owned_patches: 0,
                                     twin_of: String::new(),
                                 };
-                                let raw_micro = crate::models::siglip2::vision_crop::crop_region_clamped(
+                                let raw_micro = crate::models::doc_vision::vision_crop::crop_region_clamped(
                                     &dynamic_image, &micro_plan, 512, height_baseline, &emit_term,
                                 );
                                 let master_bounds = layout_hit.as_ref().and_then(|h| {
                                     h.trusted_dilated_crop_bounds(bbox, grid.orig_width, grid.orig_height, 3)
                                 });
-                                let micro = crate::models::siglip2::vision_crop::tighten_and_snap_crop_for_vlm(
+                                let micro = crate::models::doc_vision::vision_crop::tighten_and_snap_crop_for_vlm(
                                     raw_micro,
                                     &micro_plan.category,
                                     None,
                                     height_baseline,
                                     master_bounds,
-                                    &crate::models::siglip2::vision_crop::CropDietConfig::default(),
+                                    &crate::models::doc_vision::vision_crop::CropDietConfig::default(),
                                     &emit_term,
                                 );
                                 let micro_verify = micro.clone();
@@ -3554,7 +3554,7 @@ impl crate::model::LogisModel {
                             ));
                         }
                     }
-                    crate::models::siglip2::layout_cache::LAYOUT_CACHE.commit(
+                    crate::models::doc_vision::layout_cache::LAYOUT_CACHE.commit(
                         layout_hit.as_ref(),
                         layout_fresh.as_ref(),
                         &grid,
@@ -3579,7 +3579,7 @@ impl crate::model::LogisModel {
                 //    V-1 의 확산 게이트(중앙값+MAD) 기준선이 오염됩니다.
                 crate::utils::score_dynamics::refine_primary(commerce_page_type);
                 // 🌟 [SCOPED LOCK + LAZY TEXT] trade 분기와 동일한 셀프 데드락 방지 구조를
-                //    with_siglip_text 가 그대로 제공하며, 캐시 미스가 없으면 인코더를 올리지 않습니다.
+                //    with_doc_vision 가 그대로 제공하며, 캐시 미스가 없으면 인코더를 올리지 않습니다.
                 let reused_heatmaps = layout_hit
                     .as_ref()
                     .filter(|h| h.reuse())
@@ -3594,16 +3594,16 @@ impl crate::model::LogisModel {
                     }
                     None => {
                         let hm = self
-                            .with_siglip_text("column heatmaps (commerce)", |m| {
-                                crate::models::siglip2::vision_encoder::build_column_heatmaps(
+                            .with_doc_vision("column heatmaps (commerce)", |m| {
+                                crate::models::doc_vision::vision_encoder::build_column_heatmaps(
                                     m, &grid, commerce_page_type, &language, Some(&legibility), &[], &emit_term
                                 )
                             })
                             .await
                             .map_err(|e| anyhow::anyhow!("Commerce heatmap failed: {}", e))?;
-                        let snap = crate::models::siglip2::layout_cache::snapshot(&hm);
+                        let snap = crate::models::doc_vision::layout_cache::snapshot(&hm);
                         if let Some(h) = layout_hit.as_ref() {
-                            crate::models::siglip2::layout_cache::LAYOUT_CACHE.observe(h, commerce_page_type, &snap, &emit_term);
+                            crate::models::doc_vision::layout_cache::LAYOUT_CACHE.observe(h, commerce_page_type, &snap, &emit_term);
                         }
                         layout_fresh = Some(snap);
                         hm
@@ -3614,23 +3614,23 @@ impl crate::model::LogisModel {
                     let mut protect: Vec<&str> =
                         crate::logic::TRADE_ARRAY_CATEGORIES.to_vec();
                     protect.push(crate::logic::TRADE_IDENTITY_CATEGORY);
-                    let arena = crate::models::siglip2::nms_arena::run_arena(
+                    let arena = crate::models::doc_vision::nms_arena::run_arena(
                         &heatmaps, &grid, &legibility, &protect, &emit_term,
                     );
                     crate::utils::score_dynamics::record_baseline(
                         "vision.arena_rounds",
                         arena.rounds as f32,
                     );
-                    crate::models::siglip2::nms_arena::apply_arena(
+                    crate::models::doc_vision::nms_arena::apply_arena(
                         &mut heatmaps, &arena, &emit_term,
                     );
                 }
 
                 let commerce_height_baseline =
-                    crate::models::siglip2::vision_crop::measure_doc_text_height(
+                    crate::models::doc_vision::vision_crop::measure_doc_text_height(
                         &dynamic_image, &emit_term,
                     );
-                let plans = crate::models::siglip2::vision_crop::plan_crops(
+                let plans = crate::models::doc_vision::vision_crop::plan_crops(
                     &heatmaps,
                     &grid,
                     &legibility,
@@ -3643,7 +3643,7 @@ impl crate::model::LogisModel {
                 // 🌟 [VRAM STAGE] 커머스 경로도 여기서 SigLIP2 임무가 끝납니다.
                 //    아래 두 분기(폴백 단일 호출 / 크롭 루프) 모두 Qwen3.5 를 올리므로
                 //    분기 이전에 반환해야 두 경로가 동일한 VRAM 여유를 갖습니다.
-                self.release_siglip2("commerce STEP 1~4 complete, before Qwen3.5").await;
+                self.release_doc_vision("commerce STEP 1~4 complete, before Qwen3.5").await;
 
                 if plans.is_empty() {
                     // 히트맵 실패 → 기존 단일 호출 폴백
@@ -3696,19 +3696,19 @@ impl crate::model::LogisModel {
                         }
                         crate::utils::score_dynamics::record_baseline("vision.empty_crop_skip", 0.0);
 
-                        let raw_crop = crate::models::siglip2::vision_crop::crop_region_clamped(
+                        let raw_crop = crate::models::doc_vision::vision_crop::crop_region_clamped(
                             &dynamic_image, plan, 512, commerce_height_baseline, &emit_term,
                         );
                         let master_bounds = layout_hit.as_ref().and_then(|h| {
                             h.trusted_dilated_crop_bounds(plan.bbox, grid.orig_width, grid.orig_height, 3)
                         });
-                        let crop = crate::models::siglip2::vision_crop::tighten_and_snap_crop_for_vlm(
+                        let crop = crate::models::doc_vision::vision_crop::tighten_and_snap_crop_for_vlm(
                             raw_crop,
                             &plan.category,
                             None,
                             commerce_height_baseline,
                             master_bounds,
-                            &crate::models::siglip2::vision_crop::CropDietConfig::default(),
+                            &crate::models::doc_vision::vision_crop::CropDietConfig::default(),
                             &emit_term,
                         );
 
@@ -3760,7 +3760,7 @@ impl crate::model::LogisModel {
                         }
                     }
                     extracted_data = Value::Object(merged);
-                    crate::models::siglip2::layout_cache::LAYOUT_CACHE.commit(
+                    crate::models::doc_vision::layout_cache::LAYOUT_CACHE.commit(
                         layout_hit.as_ref(),
                         layout_fresh.as_ref(),
                         &grid,
@@ -3775,7 +3775,7 @@ impl crate::model::LogisModel {
             }
 
             if let Some(m) = extracted_data.as_object() {
-                let dropped = crate::models::siglip2::value_grounding::retain_merged_claims(
+                let dropped = crate::models::doc_vision::value_grounding::retain_merged_claims(
                     &mut grounding_claims,
                     m,
                 );
@@ -3792,7 +3792,7 @@ impl crate::model::LogisModel {
                 }
             }
             if let Some(m) = extracted_data.as_object_mut() {
-                crate::models::siglip2::value_grounding::strip_name_residue(&mut grounding_claims, m, &emit_term);
+                crate::models::doc_vision::value_grounding::strip_name_residue(&mut grounding_claims, m, &emit_term);
             }
             if !grounding_claims.is_empty() {
                 emit_term(&format!(
@@ -3800,7 +3800,7 @@ impl crate::model::LogisModel {
                     grounding_claims.len()
                 ));
 
-                let mut verdicts = crate::models::siglip2::value_grounding::verify_claims_v2(
+                let mut verdicts = crate::models::doc_vision::value_grounding::verify_claims_v2(
                     &grounding_claims,
                     grid.grid_rows,
                     grid.grid_cols,
@@ -3812,7 +3812,7 @@ impl crate::model::LogisModel {
                 );
 
                 {
-                    let survivors: Vec<crate::models::siglip2::value_grounding::GroundingClaim> =
+                    let survivors: Vec<crate::models::doc_vision::value_grounding::GroundingClaim> =
                         grounding_claims
                             .iter()
                             .filter(|c| {
@@ -3846,12 +3846,12 @@ impl crate::model::LogisModel {
                             survivors.len()
                         ));
                         self.deep_purge_resources().await;
-                        let ready = self.ensure_siglip2_ext(false, true).await;
+                        let ready = self.ensure_doc_vision_ext(false, true).await;
                         let probe = match ready {
                             Err(e) => Err(e),
                             Ok(_) => {
-                                self.with_siglip_text("value grounding v1 (stage 6)", |m| {
-                                    Ok(crate::models::siglip2::value_grounding::verify_claims(
+                                self.with_doc_vision("value grounding v1 (stage 6)", |m| {
+                                    Ok(crate::models::doc_vision::value_grounding::verify_claims(
                                         &survivors,
                                         &grid.patches,
                                         grid.grid_rows,
@@ -3860,7 +3860,7 @@ impl crate::model::LogisModel {
                                         grid.orig_height,
                                         &legibility,
                                         |vals: &[String]| {
-                                            crate::models::siglip2::vision_encoder::encode_phrases_ephemeral(m, vals)
+                                            crate::models::doc_vision::vision_encoder::encode_phrases_ephemeral(m, vals)
                                                 .unwrap_or_default()
                                         },
                                         &|_: &str| {},
@@ -3869,13 +3869,13 @@ impl crate::model::LogisModel {
                                 .await
                             }
                         };
-                        self.release_siglip2("value grounding v1 observe complete").await;
+                        self.release_doc_vision("value grounding v1 observe complete").await;
                         match probe {
                             Ok(list) => {
                                 let mut would_drop: Vec<String> = Vec::new();
                                 let mut held = 0usize;
                                 for v in list.iter() {
-                                    if v.gate == crate::models::siglip2::value_grounding::VerdictGate::Held {
+                                    if v.gate == crate::models::doc_vision::value_grounding::VerdictGate::Held {
                                         held += 1;
                                         continue;
                                     }
@@ -4025,7 +4025,7 @@ impl crate::model::LogisModel {
                                         cat, field, value, prej, own, decl_coh, instr_coh
                                     ));
                                     crate::utils::score_dynamics::record_baseline("vision.declaration_boilerplate", 1.0);
-                                    verdicts.push(crate::models::siglip2::value_grounding::GroundingVerdict {
+                                    verdicts.push(crate::models::doc_vision::value_grounding::GroundingVerdict {
                                         category: cat.clone(),
                                         field: field.clone(),
                                         value: value.clone(),
@@ -4034,7 +4034,7 @@ impl crate::model::LogisModel {
                                         top_patch: 0,
                                         top_legible: true,
                                         accepted: false,
-                                        gate: crate::models::siglip2::value_grounding::VerdictGate::Prejudice,
+                                        gate: crate::models::doc_vision::value_grounding::VerdictGate::Prejudice,
                                         reason: "서식 전문 (수출자 확인 문구)".to_string(),
                                     });
                                 } else {
@@ -4488,7 +4488,7 @@ impl crate::model::LogisModel {
                         json!(chrono::Utc::now().timestamp_millis()),
                     );
                 }
-                let vision_vec: Option<Vec<f32>> = if grid.pooled.len() == 1152 {
+                let vision_vec: Option<Vec<f32>> = if grid.pooled.len() == logis_schema::embed_space::VISION_EMBED_DIM {
                     Some(grid.pooled.clone())
                 } else {
                     None
@@ -4951,7 +4951,7 @@ impl crate::model::LogisModel {
     async fn remap_off_schema_axes<E: Fn(&str)>(
         &self,
         map: &mut serde_json::Map<String, Value>,
-        claims: &mut Vec<crate::models::siglip2::value_grounding::GroundingClaim>,
+        claims: &mut Vec<crate::models::doc_vision::value_grounding::GroundingClaim>,
         doc_type: &str,
         doc_lang: &str,
         emit: E,
