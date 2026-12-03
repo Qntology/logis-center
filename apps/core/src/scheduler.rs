@@ -539,7 +539,7 @@ async fn prejudice_pair(model: &LogisModel, en_text: &str, doc_lang: &str) -> Ve
             if !e.is_empty() { out.push(e); }
         }
     }
-    if out.is_empty() { out.push(vec![0.0f32; 384]); }
+    if out.is_empty() { out.push(vec![0.0f32; logis_schema::embed_space::EMBED_DIM]); }
     out
 }
 
@@ -672,11 +672,11 @@ pub async fn process_task(
     if task.r#type == "image_extraction" {
         
         
-        if let Err(e) = model.check_siglip2_downloaded().await {
-            println!("[Scheduler] ⚠️ SigLIP2 model missing: {}", e);
+        if let Err(e) = model.check_doc_vision_downloaded().await {
+            println!("[Scheduler] ⚠️ EmbeddingGemma-2 model missing: {}", e);
             let _ = app_handle.emit("app_error_alert", json!({
-                "message": "SigLIP2 비전 모델이 필요합니다. Settings 탭이 열리고 자동으로 다운로드합니다.",
-                "model": "SigLIP2",
+                "message": "EmbeddingGemma-2 통합(텍스트+비전) 모델이 필요합니다. Settings 탭에서 다운로드해 주세요.",
+                "model": "Embedding",
                 "task_id": task.id.clone(),
                 "action": "open_settings"
             }));
@@ -1080,7 +1080,7 @@ pub async fn process_task(
         }
 
         let pug_lines: Vec<String> = light_pug.lines().map(|s| s.to_string()).collect();
-        let mut line_embeddings = vec![vec![0.0; 384]; pug_lines.len()];
+        let mut line_embeddings = vec![vec![0.0; logis_schema::embed_space::EMBED_DIM]; pug_lines.len()];
         let mut wiped_indices = vec![false; pug_lines.len()];
 
         let early_doc_title = {
@@ -1114,9 +1114,9 @@ pub async fn process_task(
             t_val
         };
         let early_title_emb = if !early_doc_title.is_empty() {
-            model.get_embedding(early_doc_title.clone()).await.unwrap_or(vec![0.0; 384])
+            model.get_embedding(early_doc_title.clone()).await.unwrap_or(vec![0.0; logis_schema::embed_space::EMBED_DIM])
         } else {
-            vec![0.0; 384]
+            vec![0.0; logis_schema::embed_space::EMBED_DIM]
         };
         
 
@@ -1292,7 +1292,7 @@ pub async fn process_task(
                                 continue;
                             }
 
-                            let drop_text_emb = model.get_embedding(text.clone()).await.unwrap_or(vec![0.0f32; 384]);
+                            let drop_text_emb = model.get_embedding(text.clone()).await.unwrap_or(vec![0.0f32; logis_schema::embed_space::EMBED_DIM]);
                             let title_protect_sim = cosine_similarity(&early_title_emb, &drop_text_emb);
                             if title_protect_sim > 0.40 {
                                 emit_term(&format!("  🛡️ [TITLE VECTOR PROTECT] 다중 구조 교차지만 타이틀 코사인 유사도({:.4})가 높아 도메인 시그널 보호: '{}' ({}회 발견)", title_protect_sim, text, count));
@@ -1327,7 +1327,7 @@ pub async fn process_task(
                     }
                 } else {
                     if text.len() > 3 {
-                        let text_emb = model.get_embedding(text.clone()).await.unwrap_or(vec![0.0f32; 384]);
+                        let text_emb = model.get_embedding(text.clone()).await.unwrap_or(vec![0.0f32; logis_schema::embed_space::EMBED_DIM]);
                         let ui_noise_score = max_pool_sim(&text_emb, &universal_prej_embs);
                         if ui_noise_score > 0.35 {
                             global_boilerplate_texts.insert(text.clone());
@@ -1367,7 +1367,7 @@ pub async fn process_task(
             //    페이즈를 선언해 두면 이후 Qwen 프리필까지 생성 모델이 개입하지 않습니다.
             model.enter_embedding_phase("step A line vectorization").await?;
             let vectors = model.get_embedding_batch(texts_to_embed.clone()).await
-                .unwrap_or_else(|_| vec![vec![0.0; 384]; texts_to_embed.len()]);
+                .unwrap_or_else(|_| vec![vec![0.0; logis_schema::embed_space::EMBED_DIM]; texts_to_embed.len()]);
             for (i, vector) in vectors.into_iter().enumerate() {
                 if i >= text_indices.len() { break; }
                 let original_idx = text_indices[i];
@@ -1517,7 +1517,7 @@ pub async fn process_task(
             }
 
             for (sel, block_pug) in track_a_pugs_clean {
-                let block_emb = block_embeddings_map.get(&block_pug).cloned().unwrap_or(vec![0.0; 384]);
+                let block_emb = block_embeddings_map.get(&block_pug).cloned().unwrap_or(vec![0.0; logis_schema::embed_space::EMBED_DIM]);
                 let block_prej_score = max_pool_sim(&block_emb, &universal_prej_embs);
                 
                 if block_prej_score > 0.50 {
@@ -1545,7 +1545,7 @@ pub async fn process_task(
                 let mut category_embs = Vec::new();
                 for cat in &categories {
                     let anchor_text = crate::parsing::get_page_type_classification_bias(cat, &doc_lang);
-                    let anchor_emb = model.get_embedding(anchor_text).await.unwrap_or(vec![0.0; 384]);
+                    let anchor_emb = model.get_embedding(anchor_text).await.unwrap_or(vec![0.0; logis_schema::embed_space::EMBED_DIM]);
                     category_embs.push(anchor_emb);
                 }
 
@@ -1741,7 +1741,7 @@ pub async fn process_task(
             };
 
             let mut doc_title = title_candidates.first().cloned().unwrap_or_default();
-            let mut title_emb = vec![0.0f32; 384];
+            let mut title_emb = vec![0.0f32; logis_schema::embed_space::EMBED_DIM];
 
             let categories = ["order", "goods", "tracking", "review", "coupon", "event"];
             let mut best_type = "".to_string();
@@ -1783,12 +1783,12 @@ pub async fn process_task(
                 let phrase_embs = model
                     .get_embedding_batch(phrases.clone())
                     .await
-                    .unwrap_or_else(|_| vec![vec![0.0; 384]; phrases.len()]);
+                    .unwrap_or_else(|_| vec![vec![0.0; logis_schema::embed_space::EMBED_DIM]; phrases.len()]);
                 category_phrase_embs.push((cat.to_string(), phrase_embs));
                 category_phrase_texts.push(phrases);
                 category_protected.push(protected);
                 let title_only_bias = format!("{} {}", cat, localized_type);
-                let title_only_emb = model.get_embedding(title_only_bias).await.unwrap_or(vec![0.0; 384]);
+                let title_only_emb = model.get_embedding(title_only_bias).await.unwrap_or(vec![0.0; logis_schema::embed_space::EMBED_DIM]);
                 category_title_only_embs.push((cat.to_string(), title_only_emb));
             }
 
@@ -1923,7 +1923,7 @@ pub async fn process_task(
                     let cand_embs = model
                         .get_embedding_batch(title_candidates.clone())
                         .await
-                        .unwrap_or_else(|_| vec![vec![0.0; 384]; title_candidates.len()]);                   
+                        .unwrap_or_else(|_| vec![vec![0.0; logis_schema::embed_space::EMBED_DIM]; title_candidates.len()]);                   
                     
                     let mut raw_contrast: Vec<f32> = vec![0.0; title_candidates.len()];
                     let mut raw_chrome: Vec<f32> = vec![0.0; title_candidates.len()];
@@ -2143,7 +2143,7 @@ pub async fn process_task(
                 if windows.is_empty() {
                     Vec::new()
                 } else {
-                    let raw_embs = model.get_embedding_batch(windows.clone()).await.unwrap_or_else(|_| vec![vec![0.0; 384]; windows.len()]);
+                    let raw_embs = model.get_embedding_batch(windows.clone()).await.unwrap_or_else(|_| vec![vec![0.0; logis_schema::embed_space::EMBED_DIM]; windows.len()]);
 
                     let mut gated: Vec<Vec<f32>> = Vec::with_capacity(raw_embs.len());
                     let mut dropped_win = 0usize;
@@ -2239,7 +2239,7 @@ pub async fn process_task(
                     let tok_embs = model
                         .get_embedding_batch(tokens.clone())
                         .await
-                        .unwrap_or_else(|_| vec![vec![0.0; 384]; tokens.len()]);
+                        .unwrap_or_else(|_| vec![vec![0.0; logis_schema::embed_space::EMBED_DIM]; tokens.len()]);
                     let mut raw: Vec<f32> = Vec::with_capacity(categories.len());
                     let mut winner_tok: Vec<String> = Vec::with_capacity(categories.len());
                     for ci in 0..categories.len() {
@@ -2421,9 +2421,9 @@ pub async fn process_task(
             if cancellation_token.load(Ordering::Relaxed) { return Err(anyhow::anyhow!("Task cancelled")); }
             println!("[Scheduler] Starting DISK BRIDGE RELAY (Load Base -> Is Detail)");
             let (list_bias, form_bias, layout_prejudice) = crate::parsing::get_combinatorial_layout_bias(&[&page_type], &doc_lang);
-            let prej_emb: Vec<f32> = model.get_embedding(layout_prejudice.clone()).await.unwrap_or(vec![0.0f32; 384]);
-            let list_bias_emb: Vec<f32> = model.get_embedding(list_bias.clone()).await.unwrap_or(vec![0.0f32; 384]);
-            let form_bias_emb: Vec<f32> = model.get_embedding(form_bias.clone()).await.unwrap_or(vec![0.0f32; 384]);
+            let prej_emb: Vec<f32> = model.get_embedding(layout_prejudice.clone()).await.unwrap_or(vec![0.0f32; logis_schema::embed_space::EMBED_DIM]);
+            let list_bias_emb: Vec<f32> = model.get_embedding(list_bias.clone()).await.unwrap_or(vec![0.0f32; logis_schema::embed_space::EMBED_DIM]);
+            let form_bias_emb: Vec<f32> = model.get_embedding(form_bias.clone()).await.unwrap_or(vec![0.0f32; logis_schema::embed_space::EMBED_DIM]);
 
             let list_phrases = split_bias_phrases(&list_bias);
             let form_phrases = split_bias_phrases(&form_bias);
@@ -2463,7 +2463,7 @@ pub async fn process_task(
                     if phrases.is_empty() {
                         Vec::new()
                     } else {
-                        model.get_embedding_batch(phrases.clone()).await.unwrap_or_else(|_| vec![vec![0.0; 384]; phrases.len()])
+                        model.get_embedding_batch(phrases.clone()).await.unwrap_or_else(|_| vec![vec![0.0; logis_schema::embed_space::EMBED_DIM]; phrases.len()])
                     }
                 };
 
@@ -2661,7 +2661,7 @@ pub async fn process_task(
                     out.split_whitespace().collect::<Vec<_>>().join(" ")
                 };
 
-                let sel_emb = model.get_embedding(sel_naturalized.clone()).await.unwrap_or(vec![0.0f32; 384]);
+                let sel_emb = model.get_embedding(sel_naturalized.clone()).await.unwrap_or(vec![0.0f32; logis_schema::embed_space::EMBED_DIM]);
                 let sel_nav_score = max_pool_sim(&sel_emb, &nav_block_prej_embs);
 
                 let sel_id_class_tokens: String = sel.to_lowercase()
@@ -2683,7 +2683,7 @@ pub async fn process_task(
                 let mut sel_id_nav_score = 0.0f32;
                 let mut sel_id_emb_opt: Option<Vec<f32>> = None;
                 if !sel_id_class_tokens.is_empty() {
-                    let sel_id_emb = model.get_embedding(sel_id_class_tokens.clone()).await.unwrap_or(vec![0.0f32; 384]);
+                    let sel_id_emb = model.get_embedding(sel_id_class_tokens.clone()).await.unwrap_or(vec![0.0f32; logis_schema::embed_space::EMBED_DIM]);
                     sel_id_nav_score = max_pool_sim(&sel_id_emb, &nav_block_prej_embs);
                     sel_id_emb_opt = Some(sel_id_emb);
                 }
@@ -2736,7 +2736,7 @@ pub async fn process_task(
 
             for (i, sel, block_pug, sel_nav_carry) in track_bc_pugs_clean {
                 let is_list_track = i < 5;
-                let block_emb = bc_embeddings_map.get(&block_pug).cloned().unwrap_or(vec![0.0; 384]);
+                let block_emb = bc_embeddings_map.get(&block_pug).cloned().unwrap_or(vec![0.0; logis_schema::embed_space::EMBED_DIM]);
 
                 let nav_block_score = max_pool_sim(&block_emb, &nav_block_prej_embs);
 
@@ -2769,7 +2769,7 @@ pub async fn process_task(
                     // 🌟 [CROSSOVER] sel 은 위쪽 NAV 판정에서 이미 임베딩된 문자열입니다.
                     //    get_embedding 의 메모리 캐시가 재계산을 차단하므로
                     //    이 호출은 GPU 연산 없이 즉시 반환됩니다. (구조 변경 없음)
-                    let sel_emb = model.get_embedding(sel.to_lowercase()).await.unwrap_or(vec![0.0f32; 384]);
+                    let sel_emb = model.get_embedding(sel.to_lowercase()).await.unwrap_or(vec![0.0f32; logis_schema::embed_space::EMBED_DIM]);
                     let sel_list_sim = cosine_similarity(&list_bias_emb, &sel_emb);
                     if sel_list_sim > 0.30 {
                         b_prej_score *= 0.70; 
@@ -2783,7 +2783,7 @@ pub async fn process_task(
                         emit_term(&format!("  ⚠️ [TRACK B (LIST)] Anchor: {} Ignored. Selector: '{}' (Prej {:.4} > Bias {:.4})", track_bc_indices[i] + 1, sel, b_prej_score, b_list_score));
                     }
                 } else {
-                    let sel_emb = model.get_embedding(sel.to_lowercase()).await.unwrap_or(vec![0.0f32; 384]);
+                    let sel_emb = model.get_embedding(sel.to_lowercase()).await.unwrap_or(vec![0.0f32; logis_schema::embed_space::EMBED_DIM]);
                     let sel_form_sim = cosine_similarity(&form_bias_emb, &sel_emb);
                     if sel_form_sim > 0.30 {
                         b_prej_score *= 0.70;
@@ -2821,7 +2821,7 @@ pub async fn process_task(
                     (0.0f32, 0.0f32, String::new())
                 } else {
                     let head_texts: Vec<String> = heads.iter().map(|(_, t)| t.clone()).collect();
-                    let head_embs = model.get_embedding_batch(head_texts.clone()).await.unwrap_or_else(|_| vec![vec![0.0; 384]; head_texts.len()]);
+                    let head_embs = model.get_embedding_batch(head_texts.clone()).await.unwrap_or_else(|_| vec![vec![0.0; logis_schema::embed_space::EMBED_DIM]; head_texts.len()]);
 
                     let mut best_tier = usize::MAX;
                     let mut best_gap = -1.0f32;
@@ -2930,7 +2930,7 @@ pub async fn process_task(
                 } else {
                     let mut all_embs: Vec<Vec<Vec<f32>>> = Vec::new();
                     for (rows, _) in &harvested {
-                        let e = model.get_embedding_batch(rows.clone()).await.unwrap_or_else(|_| vec![vec![0.0; 384]; rows.len()]);
+                        let e = model.get_embedding_batch(rows.clone()).await.unwrap_or_else(|_| vec![vec![0.0; logis_schema::embed_space::EMBED_DIM]; rows.len()]);
                         all_embs.push(e);
                     }
 
@@ -3038,7 +3038,7 @@ pub async fn process_task(
             );
             if decision_margin < 0.02 {
                 emit_term(&format!("  ⚠️ [LOW-CONFIDENCE FALLBACK] 판정 마진 {:.4} < 0.02. 전체 PUG 직접 임베딩 폴백 가동.", decision_margin));
-                let fallback_pug_emb = model.get_embedding(filtered_light_pug.clone()).await.unwrap_or(vec![0.0f32; 384]);
+                let fallback_pug_emb = model.get_embedding(filtered_light_pug.clone()).await.unwrap_or(vec![0.0f32; logis_schema::embed_space::EMBED_DIM]);
 
                 let fallback_form_sim = max_pool_sim(&fallback_pug_emb, &form_phrase_embs);
                 let fallback_list_sim = max_pool_sim(&fallback_pug_emb, &list_phrase_embs);
@@ -3963,7 +3963,7 @@ pub async fn process_task(
                     Vec::new()
                 } else {
                     model.get_embedding_batch(phrases.clone()).await
-                        .unwrap_or_else(|_| vec![vec![0.0; 384]; phrases.len()])
+                        .unwrap_or_else(|_| vec![vec![0.0; logis_schema::embed_space::EMBED_DIM]; phrases.len()])
                 }
             };
             
@@ -3979,7 +3979,7 @@ pub async fn process_task(
                     Vec::new()
                 } else {
                     model.get_embedding_batch(phrases.clone()).await
-                        .unwrap_or_else(|_| vec![vec![0.0; 384]; phrases.len()])
+                        .unwrap_or_else(|_| vec![vec![0.0; logis_schema::embed_space::EMBED_DIM]; phrases.len()])
                 }
             };
             emit_term(&format!(
@@ -4009,7 +4009,7 @@ pub async fn process_task(
                             let mut chrome_sim = 0.0f32;
                             let mut sim_pool: Vec<f32> = Vec::new();
                             if !enum_guard_embs.is_empty() || !ui_action_embs.is_empty() {
-                                let t_emb = model.get_embedding(text.clone()).await.unwrap_or(vec![0.0f32; 384]);
+                                let t_emb = model.get_embedding(text.clone()).await.unwrap_or(vec![0.0f32; logis_schema::embed_space::EMBED_DIM]);
                                 for ge in &enum_guard_embs {
                                     let s = cosine_similarity(ge, &t_emb);
                                     sim_pool.push(s);
@@ -4151,7 +4151,7 @@ pub async fn process_task(
                 model.prefetch_embeddings_pinned(pre).await;
             }
             for (f_idx, (fname, _, bias_target, predefined_prej)) in fields.iter().enumerate() {
-                let bias_emb = model.get_embedding(bias_target.clone()).await.unwrap_or(vec![0.0; 384]);
+                let bias_emb = model.get_embedding(bias_target.clone()).await.unwrap_or(vec![0.0; logis_schema::embed_space::EMBED_DIM]);
 
                 let (phrases, phrase_weights) = split_bias_phrases_weighted(bias_target);
                 let p_embs = if phrases.is_empty() {
@@ -4195,10 +4195,10 @@ pub async fn process_task(
 
 
             let (_, layout_prejudice) = crate::parsing::get_layout_bias(&page_type, &doc_lang);
-            let layout_prej_emb = model.get_embedding(layout_prejudice.clone()).await.unwrap_or(vec![0.0; 384]);
+            let layout_prej_emb = model.get_embedding(layout_prejudice.clone()).await.unwrap_or(vec![0.0; logis_schema::embed_space::EMBED_DIM]);
 
             let mut thead_lines: Vec<String> = thead_pug.lines().map(|s| s.to_string()).collect();
-            let mut thead_embeddings = vec![vec![0.0; 384]; thead_lines.len()];
+            let mut thead_embeddings = vec![vec![0.0; logis_schema::embed_space::EMBED_DIM]; thead_lines.len()];
             
 
             let header_grid = HeaderGrid::new(parse_pug_grid(&thead_lines));
@@ -4324,7 +4324,7 @@ pub async fn process_task(
                 let header_embs: Vec<Vec<f32>> = model
                     .get_embedding_batch(unique_headers.clone())
                     .await
-                    .unwrap_or_else(|_| vec![vec![0.0; 384]; unique_headers.len()]);
+                    .unwrap_or_else(|_| vec![vec![0.0; logis_schema::embed_space::EMBED_DIM]; unique_headers.len()]);
                 let header_terminal: Vec<String> = unique_headers
                     .iter()
                     .map(|h| h.rsplit(" > ").next().unwrap_or("").trim().to_string())
@@ -4343,7 +4343,7 @@ pub async fn process_task(
                     Vec::new()
                 } else {
                     model.get_embedding_batch(leaf_batch.clone()).await
-                        .unwrap_or_else(|_| vec![vec![0.0; 384]; leaf_batch.len()])
+                        .unwrap_or_else(|_| vec![vec![0.0; logis_schema::embed_space::EMBED_DIM]; leaf_batch.len()])
                 };
                 let mut header_leaf_embs: Vec<Option<Vec<f32>>> = Vec::with_capacity(unique_headers.len());
                 {
@@ -4373,12 +4373,12 @@ pub async fn process_task(
                     let prej_phrases = prejudice_phrase_bank(&doc_lang, &page_type, fname);
 
                     let l_embs = model.get_embedding_batch(label_phrases.clone()).await
-                        .unwrap_or_else(|_| vec![vec![0.0; 384]; label_phrases.len()]);
+                        .unwrap_or_else(|_| vec![vec![0.0; logis_schema::embed_space::EMBED_DIM]; label_phrases.len()]);
                     let p_embs = if prej_phrases.is_empty() {
                         Vec::new()
                     } else {
                         model.get_embedding_batch(prej_phrases.clone()).await
-                            .unwrap_or_else(|_| vec![vec![0.0; 384]; prej_phrases.len()])
+                            .unwrap_or_else(|_| vec![vec![0.0; logis_schema::embed_space::EMBED_DIM]; prej_phrases.len()])
                     };
 
                     emit_term(&format!("  🏷️ [LABEL BANK] '{}' | 라벨 구 {}개 | 편견 구 {}개", fname, label_phrases.len(), p_embs.len()));
@@ -4487,7 +4487,7 @@ pub async fn process_task(
                 Vec::new()
             } else {
                 model.get_embedding_batch(idlink_label_phrases.clone()).await
-                    .unwrap_or_else(|_| vec![vec![0.0; 384]; idlink_label_phrases.len()])
+                    .unwrap_or_else(|_| vec![vec![0.0; logis_schema::embed_space::EMBED_DIM]; idlink_label_phrases.len()])
             };
 
             let mut idlink_prej_phrases = prejudice_phrase_bank(&doc_lang, &page_type, "id,link");
@@ -4504,7 +4504,7 @@ pub async fn process_task(
                 Vec::new()
             } else {
                 model.get_embedding_batch(idlink_prej_phrases.clone()).await
-                    .unwrap_or_else(|_| vec![vec![0.0; 384]; idlink_prej_phrases.len()])
+                    .unwrap_or_else(|_| vec![vec![0.0; logis_schema::embed_space::EMBED_DIM]; idlink_prej_phrases.len()])
             };
             emit_term(&format!("  🔑 [ID/LINK COSINE BANK] 라벨 구 {}개 | 편견 구 {}개 준비 완료.", idlink_label_embs.len(), idlink_prej_embs.len()));
 
@@ -4668,7 +4668,7 @@ pub async fn process_task(
                     }
                 }
 
-                let mut item_embeddings = vec![vec![0.0; 384]; item_lines.len()];
+                let mut item_embeddings = vec![vec![0.0; logis_schema::embed_space::EMBED_DIM]; item_lines.len()];
                 
 
                 let mut texts_to_embed = Vec::new();
@@ -4701,7 +4701,7 @@ pub async fn process_task(
                     //   쪼개므로, 여유가 넉넉하면 오히려 100보다 크게 묶어 더 빠릅니다.
                     //   캐시 적중분은 아예 연산되지 않아 실연산량 자체가 줄어듭니다.
                     let vectors = model.get_embedding_batch(texts_to_embed.clone()).await
-                        .unwrap_or_else(|_| vec![vec![0.0; 384]; texts_to_embed.len()]);
+                        .unwrap_or_else(|_| vec![vec![0.0; logis_schema::embed_space::EMBED_DIM]; texts_to_embed.len()]);
                     for (i, vector) in vectors.into_iter().enumerate() {
                         if i >= text_indices.len() { break; }
                         let original_idx = text_indices[i];
@@ -4919,7 +4919,7 @@ pub async fn process_task(
                     let action_scores: Option<(f32, f32)> = if multi_line && !ui_action_embs.is_empty() {
                         match fields.iter().position(|(n, _, _, _)| n == &owner_field) {
                             Some(oi) => {
-                                let v_emb = model.get_embedding(clean_text.to_string()).await.unwrap_or(vec![0.0f32; 384]);
+                                let v_emb = model.get_embedding(clean_text.to_string()).await.unwrap_or(vec![0.0f32; logis_schema::embed_space::EMBED_DIM]);
                                 if v_emb.iter().all(|&v| v == 0.0) {
                                     None
                                 } else {
@@ -5048,7 +5048,7 @@ pub async fn process_task(
                 if !idlink_cands.is_empty() && !idlink_label_embs.is_empty() {
                     let role_texts: Vec<String> = idlink_cands.iter().map(|c| c.role_phrase.clone()).collect();
                     let role_embs = model.get_embedding_batch(role_texts.clone()).await
-                        .unwrap_or_else(|_| vec![vec![0.0; 384]; role_texts.len()]);
+                        .unwrap_or_else(|_| vec![vec![0.0; logis_schema::embed_space::EMBED_DIM]; role_texts.len()]);
 
                     let mut best_score = f32::MIN;
                     let mut best_idx: Option<usize> = None;
@@ -6465,7 +6465,7 @@ pub async fn process_task(
                         if !cands.is_empty() && !idlink_label_embs.is_empty() {
                             let role_texts: Vec<String> = cands.iter().map(|c| c.role_phrase.clone()).collect();
                             let role_embs = model.get_embedding_batch(role_texts.clone()).await
-                                .unwrap_or_else(|_| vec![vec![0.0; 384]; role_texts.len()]);
+                                .unwrap_or_else(|_| vec![vec![0.0; logis_schema::embed_space::EMBED_DIM]; role_texts.len()]);
 
                             let mut best = f32::MIN;
                             let mut best_i: Option<usize> = None;
@@ -6553,7 +6553,7 @@ pub async fn process_task(
                             if !cands.is_empty() && !idlink_label_embs.is_empty() {
                                 let label_texts: Vec<String> = cands.iter().map(|c| c.label_phrase.clone()).collect();
                                 let label_embs = model.get_embedding_batch(label_texts.clone()).await
-                                    .unwrap_or_else(|_| vec![vec![0.0; 384]; label_texts.len()]);
+                                    .unwrap_or_else(|_| vec![vec![0.0; logis_schema::embed_space::EMBED_DIM]; label_texts.len()]);
 
                                 for (ci, c) in cands.iter().enumerate() {
                                     if !id_shape_allowed(&c.token, &confirmed_id_shapes) {
@@ -6766,7 +6766,7 @@ pub async fn process_task(
             model.enter_embedding_phase("detail vectorization").await?;
             if cancellation_token.load(Ordering::Relaxed) { return Err(anyhow::anyhow!("Task cancelled")); }
             let (_, layout_prejudice) = crate::parsing::get_layout_bias(&page_type, &doc_lang);
-            let layout_prej_emb = model.get_embedding(layout_prejudice.clone()).await.unwrap_or(vec![0.0; 384]);
+            let layout_prej_emb = model.get_embedding(layout_prejudice.clone()).await.unwrap_or(vec![0.0; logis_schema::embed_space::EMBED_DIM]);
 
             let fields = parsing::get_detail_schema_fields(&page_type, &url, &doc_lang);
             let total_fields = fields.len();
@@ -6828,7 +6828,7 @@ pub async fn process_task(
                 ));
             }
 
-            let mut line_embeddings = vec![vec![0.0; 384]; pug_lines.len()];
+            let mut line_embeddings = vec![vec![0.0; logis_schema::embed_space::EMBED_DIM]; pug_lines.len()];
             
 
             let mut texts_to_embed = Vec::new();
@@ -6850,7 +6850,7 @@ pub async fn process_task(
                 // 🌟 [CROSSOVER] 리스트 경로와 같은 이유로 고정 청킹을 제거합니다.
                 //    여유 판정과 캐시는 get_embedding_batch 가 담당합니다.
                 let vectors = model.get_embedding_batch(texts_to_embed.clone()).await
-                    .unwrap_or_else(|_| vec![vec![0.0; 384]; texts_to_embed.len()]);
+                    .unwrap_or_else(|_| vec![vec![0.0; logis_schema::embed_space::EMBED_DIM]; texts_to_embed.len()]);
                 for (i, vector) in vectors.into_iter().enumerate() {
                     if i >= text_indices.len() { break; }
                     let original_idx = text_indices[i];
@@ -6861,8 +6861,8 @@ pub async fn process_task(
 
 
             let (list_bias, form_bias, _) = crate::parsing::get_combinatorial_layout_bias(&[&page_type], &doc_lang);
-            let list_bias_emb: Vec<f32> = model.get_embedding(list_bias.clone()).await.unwrap_or(vec![0.0f32; 384]);
-            let form_bias_emb: Vec<f32> = model.get_embedding(form_bias.clone()).await.unwrap_or(vec![0.0f32; 384]);
+            let list_bias_emb: Vec<f32> = model.get_embedding(list_bias.clone()).await.unwrap_or(vec![0.0f32; logis_schema::embed_space::EMBED_DIM]);
+            let form_bias_emb: Vec<f32> = model.get_embedding(form_bias.clone()).await.unwrap_or(vec![0.0f32; logis_schema::embed_space::EMBED_DIM]);
             
             let mut wiped_indices = vec![false; pug_lines.len()];
             let mut processed_blocks = std::collections::HashSet::new();
@@ -7009,7 +7009,7 @@ pub async fn process_task(
 
             for block_pug in stage3_pugs {
                 if block_pug.is_empty() { continue; }
-                let block_emb = stage3_embeddings_map.get(&block_pug).cloned().unwrap_or(vec![0.0; 384]);
+                let block_emb = stage3_embeddings_map.get(&block_pug).cloned().unwrap_or(vec![0.0; logis_schema::embed_space::EMBED_DIM]);
                 
                 let block_prej_score = cosine_similarity(&layout_prej_emb, &block_emb);
                 let block_list_score = cosine_similarity(&list_bias_emb, &block_emb);
@@ -7080,7 +7080,7 @@ pub async fn process_task(
                 .prefetch_embeddings_pinned(crate::utils::ai_utils::field_bank_prefetch_texts(&fields, Some((doc_lang.as_str(), page_type.as_str()))))
                 .await;
             for (f_idx, (fname, _, bias_target, predefined_prej)) in fields.iter().enumerate() {
-                let bias_emb = model.get_embedding(bias_target.clone()).await.unwrap_or(vec![0.0; 384]);
+                let bias_emb = model.get_embedding(bias_target.clone()).await.unwrap_or(vec![0.0; logis_schema::embed_space::EMBED_DIM]);
 
                 let (phrases, phrase_weights) = split_bias_phrases_weighted(bias_target);
                 let p_embs = if phrases.is_empty() {
@@ -7097,7 +7097,7 @@ pub async fn process_task(
                     Vec::new()
                 } else {
                     model.get_embedding_batch(prej_phrases.clone()).await
-                        .unwrap_or_else(|_| vec![vec![0.0; 384]; prej_phrases.len()])
+                        .unwrap_or_else(|_| vec![vec![0.0; logis_schema::embed_space::EMBED_DIM]; prej_phrases.len()])
                 };
                 field_prej_phrase_embs.push(prej_p_embs);
 
@@ -7183,7 +7183,7 @@ pub async fn process_task(
                 Vec::new()
             } else {
                 model.get_embedding_batch(idlink_label_phrases.clone()).await
-                    .unwrap_or_else(|_| vec![vec![0.0; 384]; idlink_label_phrases.len()])
+                    .unwrap_or_else(|_| vec![vec![0.0; logis_schema::embed_space::EMBED_DIM]; idlink_label_phrases.len()])
             };
             let mut idlink_prej_phrases = prejudice_phrase_bank(&doc_lang, &page_type, "id,link");
             for extra in [
@@ -7199,7 +7199,7 @@ pub async fn process_task(
                 Vec::new()
             } else {
                 model.get_embedding_batch(idlink_prej_phrases.clone()).await
-                    .unwrap_or_else(|_| vec![vec![0.0; 384]; idlink_prej_phrases.len()])
+                    .unwrap_or_else(|_| vec![vec![0.0; logis_schema::embed_space::EMBED_DIM]; idlink_prej_phrases.len()])
             };
             emit_term(&format!("  🔑 [ID/LINK COSINE BANK] 라벨 구 {}개 | 편견 구 {}개 준비 완료.", idlink_label_embs.len(), idlink_prej_embs.len()));
 
@@ -7221,7 +7221,7 @@ pub async fn process_task(
                 if !url_cands.is_empty() && !idlink_label_embs.is_empty() {
                     let role_texts: Vec<String> = url_cands.iter().map(|c| c.role_phrase.clone()).collect();
                     let role_embs = model.get_embedding_batch(role_texts.clone()).await
-                        .unwrap_or_else(|_| vec![vec![0.0; 384]; role_texts.len()]);
+                        .unwrap_or_else(|_| vec![vec![0.0; logis_schema::embed_space::EMBED_DIM]; role_texts.len()]);
 
                     let mut best = f32::MIN;
                     let mut best_i: Option<usize> = None;
@@ -7268,7 +7268,7 @@ pub async fn process_task(
                 if !cands.is_empty() {
                     let role_texts: Vec<String> = cands.iter().map(|c| c.role_phrase.clone()).collect();
                     let role_embs = model.get_embedding_batch(role_texts.clone()).await
-                        .unwrap_or_else(|_| vec![vec![0.0; 384]; role_texts.len()]);
+                        .unwrap_or_else(|_| vec![vec![0.0; logis_schema::embed_space::EMBED_DIM]; role_texts.len()]);
 
                     let mut best = f32::MIN;
                     let mut best_i: Option<usize> = None;
@@ -7368,12 +7368,12 @@ pub async fn process_task(
                 }
 
                 let leaf_embs: Vec<Vec<f32>> = model.get_embedding_batch(unique_leaf.clone()).await
-                    .unwrap_or_else(|_| vec![vec![0.0; 384]; unique_leaf.len()]);
+                    .unwrap_or_else(|_| vec![vec![0.0; logis_schema::embed_space::EMBED_DIM]; unique_leaf.len()]);
                 let section_texts: Vec<String> = unique_section.iter()
                     .map(|s| if s.is_empty() { " ".to_string() } else { s.clone() })
                     .collect();
                 let section_embs: Vec<Vec<f32>> = model.get_embedding_batch(section_texts.clone()).await
-                    .unwrap_or_else(|_| vec![vec![0.0; 384]; section_texts.len()]);
+                    .unwrap_or_else(|_| vec![vec![0.0; logis_schema::embed_space::EMBED_DIM]; section_texts.len()]);
 
                 let mut d_field_names: Vec<String> = Vec::new();
                 let mut d_label_embs: Vec<Vec<Vec<f32>>> = Vec::new();
@@ -7390,12 +7390,12 @@ pub async fn process_task(
                     if lp.is_empty() { continue; }
                     let pp = prejudice_phrase_bank(&doc_lang, &page_type, fname);
                     let le = model.get_embedding_batch(lp.clone()).await
-                        .unwrap_or_else(|_| vec![vec![0.0; 384]; lp.len()]);
+                        .unwrap_or_else(|_| vec![vec![0.0; logis_schema::embed_space::EMBED_DIM]; lp.len()]);
                     let pe = if pp.is_empty() {
                         Vec::new()
                     } else {
                         model.get_embedding_batch(pp.clone()).await
-                            .unwrap_or_else(|_| vec![vec![0.0; 384]; pp.len()])
+                            .unwrap_or_else(|_| vec![vec![0.0; logis_schema::embed_space::EMBED_DIM]; pp.len()])
                     };
                     d_field_names.push(fname.clone());
                     d_label_embs.push(le);
@@ -7895,12 +7895,12 @@ pub async fn process_task(
                         v
                     };
                     let rival_bank = model.get_embedding_batch(rival_phrases.clone()).await
-                        .unwrap_or_else(|_| vec![vec![0.0; 384]; rival_phrases.len()]);
+                        .unwrap_or_else(|_| vec![vec![0.0; logis_schema::embed_space::EMBED_DIM]; rival_phrases.len()]);
 
                     let mut scored: Vec<(usize, f32)> = Vec::new();
                     for (gi, g) in select_groups.iter().enumerate() {
                         let opt_embs = model.get_embedding_batch(g.options.clone()).await
-                            .unwrap_or_else(|_| vec![vec![0.0; 384]; g.options.len()]);
+                            .unwrap_or_else(|_| vec![vec![0.0; logis_schema::embed_space::EMBED_DIM]; g.options.len()]);
                         let mut s_sum = 0.0f32;
                         let mut r_sum = 0.0f32;
                         let mut cnt = 0usize;
@@ -7919,7 +7919,7 @@ pub async fn process_task(
                         let s_mean = s_sum / (cnt as f32);
                         let r_mean = r_sum / (cnt as f32);
 
-                        let role_emb = model.get_embedding(g.role_phrase.clone()).await.unwrap_or(vec![0.0; 384]);
+                        let role_emb = model.get_embedding(g.role_phrase.clone()).await.unwrap_or(vec![0.0; logis_schema::embed_space::EMBED_DIM]);
                         let mut role_status = 0.0f32;
                         for (_, kb) in &key_banks {
                             let s = max_pool_sim(&role_emb, kb);
@@ -8048,7 +8048,7 @@ pub async fn process_task(
                     }
                     if let Some(gi) = chosen.filter(|_| !pair_conflict) {
                         let g = &select_groups[gi];
-                        let sel_emb = model.get_embedding(g.selected.clone()).await.unwrap_or(vec![0.0; 384]);
+                        let sel_emb = model.get_embedding(g.selected.clone()).await.unwrap_or(vec![0.0; logis_schema::embed_space::EMBED_DIM]);
                         let key_scores = status_key_scores(&sel_emb, &key_banks);
                         for (k, s) in key_scores.iter() {
                             emit_term(&format!("      🧭 [STATUS KEY] '{}' ← selected \"{}\" | MaxPool: {:.4}", k, g.selected, s));
@@ -9472,7 +9472,7 @@ pub async fn process_task(
                     status_map.insert(raw.clone(), key);
                     continue;
                 }
-                let emb = model.get_embedding(raw.clone()).await.unwrap_or(vec![0.0f32; 384]);
+                let emb = model.get_embedding(raw.clone()).await.unwrap_or(vec![0.0f32; logis_schema::embed_space::EMBED_DIM]);
                 let pick = pick_status_key(&status_key_scores(&emb, &banks));
                 if pick.second > f32::MIN {
                     crate::utils::score_dynamics::record_baseline("commerce.status_canonical_margin", pick.top - pick.second);
@@ -9709,7 +9709,7 @@ pub async fn process_task(
                     }
                     let tracking_text = parsing::json_to_natural_language(&tracking_data);
                     let masked_tracking_text = tracking_text.clone();
-                    let tracking_vector = model.get_embedding(tracking_text.clone()).await.unwrap_or(vec![0.0; 384]);
+                    let tracking_vector = model.get_embedding(tracking_text.clone()).await.unwrap_or(vec![0.0; logis_schema::embed_space::EMBED_DIM]);
                     tracking_data.as_object_mut().unwrap().insert("text".to_string(), json!(tracking_text));
                     tracking_data.as_object_mut().unwrap().insert("masked_text".to_string(), json!(masked_tracking_text));
                     let tracking_bcc = entity_bcc("tracking", &task.cc);
@@ -9959,10 +9959,10 @@ pub async fn process_task(
                     }
 
                     let phrase_embs = if phrases.is_empty() {
-                        vec![vec![0.0f32; 384]]
+                        vec![vec![0.0f32; logis_schema::embed_space::EMBED_DIM]]
                     } else {
                         model.get_embedding_batch(phrases.clone()).await
-                            .unwrap_or_else(|_| vec![vec![0.0; 384]; phrases.len()])
+                            .unwrap_or_else(|_| vec![vec![0.0; logis_schema::embed_space::EMBED_DIM]; phrases.len()])
                     };
 
                     let fmt_str = crate::nl_convert::field_format_to_string(fname);
@@ -9997,7 +9997,7 @@ pub async fn process_task(
                     move |text: String| {
                         let m = model_for_embed.clone();
                         async move {
-                            m.get_embedding(text).await.unwrap_or(vec![0.0; 384])
+                            m.get_embedding(text).await.unwrap_or(vec![0.0; logis_schema::embed_space::EMBED_DIM])
                         }
                     },
                     move |texts: Vec<String>| {
@@ -10031,7 +10031,7 @@ pub async fn process_task(
                             .collect();
 
                         let chunk_embs = model.get_embedding_batch(chunk_texts.clone()).await
-                            .unwrap_or_else(|_| vec![vec![0.0; 384]; chunk_texts.len()]);
+                            .unwrap_or_else(|_| vec![vec![0.0; logis_schema::embed_space::EMBED_DIM]; chunk_texts.len()]);
 
                         let metas: Vec<&crate::nl_convert::ChunkMetadata> =
                             indexable_chunks.iter().map(|(_, c)| *c).collect();
@@ -10062,9 +10062,9 @@ pub async fn process_task(
                             localized_texts.push(l);
                         }
                         let anchor_embs = model.get_embedding_batch(anchor_texts.clone()).await
-                            .unwrap_or_else(|_| vec![vec![0.0; 384]; anchor_texts.len()]);
+                            .unwrap_or_else(|_| vec![vec![0.0; logis_schema::embed_space::EMBED_DIM]; anchor_texts.len()]);
                         let localized_embs = model.get_embedding_batch(localized_texts.clone()).await
-                            .unwrap_or_else(|_| vec![vec![0.0; 384]; localized_texts.len()]);
+                            .unwrap_or_else(|_| vec![vec![0.0; logis_schema::embed_space::EMBED_DIM]; localized_texts.len()]);
 
                         let mut alias_saved = 0usize;
 
@@ -10081,8 +10081,8 @@ pub async fn process_task(
                                 _ => (0.40f32, 0.30f32, 0.30f32),
                             };
 
-                            let mut final_vec = vec![0.0f32; 384];
-                            for d in 0..384 {
+                            let mut final_vec = vec![0.0f32; logis_schema::embed_space::EMBED_DIM];
+                            for d in 0..logis_schema::embed_space::EMBED_DIM {
                                 final_vec[d] = chunk_vec[d] * w_chunk
                                     + anchor_emb[d] * w_anchor
                                     + localized_emb[d] * w_local;
@@ -10090,7 +10090,7 @@ pub async fn process_task(
                             
                             let norm: f32 = final_vec.iter().map(|x| x * x).sum::<f32>().sqrt();
                             if norm > 0.0 {
-                                for d in 0..384 { final_vec[d] /= norm; }
+                                for d in 0..logis_schema::embed_space::EMBED_DIM { final_vec[d] /= norm; }
                             }
 
                             let _ = store.upsert_chunk(
@@ -10337,10 +10337,10 @@ pub async fn process_task(
                             }
 
                             let phrase_embs = if phrases.is_empty() {
-                                vec![vec![0.0f32; 384]]
+                                vec![vec![0.0f32; logis_schema::embed_space::EMBED_DIM]]
                             } else {
                                 model.get_embedding_batch(phrases.clone()).await
-                                    .unwrap_or_else(|_| vec![vec![0.0; 384]; phrases.len()])
+                                    .unwrap_or_else(|_| vec![vec![0.0; logis_schema::embed_space::EMBED_DIM]; phrases.len()])
                             };
 
                             let fmt_str = crate::nl_convert::field_format_to_string(fname);
@@ -10367,7 +10367,7 @@ pub async fn process_task(
                             move |text: String| {
                                 let m = model_for_embed.clone();
                                 async move {
-                                    m.get_embedding(text).await.unwrap_or(vec![0.0; 384])
+                                    m.get_embedding(text).await.unwrap_or(vec![0.0; logis_schema::embed_space::EMBED_DIM])
                                 }
                             },
                             move |texts: Vec<String>| {
@@ -10400,7 +10400,7 @@ pub async fn process_task(
                                     .collect();
 
                                 let chunk_embs = model.get_embedding_batch(chunk_texts.clone()).await
-                                    .unwrap_or_else(|_| vec![vec![0.0; 384]; chunk_texts.len()]);
+                                    .unwrap_or_else(|_| vec![vec![0.0; logis_schema::embed_space::EMBED_DIM]; chunk_texts.len()]);
 
                                 
                                 
@@ -10444,9 +10444,9 @@ pub async fn process_task(
                                     localized_texts.push(l);
                                 }
                                 let anchor_embs = model.get_embedding_batch(anchor_texts.clone()).await
-                                    .unwrap_or_else(|_| vec![vec![0.0; 384]; anchor_texts.len()]);
+                                    .unwrap_or_else(|_| vec![vec![0.0; logis_schema::embed_space::EMBED_DIM]; anchor_texts.len()]);
                                 let localized_embs = model.get_embedding_batch(localized_texts.clone()).await
-                                    .unwrap_or_else(|_| vec![vec![0.0; 384]; localized_texts.len()]);
+                                    .unwrap_or_else(|_| vec![vec![0.0; logis_schema::embed_space::EMBED_DIM]; localized_texts.len()]);
 
                                 let mut alias_saved = 0usize;
 
@@ -10462,15 +10462,15 @@ pub async fn process_task(
                                         _ => (0.40f32, 0.30f32, 0.30f32),
                                     };
 
-                                    let mut final_vec = vec![0.0f32; 384];
-                                    for d in 0..384 {
+                                    let mut final_vec = vec![0.0f32; logis_schema::embed_space::EMBED_DIM];
+                                    for d in 0..logis_schema::embed_space::EMBED_DIM {
                                         final_vec[d] = chunk_vec[d] * w_chunk
                                             + anchor_emb[d] * w_anchor
                                             + localized_emb[d] * w_local;
                                     }
                                     let norm: f32 = final_vec.iter().map(|x| x * x).sum::<f32>().sqrt();
                                     if norm > 0.0 {
-                                        for d in 0..384 { final_vec[d] /= norm; }
+                                        for d in 0..logis_schema::embed_space::EMBED_DIM { final_vec[d] /= norm; }
                                     }
 
                                     let _ = store.upsert_chunk(

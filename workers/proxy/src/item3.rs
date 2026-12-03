@@ -469,11 +469,22 @@ async fn relate_row(ctx: &mut Ctx, env: &Env) -> R<()> {
                 ctx.embeddings = V::Undef;
                 ctx.s_VectorizeVector = V::Undef;
                 if ctx.models.g("cloudflare")?.truthy() {
-                    let out = env.ai_run("@cf/google/embeddinggemma-300m", &obj! { "text" => vec![ctx.semantic.clone()] }).await?;
+                    let prompt = logis_worker_common::embed::format_embed_document(
+                        None,
+                        &ctx.semantic.to_str(),
+                    );
+                    let out = env
+                        .ai_run(
+                            logis_worker_common::embed::WORKERS_AI_EMBED_MODEL,
+                            &obj! { "text" => vec![V::from(prompt.as_str())] },
+                        )
+                        .await?;
                     ctx.embeddings = out.g("data")?;
+                    let vals = logis_worker_common::embed::align_vector_to_local_dim(&ctx.embeddings.gi(0)?)
+                        .unwrap_or_else(|| ctx.embeddings.gi(0).unwrap_or(V::Undef));
                     ctx.s_VectorizeVector = V::from(vec![obj! {
                         "id" => edge.get("id"),
-                        "values" => ctx.embeddings.gi(0)?,
+                        "values" => vals,
                         "metadata" => metadata.clone(),
                     }]);
                     ctx.models.s_("cloudflare", dec(&ctx.models.g("cloudflare")?))?;
@@ -481,16 +492,27 @@ async fn relate_row(ctx: &mut Ctx, env: &Env) -> R<()> {
                 if !ctx.embeddings.truthy() && ctx.models.g("deepinfra")?.truthy() {
                     // 고침(fix-tirm): semantic.tirm() → semantic.trim()
                     let content = trim_of(&ctx.semantic, "semantic")?;
+                    let prompt = logis_worker_common::embed::format_embed_document(None, &content.to_str());
                     ctx.embeddings = crate::llm::deepinfra(
                         &ctx.deepinfra,
-                        &V::from("google/embeddinggemma-300m"),
+                        &V::from(logis_worker_common::embed::DEEPINFRA_EMBED_MODEL),
                         &V::from(""),
-                        &content,
+                        &V::from(prompt.as_str()),
                         &V::Undef,
                         &V::Undef,
                     )
                     .await?;
-                    ctx.s_VectorizeVector = map_vectors(&ctx.embeddings, &edge.get("id"), &metadata)?;
+                    if let Some(aligned) =
+                        logis_worker_common::embed::align_vector_to_local_dim(&ctx.embeddings)
+                    {
+                        ctx.s_VectorizeVector = V::from(vec![obj! {
+                            "id" => edge.get("id"),
+                            "values" => aligned,
+                            "metadata" => metadata.clone(),
+                        }]);
+                    } else {
+                        ctx.s_VectorizeVector = map_vectors(&ctx.embeddings, &edge.get("id"), &metadata)?;
+                    }
                     ctx.models.s_("deepinfra", dec(&ctx.models.g("deepinfra")?))?;
                 }
                 // 고침(fix-embeddings-continue): 임베딩이 없을 때 건너뛴다 (원본은 조건이 뒤집혀 있었다)

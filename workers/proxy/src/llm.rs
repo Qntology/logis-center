@@ -84,7 +84,7 @@ pub async fn deepinfra(key: &V, model: &V, system: &V, user: &V, config: &V, inl
         V::Str(s) => s.clone(),
         _ => return Err(logis_worker_common::Throw::type_error("model.indexOf is not a function")),
     };
-    let is_embedding = index_of(&model_str, "google/embeddinggemma-300m") > -1;
+    let is_embedding = logis_worker_common::embed::is_embedding_model(&model_str);
     if is_embedding {
         pathname = "embeddings";
         body = obj! { "input" => add(system, user), "model" => model.clone(), "encoding_format" => "float" };

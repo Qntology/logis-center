@@ -568,11 +568,22 @@ async fn tracking_row(ctx: &mut Ctx, env: &Env) -> R<()> {
             // 고침: `var embeddings` 도 상품마다 undefined 에서 시작한다
             ctx.embeddings = V::Undef;
             if ctx.models.g("cloudflare")?.truthy() {
-                let r = env.ai_run("@cf/google/embeddinggemma-300m", &obj! { "text" => arr![ctx.semantic.clone()] }).await?;
+                let prompt = logis_worker_common::embed::format_embed_document(
+                    None,
+                    &ctx.semantic.to_str(),
+                );
+                let r = env
+                    .ai_run(
+                        logis_worker_common::embed::WORKERS_AI_EMBED_MODEL,
+                        &obj! { "text" => arr![V::from(prompt.as_str())] },
+                    )
+                    .await?;
                 ctx.embeddings = r.g("data")?;
+                let vals = logis_worker_common::embed::align_vector_to_local_dim(&ctx.embeddings.gi(0)?)
+                    .unwrap_or_else(|| ctx.embeddings.gi(0).unwrap_or(V::Undef));
                 ctx.s_VectorizeVector = arr![obj! {
                     "id" => item.g("id")?,
-                    "values" => ctx.embeddings.gi(0)?,
+                    "values" => vals,
                     "metadata" => ctx.metadata.clone(),
                 }];
                 dec_key(&ctx.models, &V::from("cloudflare"))?;
@@ -581,20 +592,40 @@ async fn tracking_row(ctx: &mut Ctx, env: &Env) -> R<()> {
             if !ctx.embeddings.truthy() && ctx.models.g("deepinfra")?.truthy() {
                 // 고침: semantic.trim() (원본은 .tirm() 오타라 인자를 셀 때 TypeError 였다)
                 let text = trim_text(&ctx.semantic, "semantic")?;
-                ctx.embeddings = deepinfra(&ctx.deepinfra, &V::from("google/embeddinggemma-300m"), &V::from(""), &text, &V::Undef, &V::Undef).await?;
-                // embeddings.map((values, i) => ({ id: item.id, values, metadata }))
-                let list = match &ctx.embeddings {
-                    V::Arr(a) => a.borrow().clone(),
-                    V::Undef | V::Null => {
-                        return Err(Throw::type_error(format!("Cannot read properties of {} (reading 'map')", ctx.embeddings.to_str())));
+                let prompt = logis_worker_common::embed::format_embed_document(None, &text.to_str());
+                ctx.embeddings = deepinfra(
+                    &ctx.deepinfra,
+                    &V::from(logis_worker_common::embed::DEEPINFRA_EMBED_MODEL),
+                    &V::from(""),
+                    &V::from(prompt.as_str()),
+                    &V::Undef,
+                    &V::Undef,
+                )
+                .await?;
+                if let Some(aligned) =
+                    logis_worker_common::embed::align_vector_to_local_dim(&ctx.embeddings)
+                {
+                    ctx.s_VectorizeVector = arr![obj! {
+                        "id" => item.g("id")?,
+                        "values" => aligned,
+                        "metadata" => ctx.metadata.clone(),
+                    }];
+                } else {
+                    // Preserve list handling if caller returned array of vectors
+                    let list = match &ctx.embeddings {
+                        V::Arr(a) => a.borrow().clone(),
+                        V::Undef | V::Null => {
+                            return Err(Throw::type_error(format!("Cannot read properties of {} (reading 'map')", ctx.embeddings.to_str())));
+                        }
+                        _ => return Err(Throw::type_error("embeddings.map is not a function")),
+                    };
+                    let mut vectors = Vec::with_capacity(list.len());
+                    for values in list {
+                        let vals = logis_worker_common::embed::align_vector_to_local_dim(&values).unwrap_or(values);
+                        vectors.push(obj! { "id" => item.g("id")?, "values" => vals, "metadata" => ctx.metadata.clone() });
                     }
-                    _ => return Err(Throw::type_error("embeddings.map is not a function")),
-                };
-                let mut vectors = Vec::with_capacity(list.len());
-                for values in list {
-                    vectors.push(obj! { "id" => item.g("id")?, "values" => values, "metadata" => ctx.metadata.clone() });
+                    ctx.s_VectorizeVector = V::from(vectors);
                 }
-                ctx.s_VectorizeVector = V::from(vectors);
                 dec_key(&ctx.models, &V::from("deepinfra"))?;
             }
 

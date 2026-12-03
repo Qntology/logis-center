@@ -7,7 +7,7 @@ pub async fn status_key_banks(model: &crate::model::LogisModel, page_type: &str)
     for k in enum_status_keys(page_type).iter() {
         let phrases = status_key_phrases(k);
         let e = model.get_embedding_batch(phrases.clone()).await
-            .unwrap_or_else(|_| vec![vec![0.0; 384]; phrases.len()]);
+            .unwrap_or_else(|_| vec![vec![0.0; logis_schema::embed_space::EMBED_DIM]; phrases.len()]);
         key_banks.push((k.to_string(), e));
     }
     key_banks

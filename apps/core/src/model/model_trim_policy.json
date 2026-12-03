@@ -29,15 +29,18 @@
     "artifact_tier": "E3",
     "runtime_tier": "E2"
   },
-  "granite-embedding-97m-multilingual-r2": {
+  "embeddinggemma-2": {
     "policy": "StaticOnly",
-    "static_k": 65536,
+    "static_k": 262144,
     "artifact_tier": "E3"
   },
+  "granite-embedding-97m-multilingual-r2": {
+    "policy": "Retire",
+    "reason": "replaced_by_embeddinggemma_2"
+  },
   "siglip2-so400m-patch16-naflex": {
-    "policy": "StaticOnly",
-    "static_k": 65536,
-    "artifact_tier": "E3"
+    "policy": "Retire",
+    "reason": "replaced_by_embeddinggemma_2"
   },
   "embeddinggemma-300m": {
     "policy": "Forbidden",

@@ -14,26 +14,25 @@
 //! 가중치는 seed 고정 의사난수(`det`)라 실행마다 같은 값입니다.
 //! `#[ignore = "BUG(n): …"]` 테스트는 '의도된 동작' 을 단언하며, 수정 전까지는 실패합니다.
 
-use std::collections::HashMap;
 use std::path::Path;
 
 use candle_core::{DType, Device, IndexOp, Tensor, D};
-use candle_nn::{Activation, VarBuilder};
+use candle_nn::Activation;
 use serde_json::json;
 
 use crate::common::TempDir;
-use logis_app::models::embedding::{Config as EmbeddingConfig, FloatModel};
+use logis_app::models::doc_vision::{
+    patch_index_to_bbox, patches_to_bounding_box, DocVisionConfig, DocVisionModel,
+    vision_encoder::encode_image,
+};
+use logis_app::models::embedding::{EmbeddingModel, Role, EMBED_DIM};
 use logis_app::models::qwen::quantized_model::{KVLocation, KVRegistry};
 use logis_app::models::qwen3::config::{Qwen3Config, Qwen3GenerationConfig};
 use logis_app::models::qwen3_5::config::{Qwen3_5Config, Qwen3_5TextConfig};
 use logis_app::models::qwen3vl::config::{
     qwen3vl_text_config2qwen3_config, PreprocessorConfig, Qwen3VLTextConfig,
 };
-use logis_app::models::siglip2::preprocessor::{
-    patch_index_to_bbox, patches_to_bounding_box, preprocess_image,
-};
-use logis_app::models::siglip2::vision::{Siglip2PatchEmbedding, Siglip2VisionModel};
-use logis_app::models::siglip2::Siglip2Config;
+
 use logis_app::models::vision_cache::{validate_embed_shape, VisionEmbedCache};
 use logis_app::position_embed::rope::{
     apply_rotary_pos_emb, apply_rotary_pos_emb_roformer, apply_rotary_pos_emb_vision,
@@ -1119,72 +1118,11 @@ fn vision_cache_key_changes_when_any_pixel_changes() -> R {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// 6. siglip2 — 전처리 / bbox / 설정 / 작은 가중치 비전 인코더
+// 6. doc_vision (Slot V / Gemma dense patch) — 전처리 / bbox / 설정 / 결정론 순전파
 // ─────────────────────────────────────────────────────────────────────────────
 
-fn tiny_siglip_cfg() -> Siglip2Config {
-    Siglip2Config {
-        vision_hidden_size: 8,
-        vision_intermediate_size: 16,
-        vision_num_layers: 2,
-        vision_num_heads: 2,
-        patch_size: 2,
-        max_num_patches: 16,
-        vision_layer_norm_eps: 1e-6,
-        text_hidden_size: 8,
-        text_intermediate_size: 16,
-        text_num_layers: 1,
-        text_num_heads: 2,
-        text_vocab_size: 32,
-        text_max_positions: 8,
-        text_pad_token_id: 1,
-        text_layer_norm_eps: 1e-6,
-    }
-}
-
-fn put_layer_norm(w: &mut HashMap<String, Tensor>, name: &str, d: usize) -> R {
-    w.insert(format!("{name}.weight"), Tensor::ones(d, DType::F32, &Device::Cpu)?);
-    w.insert(format!("{name}.bias"), Tensor::zeros(d, DType::F32, &Device::Cpu)?);
-    Ok(())
-}
-
-/// `vision_model.*` 접두사를 뗀 SigLIP2 비전 가중치 (LayerNorm 은 가중치 1, 편향 0)
-fn siglip_vision_weights(cfg: &Siglip2Config) -> anyhow::Result<HashMap<String, Tensor>> {
-    let (h, i) = (cfg.vision_hidden_size, cfg.vision_intermediate_size);
-    let in_dim = cfg.patch_size * cfg.patch_size * 3;
-    let mut w = HashMap::new();
-    let mut seed = 1000u64;
-    let mut linear = |w: &mut HashMap<String, Tensor>, name: &str, out_d: usize, in_d: usize| -> R {
-        seed += 2;
-        w.insert(format!("{name}.weight"), det(&[out_d, in_d], seed, 1.0 / (in_d as f32).sqrt())?);
-        w.insert(format!("{name}.bias"), det(&[out_d], seed + 1, 0.1)?);
-        Ok(())
-    };
-    linear(&mut w, "embeddings.patch_embedding", h, in_dim)?;
-    w.insert("embeddings.position_embedding.weight".to_string(), det(&[cfg.max_num_patches, h], 77, 1.0)?);
-    for l in 0..cfg.vision_num_layers {
-        let p = format!("encoder.layers.{l}");
-        for proj in ["q_proj", "k_proj", "v_proj", "out_proj"] {
-            linear(&mut w, &format!("{p}.self_attn.{proj}"), h, h)?;
-        }
-        linear(&mut w, &format!("{p}.mlp.fc1"), i, h)?;
-        linear(&mut w, &format!("{p}.mlp.fc2"), h, i)?;
-        put_layer_norm(&mut w, &format!("{p}.layer_norm1"), h)?;
-        put_layer_norm(&mut w, &format!("{p}.layer_norm2"), h)?;
-    }
-    put_layer_norm(&mut w, "post_layernorm", h)?;
-    w.insert("head.probe".to_string(), det(&[1, 1, h], 78, 1.0)?);
-    w.insert("head.attention.in_proj_weight".to_string(), det(&[3 * h, h], 79, 1.0 / (h as f32).sqrt())?);
-    w.insert("head.attention.in_proj_bias".to_string(), det(&[3 * h], 80, 0.1)?);
-    linear(&mut w, "head.attention.out_proj", h, h)?;
-    put_layer_norm(&mut w, "head.layernorm", h)?;
-    linear(&mut w, "head.mlp.fc1", i, h)?;
-    linear(&mut w, "head.mlp.fc2", h, i)?;
-    Ok(w)
-}
-
 #[test]
-fn siglip2_patch_bbox_helpers() -> R {
+fn doc_vision_patch_bbox_helpers() -> R {
     // 4 열 격자, 16px 패치, 리사이즈 배율 1
     assert_eq!(patch_index_to_bbox(5, 4, 16, 1.0, 1.0), (16, 16, 32, 32));
     // 원본 좌표로 되돌릴 때 x 는 2.5배, y 는 0.5배
@@ -1201,197 +1139,33 @@ fn siglip2_patch_bbox_helpers() -> R {
 }
 
 #[test]
-fn siglip2_preprocess_fits_patch_budget_and_normalizes() -> R {
-    let dev = Device::Cpu;
-    // 100x50 흰 이미지, 패치 16 개 이하 → 비율을 지키는 가장 큰 격자 5x3 (80x48)
-    let cfg = Siglip2Config { patch_size: 16, max_num_patches: 16, ..tiny_siglip_cfg() };
-    let white = image::DynamicImage::ImageRgb8(image::RgbImage::from_pixel(100, 50, image::Rgb([255, 255, 255])));
-    let pre = preprocess_image(&white, &cfg, &dev)?;
-    assert_eq!((pre.grid_cols, pre.grid_rows), (5, 3));
-    assert!(pre.grid_cols * pre.grid_rows <= cfg.max_num_patches);
-    assert_eq!(pre.pixel_values.dims(), &[1, 3, 48, 80]);
-    assert_eq!((pre.orig_width, pre.orig_height), (100, 50));
-    assert!((pre.scale_x - 1.25).abs() < 1e-12, "scale_x {}", pre.scale_x);
-    assert!((pre.scale_y - 50.0 / 48.0).abs() < 1e-12, "scale_y {}", pre.scale_y);
-    assert!(f32s(&pre.pixel_values)?.iter().all(|v| (v - 1.0).abs() < 1e-2), "white → +1");
-
-    // 빨강 32x32, 패치 4 개 → 2x2 격자, 리사이즈 없음. 채널 평면(CHW) 순서와 [-1, 1] 정규화
-    let cfg4 = Siglip2Config { patch_size: 16, max_num_patches: 4, ..tiny_siglip_cfg() };
-    let red = image::DynamicImage::ImageRgb8(image::RgbImage::from_pixel(32, 32, image::Rgb([255, 0, 0])));
-    let pre = preprocess_image(&red, &cfg4, &dev)?;
-    assert_eq!((pre.grid_cols, pre.grid_rows), (2, 2));
-    assert_eq!(pre.pixel_values.dims(), &[1, 3, 32, 32]);
-    assert_eq!((pre.scale_x, pre.scale_y), (1.0, 1.0));
-    let planes = pre.pixel_values.squeeze(0)?;
-    for (ch, want) in [(0usize, 1.0f32), (1, -1.0), (2, -1.0)] {
-        assert!(f32s(&planes.i(ch)?)?.iter().all(|v| (v - want).abs() < 1e-2), "channel {ch}");
-    }
+fn doc_vision_preprocess_dense_fits_patch_budget() -> R {
+    let white = vec![255u8; 100 * 50 * 3];
+    let pre = logis_vision_doc::facade::preprocess_logis_doc_v1(&white, 100, 50, Some(64))?;
+    let (gr, gc) = pre.grid;
+    assert!(gr >= 1 && gc >= 1);
+    assert!(gr * gc <= 64);
     Ok(())
 }
 
 #[test]
-fn siglip2_config_from_json_defaults_and_overrides() -> R {
-    let tmp = TempDir::new("siglip_cfg");
-    let p = tmp.path().join("config.json");
-    std::fs::write(&p, "{}")?;
-    let d = Siglip2Config::from_json(&p)?;
-    assert_eq!(
-        (d.vision_hidden_size, d.vision_intermediate_size, d.vision_num_layers, d.vision_num_heads),
-        (1152, 4304, 27, 16)
-    );
-    assert_eq!((d.patch_size, d.max_num_patches, d.pos_grid_side()), (16, 256, 16));
-    assert_eq!((d.text_vocab_size, d.text_max_positions, d.text_pad_token_id), (256000, 64, 1));
-
-    std::fs::write(
-        &p,
-        r#"{"vision_config": {"hidden_size": 768, "num_patches": 64, "patch_size": 14, "num_hidden_layers": 12},
-            "text_config": {"max_position_embeddings": 128, "pad_token_id": 0}}"#,
-    )?;
-    let c = Siglip2Config::from_json(&p)?;
-    assert_eq!((c.vision_hidden_size, c.patch_size, c.max_num_patches, c.vision_num_layers), (768, 14, 64, 12));
-    assert_eq!(c.pos_grid_side(), 8);
-    assert_eq!(c.vision_num_heads, 16, "missing keys keep the defaults");
-    assert_eq!((c.text_max_positions, c.text_pad_token_id), (128, 0));
-    // 격자 한 변은 최소 1
-    assert_eq!(Siglip2Config { max_num_patches: 0, ..c.clone() }.pos_grid_side(), 1);
-
-    std::fs::write(&p, "not json")?;
-    assert!(Siglip2Config::from_json(&p).is_err());
-    assert!(Siglip2Config::from_json(&tmp.path().join("missing.json")).is_err());
-    Ok(())
-}
-
-/// HF NaFlex patchify 와 같은 (py, px, c) 순서로 패치를 펼쳐야 한다 (c 가 가장 빠름).
-#[test]
-fn siglip2_patch_embedding_flattens_rows_then_cols_then_channels() -> R {
-    let dev = Device::Cpu;
-    let cfg = Siglip2Config { vision_hidden_size: 12, patch_size: 2, ..tiny_siglip_cfg() };
-    let mut w = HashMap::new();
-    w.insert("weight".to_string(), Tensor::eye(12, DType::F32, &dev)?);
-    w.insert("bias".to_string(), Tensor::zeros(12, DType::F32, &dev)?);
-    let embed = Siglip2PatchEmbedding::new(&cfg, VarBuilder::from_tensors(w, DType::F32, &dev))?;
-    let (rows, cols) = (2usize, 3usize);
-    let value = |c: usize, y: usize, x: usize| (100 * c + 10 * y + x) as f32;
-    let mut data = Vec::new();
-    for c in 0..3 {
-        for y in 0..rows * 2 {
-            for x in 0..cols * 2 {
-                data.push(value(c, y, x));
-            }
-        }
-    }
-    let px = Tensor::from_vec(data, (1, 3, rows * 2, cols * 2), &dev)?;
-    let out = embed.forward(&px)?;
-    assert_eq!(out.dims(), &[1, rows * cols, 12]);
-    let v = out.squeeze(0)?.to_vec2::<f32>()?;
-    for r in 0..rows {
-        for col in 0..cols {
-            for py in 0..2 {
-                for pxx in 0..2 {
-                    for c in 0..3 {
-                        assert_eq!(
-                            v[r * cols + col][(py * 2 + pxx) * 3 + c],
-                            value(c, 2 * r + py, 2 * col + pxx),
-                            "patch ({r},{col}) py={py} px={pxx} c={c}"
-                        );
-                    }
-                }
-            }
-        }
-    }
-    Ok(())
-}
-
-#[test]
-fn siglip2_tiny_vision_encoder_forward() -> R {
-    let dev = Device::Cpu;
-    let cfg = tiny_siglip_cfg();
-    let w = siglip_vision_weights(&cfg)?;
-    let model = Siglip2VisionModel::new(&cfg, VarBuilder::from_tensors(w.clone(), DType::F32, &dev))?;
-    let (rows, cols) = (2usize, 3usize);
-    let (n, h) = (rows * cols, cfg.vision_hidden_size);
-    let px = det(&[1, 3, rows * cfg.patch_size, cols * cfg.patch_size], 31, 1.0)?;
-    let out = model.forward(&px, rows, cols)?;
-    assert_eq!(out.patch_hidden.dims(), &[1, n, h]);
-    assert_eq!(out.patch_shared.dims(), &[1, n, h]);
-    assert_eq!(out.pooled.dims(), &[1, h]);
-    for t in [&out.patch_hidden, &out.patch_shared, &out.pooled] {
-        assert!(f32s(t)?.iter().all(|v| v.is_finite()));
-    }
-    // post_layernorm(가중치 1, 편향 0) 직후이므로 패치마다 평균 0, 분산 1
-    for (r, row) in out.patch_hidden.squeeze(0)?.to_vec2::<f32>()?.iter().enumerate() {
-        let mean = row.iter().sum::<f32>() / h as f32;
-        let var = row.iter().map(|v| (v - mean) * (v - mean)).sum::<f32>() / h as f32;
-        assert!(mean.abs() < 1e-4 && (var - 1.0).abs() < 1e-3, "patch {r}: mean {mean} var {var}");
-    }
-    // 같은 입력이면 같은 출력, 풀링 전용 경로와 편의 메서드도 같은 값
-    let again = model.forward(&px, rows, cols)?;
-    assert_close(&again.pooled, &out.pooled, 1e-6, "repeat pooled")?;
-    assert_close(&again.patch_shared, &out.patch_shared, 1e-6, "repeat patch_shared")?;
-    assert_close(&model.forward_pooled(&px, rows, cols)?, &out.pooled, 1e-6, "forward_pooled")?;
-    let pe = model.get_patch_embeddings(&px, rows, cols)?;
-    assert_eq!(pe.dims(), &[n, h]);
-    assert_close(&pe, &out.patch_shared.squeeze(0)?, 1e-6, "get_patch_embeddings")?;
-    // 같은 가중치로 다시 만든 모델도 같은 값, 다른 이미지는 다른 풀링 벡터
-    let rebuilt = Siglip2VisionModel::new(&cfg, VarBuilder::from_tensors(w, DType::F32, &dev))?;
-    assert_close(&rebuilt.forward_pooled(&px, rows, cols)?, &out.pooled, 1e-6, "rebuilt model")?;
-    let other = det(&[1, 3, rows * cfg.patch_size, cols * cfg.patch_size], 32, 1.0)?;
-    assert!(max_abs_diff(&model.forward_pooled(&other, rows, cols)?, &out.pooled)? > 1e-4);
-    Ok(())
-}
-
-/// NaFlex 위치 임베딩 보간은 align_corners=False 규약이어야 한다:
-/// 원래 격자 크기면 칸 그대로, 절반이면 2x2 평균, 1x1 이면 중앙 2x2 평균.
-#[test]
-fn siglip2_position_grid_resampling_follows_align_corners_false() -> R {
-    let dev = Device::Cpu;
-    // 인코더 0 층 + 패치 투영 0 → patch_hidden = LayerNorm(보간된 위치 임베딩)
-    let cfg = Siglip2Config { vision_num_layers: 0, ..tiny_siglip_cfg() };
-    let (h, side) = (cfg.vision_hidden_size, cfg.pos_grid_side());
-    assert_eq!(side, 4);
-    let in_dim = cfg.patch_size * cfg.patch_size * 3;
-    let mut w = siglip_vision_weights(&cfg)?;
-    w.insert("embeddings.patch_embedding.weight".to_string(), Tensor::zeros((h, in_dim), DType::F32, &dev)?);
-    w.insert("embeddings.patch_embedding.bias".to_string(), Tensor::zeros(h, DType::F32, &dev)?);
-    let grid = det(&[side * side, h], 41, 1.0)?;
-    w.insert("embeddings.position_embedding.weight".to_string(), grid.clone());
-    let model = Siglip2VisionModel::new(&cfg, VarBuilder::from_tensors(w, DType::F32, &dev))?;
-
-    let g = grid.to_vec2::<f32>()?;
-    let cell = |r: usize, c: usize| &g[r * side + c];
-    let layer_norm = |v: &[f32]| -> Vec<f32> {
-        let mean = v.iter().sum::<f32>() / v.len() as f32;
-        let var = v.iter().map(|x| (x - mean) * (x - mean)).sum::<f32>() / v.len() as f32;
-        v.iter().map(|x| (x - mean) / (var + 1e-6).sqrt()).collect()
-    };
-    let hidden = |rows: usize, cols: usize| -> anyhow::Result<Vec<Vec<f32>>> {
-        let px = det(&[1, 3, rows * cfg.patch_size, cols * cfg.patch_size], 42, 1.0)?;
-        Ok(model.forward(&px, rows, cols)?.patch_hidden.squeeze(0)?.to_vec2::<f32>()?)
-    };
-    let check = |got: &[f32], raw: Vec<f32>, what: &str| {
-        for (k, (a, b)) in got.iter().zip(layer_norm(&raw)).enumerate() {
-            assert!((a - b).abs() < 1e-4, "{what} [{k}]: {a} vs {b}");
-        }
-    };
-    let avg4 = |cells: [(usize, usize); 4]| -> Vec<f32> {
-        (0..h).map(|k| cells.iter().map(|&(r, c)| cell(r, c)[k]).sum::<f32>() / 4.0).collect()
-    };
-
-    let full = hidden(side, side)?;
-    for r in 0..side {
-        for c in 0..side {
-            check(&full[r * side + c], cell(r, c).clone(), &format!("4x4 ({r},{c})"));
-        }
-    }
-    let half = hidden(2, 2)?;
-    for r in 0..2 {
-        for c in 0..2 {
-            let block = [(2 * r, 2 * c), (2 * r, 2 * c + 1), (2 * r + 1, 2 * c), (2 * r + 1, 2 * c + 1)];
-            check(&half[r * 2 + c], avg4(block), &format!("2x2 ({r},{c})"));
-        }
-    }
-    let one = hidden(1, 1)?;
-    check(&one[0], avg4([(1, 1), (1, 2), (2, 1), (2, 2)]), "1x1");
+fn doc_vision_config_and_deterministic_encode_image() -> R {
+    let cfg = DocVisionConfig::default();
+    assert_eq!(cfg.hidden_size, EMBED_DIM);
+    let model = DocVisionModel::deterministic_for_tests(42);
+    let rgb = image::RgbImage::from_fn(64, 64, |x, y| {
+        image::Rgb([((x * 13 + y * 7) % 256) as u8, ((x * 5 + y * 19) % 256) as u8, ((x + y) % 256) as u8])
+    });
+    let img = image::DynamicImage::ImageRgb8(rgb);
+    let g1 = encode_image(&model, &img)?;
+    let g2 = encode_image(&model, &img)?;
+    assert_eq!(g1.pooled.len(), EMBED_DIM);
+    assert!(!g1.patches.is_empty());
+    assert!(g1.patches.iter().all(|p| p.len() == EMBED_DIM && p.iter().all(|x| x.is_finite())));
+    let pooled_norm: f32 = g1.pooled.iter().map(|x| x * x).sum::<f32>().sqrt();
+    assert!((pooled_norm - 1.0).abs() < 1e-4, "pooled unit norm {pooled_norm}");
+    assert_eq!(g1.pooled, g2.pooled);
+    assert_eq!(g1.patches, g2.patches);
     Ok(())
 }
 
@@ -1534,113 +1308,35 @@ fn qwen3vl_text_config_maps_onto_qwen3_config() -> R {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// 8. 임베딩 FloatModel (Granite/ModernBERT) — 작은 가중치 순전파
+// 8. unified embeddinggemma-2 (Slot T · 768d) — 결정론 임베딩 & Role 격리
 // ─────────────────────────────────────────────────────────────────────────────
 
-fn float_model_weights(cfg: &EmbeddingConfig) -> anyhow::Result<HashMap<String, Tensor>> {
-    let (h, i, v) = (cfg.hidden_size, cfg.intermediate_size, cfg.vocab_size);
-    let dev = Device::Cpu;
-    let mut w = HashMap::new();
-    let mut seed = 500u64;
-    let mut rnd = |shape: &[usize], scale: f32| -> anyhow::Result<Tensor> {
-        seed += 1;
-        det(shape, seed, scale)
-    };
-    let s_h = 1.0 / (h as f32).sqrt();
-    w.insert("embeddings.tok_embeddings.weight".to_string(), rnd(&[v, h], 1.0)?);
-    w.insert("embeddings.norm.weight".to_string(), Tensor::ones(h, DType::F32, &dev)?);
-    for l in 0..cfg.num_hidden_layers {
-        let p = format!("layers.{l}");
-        w.insert(format!("{p}.attn.Wqkv.weight"), rnd(&[3 * h, h], s_h)?);
-        w.insert(format!("{p}.attn.Wo.weight"), rnd(&[h, h], s_h)?);
-        w.insert(format!("{p}.mlp.Wi.weight"), rnd(&[2 * i, h], s_h)?);
-        w.insert(format!("{p}.mlp.Wo.weight"), rnd(&[h, i], 1.0 / (i as f32).sqrt())?);
-        w.insert(format!("{p}.mlp_norm.weight"), Tensor::ones(h, DType::F32, &dev)?);
-        // Granite/ModernBERT 는 layers.0 에 attn_norm 이 없다
-        if l > 0 {
-            w.insert(format!("{p}.attn_norm.weight"), Tensor::ones(h, DType::F32, &dev)?);
-        }
-    }
-    w.insert("final_norm.weight".to_string(), Tensor::ones(h, DType::F32, &dev)?);
-    Ok(w)
-}
-
 #[test]
-fn float_embedding_model_tiny_forward() -> R {
-    let dev = Device::Cpu;
-    let cfg_json = json!({
-        "hidden_size": 8, "intermediate_size": 16, "num_hidden_layers": 2, "num_attention_heads": 2,
-        "norm_eps": 1e-5, "vocab_size": 32, "model_type": "modernbert", "global_rope_theta": 160000.0
-    });
-    let cfg: EmbeddingConfig = serde_json::from_value(cfg_json.clone())?;
-    assert_eq!(cfg.pad_token_id, None);
-    let mut no_eps = cfg_json;
-    assert!(no_eps.as_object_mut().unwrap().remove("norm_eps").is_some());
-    assert!(serde_json::from_value::<EmbeddingConfig>(no_eps).is_err());
-
-    let w = float_model_weights(&cfg)?;
-    assert!(!w.contains_key("layers.0.attn_norm.weight"));
-    let model = FloatModel::new(&cfg, VarBuilder::from_tensors(w.clone(), DType::F32, &dev), &dev)?;
-    let ids = Tensor::new(&[1u32, 5, 9, 30], &dev)?;
-    let out = model.forward(&ids, &dev)?;
-    assert_eq!(out.dims(), &[1, 4, 8]);
-    // final_norm(가중치 1) 출력은 토큰마다 평균 제곱 ≈ 1
-    for (t, row) in out.squeeze(0)?.to_vec2::<f32>()?.iter().enumerate() {
-        assert!(row.iter().all(|x| x.is_finite()), "token {t}");
-        let ms = row.iter().map(|x| x * x).sum::<f32>() / row.len() as f32;
-        assert!((ms - 1.0).abs() < 1e-3, "token {t}: mean square {ms}");
-    }
-    assert_close(&model.forward(&ids, &dev)?, &out, 1e-6, "repeat forward")?;
-
-    // 인코더(양방향) 어텐션: 마지막 토큰만 바꿔도 첫 토큰 출력이 바뀐다
-    let out2 = model.forward(&Tensor::new(&[1u32, 5, 9, 31], &dev)?, &dev)?;
-    let d0 = max_abs_diff(&out.i((0, 0))?, &out2.i((0, 0))?)?;
-    assert!(d0 > 1e-4, "first token must attend to the last token, diff {d0}");
-
-    // layers.0.attn_norm 이 있으면 실제로 적용된다 (없을 때와 결과가 다름)
-    let mut w2 = w;
-    w2.insert("layers.0.attn_norm.weight".to_string(), Tensor::ones(8, DType::F32, &dev)?.affine(2.0, 0.0)?);
-    let model2 = FloatModel::new(&cfg, VarBuilder::from_tensors(w2, DType::F32, &dev), &dev)?;
-    assert!(max_abs_diff(&model2.forward(&ids, &dev)?, &out)? > 1e-4);
-    Ok(())
-}
-
-// ---------------------------------------------------------------------
-//  [EMBED-CPU-PAR] 임베딩 CPU 순전파의 병렬 원소 연산 = candle 연산 (비트 단위)
-// ---------------------------------------------------------------------
-
-/// `models::embedding::cpu_par` 의 RmsNorm `powf(2)` · GLU `silu(gate) * up` · 마지막 축 softmax 가
-/// 원래 candle 연산과 비트 단위로 같은지 — 임베딩 순전파 모양(H 384, I 1536, 12 heads), 패딩 마스크 포함,
-/// 큰 값(exp 넘침)까지. 같아야 per-text · 배치 비트 동일과 기존 텍스트 캐시가 그대로 유효합니다.
-#[test]
-fn embedding_cpu_par_ops_match_candle_bits() -> anyhow::Result<()> {
-    use logis_app::models::embedding::cpu_par;
-    let dev = Device::Cpu;
-    let differ = |a: &Tensor, b: &Tensor| -> anyhow::Result<usize> {
-        assert_eq!(a.dims(), b.dims());
-        let a = a.flatten_all()?.to_vec1::<f32>()?;
-        let b = b.flatten_all()?.to_vec1::<f32>()?;
-        Ok(a.iter().zip(&b).filter(|(x, y)| x.to_bits() != y.to_bits()).count())
+fn gemma2_deterministic_embed_and_role_isolation() -> R {
+    let m = EmbeddingModel::deterministic_for_tests(42);
+    let check_unit = |v: &[f32], what: &str| {
+        assert_eq!(v.len(), EMBED_DIM, "{what}: dim");
+        assert!(v.iter().all(|x| x.is_finite()), "{what}: finite");
+        let norm: f32 = v.iter().map(|x| x * x).sum::<f32>().sqrt();
+        assert!((norm - 1.0).abs() < 1e-4, "{what}: norm {norm}");
     };
-    for (m, scale) in [(3usize, 1.0f64), (12, 2.0), (1020, 3.0), (64, 60.0)] {
-        let x = Tensor::randn(0f32, scale as f32, (m, 384), &dev)?;
-        assert_eq!(differ(&cpu_par::powf2(&x)?, &x.powf(2.0)?)?, 0, "powf2 m={m}");
-        let wi = Tensor::randn(0f32, scale as f32, (2, m, 3072), &dev)?;
-        let gate = wi.narrow(2, 0, 1536)?.contiguous()?;
-        let up = wi.narrow(2, 1536, 1536)?.contiguous()?;
-        let want = (candle_nn::ops::silu(&gate)? * up)?;
-        assert_eq!(differ(&cpu_par::silu_mul_halves(&wi)?, &want)?, 0, "silu_mul m={m}");
-    }
-    for (b, l) in [(1usize, 3usize), (85, 12), (2, 130), (1, 512)] {
-        let att = Tensor::randn(0f32, 4.0, (b, 12, l, l), &dev)?;
-        let keep = l - l / 4;
-        let mask: Vec<f32> = (0..b * l).map(|i| if i % l < keep { 0.0 } else { f32::NEG_INFINITY }).collect();
-        let mask = Tensor::from_vec(mask, (b, 1, 1, l), &dev)?;
-        for a in [att.clone(), att.broadcast_add(&mask)?] {
-            let want = candle_nn::ops::softmax(&a, D::Minus1)?;
-            assert_eq!(differ(&cpu_par::softmax_last(&a)?, &want)?, 0, "softmax b={b} l={l}");
-        }
-    }
-    println!("[EMBED-CPU-PAR] powf2 · silu_mul_halves · softmax_last == candle (비트 동일, 임베딩 모양)");
+    let v1 = m.embed("BL-2026-08814 Commercial Invoice")?;
+    let v2 = m.embed("BL-2026-08814 Commercial Invoice")?;
+    check_unit(&v1, "embed");
+    assert_eq!(v1, v2, "deterministic repeat must be exact");
+
+    let empty = m.embed("   ")?;
+    assert_eq!(empty.len(), EMBED_DIM);
+    assert!(empty.iter().all(|&x| x == 0.0));
+
+    let q = m.embed_with_role(Role::Query, "HS 8471.30 laptop")?;
+    let d = m.embed_with_role(Role::Document, "HS 8471.30 laptop")?;
+    let s = m.embed_with_role(Role::Similarity, "HS 8471.30 laptop")?;
+    check_unit(&q, "query");
+    check_unit(&d, "document");
+    check_unit(&s, "similarity");
+    assert_ne!(q, d);
+    assert_ne!(q, s);
+    assert_ne!(d, s);
     Ok(())
 }

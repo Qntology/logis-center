@@ -7,7 +7,7 @@ use lv_core::device::{
 };
 use lv_core::qwen35::{select_heavy4b_precision, Qwen35Config, QwenPrecision};
 use lv_core::residency::QwenTier;
-use lv_core::siglip2::{preprocess_for, PatchGrid, SiglipCompatProfile, DEFAULT_MAX_PATCHES};
+use lv_core::gemma_vision::{preprocess_dense, Preprocessed, RgbImage, IMAGE_MAX_SOFT_TOKENS};
 use lv_core::vocab_trim::{normalize_lang_tag, DocLangScope};
 use lv_doc::vision::grounding::{
     padded_retry_bbox, DocDomainBank, GroundingLexicon, PADDED_RETRY_FRAC,
@@ -109,14 +109,12 @@ pub fn preprocess_logis_doc_v1(
     width: u32,
     height: u32,
     max_patches: Option<usize>,
-) -> anyhow::Result<PatchGrid> {
-    preprocess_for(
-        SiglipCompatProfile::LogisDocV1,
-        rgb,
-        width,
-        height,
-        max_patches.unwrap_or(DEFAULT_MAX_PATCHES),
-    )
+) -> anyhow::Result<Preprocessed> {
+    let img = RgbImage::new(width as usize, height as usize, rgb.to_vec())?;
+    Ok(preprocess_dense(
+        &img,
+        max_patches.unwrap_or(IMAGE_MAX_SOFT_TOKENS),
+    )?)
 }
 
 pub fn retry_bbox_with_margin(
@@ -242,7 +240,7 @@ mod tests {
         let (w, h) = (64u32, 48u32);
         let rgb = vec![200u8; (w * h * 3) as usize];
         let g = preprocess_logis_doc_v1(&rgb, w, h, None).unwrap();
-        assert!(g.cells() > 0);
+        assert!(g.grid.0 * g.grid.1 > 0);
 
         let leg = LegibilityMap {
             rows: 4,

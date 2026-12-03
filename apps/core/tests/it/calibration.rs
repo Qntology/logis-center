@@ -81,12 +81,16 @@ fn pairwise_cosines_counts_pairs_and_skips_zero_vectors() {
 #[test]
 fn current_table_is_monotone_and_renders() {
     let table = cls_to_legacy_knots();
-    assert_eq!(table.len(), CALIBRATION_PROBS.len() + 2, "확률 25개 + 양 끝");
+    assert_eq!(table.len(), 2, "gemma2 768d 등방성 공간 항등 보정표 (2 매듭)");
     assert_monotone(table);
     assert_eq!(max_knot_gap(table, table, 2_000), (0.0, -1.0));
+    assert!((interp_knots(0.42, table) - 0.42).abs() < 1e-6);
     let src = render_knots("CLS_TO_LEGACY_COS", table);
-    assert!(src.starts_with("const CLS_TO_LEGACY_COS: [(f32, f32); 27] = [\n"), "{src}");
-    assert!(src.contains("    (0.7784, 0.5538),\n"), "{src}");
+    assert_eq!(
+        src,
+        "const CLS_TO_LEGACY_COS: [(f32, f32); 2] = [\n    (-1.0000, -1.0000),\n    (1.0000, 1.0000),\n];\n",
+        "{src}"
+    );
 }
 
 #[test]
@@ -105,7 +109,7 @@ fn label_bank_from_bias_is_deterministic_and_bounded() {
 fn refit_cls_to_legacy_cos() -> anyhow::Result<()> {
     use logis_app::models::embedding::{EmbeddingModel, ForwardMode};
 
-    let dir = crate::common::model_subdir("granite-embedding-97m-multilingual-r2", "model.safetensors")
+    let dir = crate::common::model_subdir(logis_schema::embed_space::EMBED_MODEL_DIR_NAME, "model.safetensors")
         .map_err(anyhow::Error::msg)?;
     let texts: Vec<String> = match std::env::var_os("LOGIS_CALIB_TEXTS").filter(|v| !v.is_empty()) {
         Some(path) => std::fs::read_to_string(&path)?
@@ -120,7 +124,7 @@ fn refit_cls_to_legacy_cos() -> anyhow::Result<()> {
 
     let device = candle_core::Device::Cpu;
     let mut cosines = Vec::new();
-    for mode in [ForwardMode::Exact, ForwardMode::Legacy] {
+    for mode in [ForwardMode::Gemma2Canonical] {
         let started = std::time::Instant::now();
         let model = EmbeddingModel::new_with_device_and_mode(&dir, &device, mode)?;
         let vectors = texts.iter().map(|t| model.embed(t)).collect::<anyhow::Result<Vec<_>>>()?;

@@ -342,36 +342,56 @@ pub async fn run(ctx: &mut Ctx, env: &Env) -> R<Flow> {
                 // 고침: `var embeddings` 가 앞 회차 값을 남겼다 — 쓸 때마다 비운다 (CLIENT_EMBEDDING 이 참이라 지금은 안 탄다)
                 ctx.embeddings = V::Undef;
                 if models.g("cloudflare")?.truthy() {
-                    let r = env.ai_run("@cf/google/embeddinggemma-300m", &obj! { "text" => vec![ctx.item.g("text")?] }).await?;
+                    let prompt = logis_worker_common::embed::format_embed_document(
+                        None,
+                        &ctx.item.g("text")?.to_str(),
+                    );
+                    let r = env
+                        .ai_run(
+                            logis_worker_common::embed::WORKERS_AI_EMBED_MODEL,
+                            &obj! { "text" => vec![V::from(prompt.as_str())] },
+                        )
+                        .await?;
                     ctx.embeddings = r.g("data")?;
-                    ctx.s_VectorizeVector = arr![obj! {
-                        "id" => ctx.item.g("id")?,
-                        "values" => ctx.embeddings.gi(0)?,
-                        "metadata" => ctx.metadata.clone(),
-                    }];
+                    if let Some(aligned) =
+                        logis_worker_common::embed::align_vector_to_local_dim(&ctx.embeddings.gi(0)?)
+                    {
+                        ctx.s_VectorizeVector = arr![obj! {
+                            "id" => ctx.item.g("id")?,
+                            "values" => aligned,
+                            "metadata" => ctx.metadata.clone(),
+                        }];
+                    }
                     models_dec(&models, &V::from("cloudflare"))?;
                 }
 
                 if !ctx.embeddings.truthy() && models.g("deepinfra")?.truthy() {
+                    let prompt = logis_worker_common::embed::format_embed_document(
+                        None,
+                        &ctx.item.g("text")?.to_str(),
+                    );
                     ctx.embeddings = llm::deepinfra(
                         &ctx.deepinfra,
-                        &V::from("google/embeddinggemma-300m"),
+                        &V::from(logis_worker_common::embed::DEEPINFRA_EMBED_MODEL),
                         &V::from(""),
-                        &ctx.item.g("text")?,
+                        &V::from(prompt.as_str()),
                         &V::Undef,
                         &V::Undef,
                     )
                     .await?;
-                    // 고침: Deepinfra 는 벡터 하나(data[0].embedding)를 돌려주는데 그 수들을 map 해 수마다 벡터를 만들었다 — 벡터 하나로
-                    ctx.s_VectorizeVector = arr![obj! {
-                        "id" => ctx.item.g("id")?,
-                        "values" => ctx.embeddings.clone(),
-                        "metadata" => ctx.metadata.clone(),
-                    }];
+                    if let Some(aligned) =
+                        logis_worker_common::embed::align_vector_to_local_dim(&ctx.embeddings)
+                    {
+                        ctx.s_VectorizeVector = arr![obj! {
+                            "id" => ctx.item.g("id")?,
+                            "values" => aligned,
+                            "metadata" => ctx.metadata.clone(),
+                        }];
+                    }
                     models_dec(&models, &V::from("deepinfra"))?;
                 }
 
-                if !ctx.embeddings.truthy() {
+                if !ctx.embeddings.truthy() || !ctx.s_VectorizeVector.truthy() {
                     ctx.fallback = V::from("overflow");
                     return Ok(Flow::Continue);
                 }

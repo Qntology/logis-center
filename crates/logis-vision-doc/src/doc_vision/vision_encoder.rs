@@ -1,28 +1,26 @@
 use candle_core::{DType, Device, Tensor};
 use image::DynamicImage;
+use lv_core::gemma_embed::{with_prompt, EmbedMode, GemmaPart, Role};
+use lv_core::gemma_vision::{
+    preprocess, RgbImage, IMAGE_MAX_SOFT_TOKENS, PATCH_SIZE, POOLING_KERNEL, SIDE_MULTIPLE,
+};
 
-use super::preprocessor::{preprocess_image, PreprocessedImage};
-use super::{Siglip2Config, Siglip2Model};
-use logis_schema::logic::TRADE_DOC_TITLES;
+use super::{DocVisionConfig, DocVisionModel};
+use crate::doc_vision::phrase_cache::DOC_VISION_PHRASE_CACHE as CACHE;
 use logis_pug::utils::ai_utils::{split_bias_phrases_full, surprisal_dual_scores};
+use logis_schema::logic::TRADE_DOC_TITLES;
 
-pub const ERR_TEXT_ENCODER_REQUIRED: &str = "SIGLIP2_TEXT_ENCODER_REQUIRED";
+pub const ERR_TEXT_ENCODER_REQUIRED: &str = "DOC_VISION_TEXT_ENCODER_REQUIRED";
 
-/// 🌟 [POOLED TITLE AXIS] 제목 판정의 1 · 2위 마진이 이 값(z 단위)을 넘으면 언어 모델에 다시 묻지 않습니다.
-///   합성 무역 문서 30건에서 틀린 판정의 마진은 모두 0.44 이하였고, 맞은 판정 28건 중 25건이 이 값을 넘었습니다.
+/// Title classification margin threshold (z-score units).
 pub const TITLE_TRUST_MARGIN: f32 = 0.5;
-/// 풀링 축은 페이지 전체를 보고 띠 축은 제목 자리를 봅니다. 풀링 축 단독이 79%, 띠 축 단독이 54% 라 2 : 1 로 합칩니다.
 const POOLED_AXIS_WEIGHT: f32 = 2.0;
-/// 재판정 후보로 넘기는 서식 수.
 const TITLE_BAND_CODES: usize = 3;
 
-/// 텍스트 인코더 한 번에 묶는 구 수 (64토큰 × 1152 × 27층의 VRAM 안전선).
 pub const PHRASE_BATCH_ROWS: usize = 32;
 
 pub struct AnchorBank {
-    /// bias 축: 이 개념을 설명하는 구
     pub bias: Vec<(String, String, std::sync::Arc<Vec<f32>>)>,
-    /// prejudice 축: 이 개념이 절대 아닌 구
     pub prejudice: Vec<(String, String, std::sync::Arc<Vec<f32>>)>,
 }
 
@@ -32,25 +30,32 @@ impl AnchorBank {
     }
 }
 
-/// L2 정규화. 코사인 계산의 전제입니다.
 fn l2_normalize(v: &mut [f32]) {
-    let norm: f32 = v.iter().map(|x| x * x).sum::<f32>().sqrt();
-    if norm > 1e-8 {
+    let norm: f64 = v.iter().map(|&x| (x as f64) * (x as f64)).sum::<f64>().sqrt();
+    if norm > 1e-12 {
+        let inv = (1.0 / norm) as f32;
         for x in v.iter_mut() {
-            *x /= norm;
+            *x *= inv;
         }
     }
 }
 
+fn to_rgb_image(image: &DynamicImage) -> anyhow::Result<(RgbImage, u32, u32)> {
+    let rgb = image.to_rgb8();
+    let (w, h) = rgb.dimensions();
+    let wrapped = RgbImage::new(w as usize, h as usize, rgb.into_raw())?;
+    Ok((wrapped, w, h))
+}
+
 pub fn encode_phrases_shared(
-    model: &Siglip2Model,
+    model: &DocVisionModel,
     phrases: &[String],
 ) -> anyhow::Result<Vec<std::sync::Arc<Vec<f32>>>> {
     encode_phrases_persisted(model, phrases, true)
 }
 
 pub fn encode_phrases_ephemeral(
-    model: &Siglip2Model,
+    model: &DocVisionModel,
     phrases: &[String],
 ) -> anyhow::Result<Vec<Vec<f32>>> {
     Ok(encode_phrases_persisted(model, phrases, false)?
@@ -60,17 +65,14 @@ pub fn encode_phrases_ephemeral(
 }
 
 fn encode_phrases_persisted(
-    model: &Siglip2Model,
+    model: &DocVisionModel,
     phrases: &[String],
     persist: bool,
 ) -> anyhow::Result<Vec<std::sync::Arc<Vec<f32>>>> {
-    use crate::siglip2::phrase_cache::SIGLIP2_PHRASE_CACHE as CACHE;
-
     if phrases.is_empty() {
         return Ok(Vec::new());
     }
 
-    // ── ① 캐시 조회 ──
     let mut slots: Vec<Option<std::sync::Arc<Vec<f32>>>> = Vec::with_capacity(phrases.len());
     let mut miss_idx: Vec<usize> = Vec::new();
     for (i, p) in phrases.iter().enumerate() {
@@ -85,39 +87,22 @@ fn encode_phrases_persisted(
 
     if miss_idx.is_empty() {
         println!(
-            "    ⚡ [PHRASE CACHE] 구 {}개 전량 히트 — 텍스트 인코더 순전파를 생략합니다. (약 {:.1} TFLOP 절감)",
-            phrases.len(),
-            phrases.len() as f64 * 26.0 / 1000.0
+            "    [PHRASE CACHE] All {} anchors hit GM2P cache.",
+            phrases.len()
         );
         return Ok(slots.into_iter().map(|s| s.unwrap()).collect());
     }
 
-    let text = model.text.as_ref().ok_or_else(|| {
-        anyhow::anyhow!(
-            "{}: text encoder is not loaded, and {} of {} anchor phrases are not cached.",
-            ERR_TEXT_ENCODER_REQUIRED,
-            miss_idx.len(),
-            phrases.len()
-        )
-    })?;
-    let tok = model
-        .tokenizer
-        .as_ref()
-        .ok_or_else(|| anyhow::anyhow!("SigLIP2 tokenizer is not loaded"))?;
-
     println!(
-        "    🔤 [PHRASE CACHE] 구 {}개 중 {}개 히트 / {}개 신규 인코딩",
-        phrases.len(),
+        "    [PHRASE CACHE] {} / {} hits | encoding {} new Role::Query anchors via embeddinggemma-2",
         phrases.len() - miss_idx.len(),
+        phrases.len(),
         miss_idx.len()
     );
 
-    let mut fresh: Vec<(String, std::sync::Arc<Vec<f32>>)> = Vec::with_capacity(miss_idx.len());
-
-    // 🌟 [VISION-BATCH] 미스 구를 텍스트 임베딩(embed_many)과 같은 장치 정책으로 묶어 인코딩합니다.
-    let fixed_shape = logis_llm::models::embedding::BatchOpts::for_device(&model.device).fixed_shape;
     let owned: Vec<String> = miss_idx.iter().map(|&i| phrases[i].clone()).collect();
-    let rows = encode_phrase_rows_with(model, text, tok, &owned, fixed_shape)?;
+    let rows = encode_phrase_rows(model, &owned, false)?;
+    let mut fresh: Vec<(String, std::sync::Arc<Vec<f32>>)> = Vec::with_capacity(miss_idx.len());
     for (bi, r) in rows.into_iter().enumerate() {
         let arc = std::sync::Arc::new(r);
         let gi = miss_idx[bi];
@@ -127,87 +112,40 @@ fn encode_phrases_persisted(
 
     if persist {
         CACHE.put_batch(&fresh);
-    } else {
-        println!(
-            "    🫧 [PHRASE EPHEMERAL] 새로 인코딩한 구 {}개를 캐시에 적재하지 않고 버립니다. 이 구들은 이 문서에서만 등장하는 값 문자열이라 다음 문서에서 다시 맞을 일이 없는데, 앵커 구와 같은 저장소를 쓰면 상한을 값이 잠식해 앵커 히트율이 무너집니다.",
-            fresh.len()
-        );
     }
 
     Ok(slots
         .into_iter()
-        .map(|s| s.unwrap_or_else(|| std::sync::Arc::new(vec![0.0f32; model.config.text_hidden_size])))
+        .map(|s| s.unwrap_or_else(|| std::sync::Arc::new(vec![0.0f32; model.config.hidden_size])))
         .collect())
 }
 
-/// 🌟 [VISION-BATCH] 구 목록 → L2 정규화된 공유공간 벡터 (입력 순서, 캐시 미사용).
-///
-///  텍스트 임베딩(embed_many, models/embedding/batched.rs)과 같은 장치 정책입니다.
-///   · 행 수는 VRAM 상한을 고려해 32 로 고정합니다(64토큰 × 1152차원 × 27층이므로 32가 안전선입니다).
-///     SigLIP2 텍스트는 항상 64토큰(패딩 포함, 마지막 토큰 풀링)이라 길이 버킷은 없습니다.
-///   · `fixed_shape` (CUDA/ROCm, `BatchOpts::for_device`): 마지막 묶음도 32행 모양으로 채워(첫 구 복사,
-///     출력 버림) GEMM 경로가 묶음 크기에 따라 바뀌지 않게 합니다 — 구 하나의 벡터가 같이 묶인 구 수와 무관합니다.
-///   · Vulkan: 포크의 고정 실행 모드(`LOGIS_EMBED_VK_MODE`, 기본 Gpu)로 연산 경로를 묶습니다.
-///   · CPU · Metal: 실제 행만 (행 수와 무관한 GEMM — macos-15 · 리눅스 M-불변성 실측). 단 1건이면 2행으로
-///     계산합니다: 헤드 행렬곱이 1행이면 gemv 경로라 비트가 달라집니다(측정: 1건씩 vs 40건 묶음 2104값 차이 → 0).
-///   · 결과는 장치에 모아 호출당 D2H 1회.
+/// Encodes anchor/query phrases with canonical `Role::Query` (`task: search result | query: {phrase}`),
+/// preserving original punctuation/identifiers (`HS-8471.30`) through Gemma 4 SentencePiece.
 pub fn encode_phrase_rows(
-    model: &Siglip2Model,
+    model: &DocVisionModel,
     phrases: &[String],
-    fixed_shape: bool,
-) -> anyhow::Result<Vec<Vec<f32>>> {
-    let text = model
-        .text
-        .as_ref()
-        .ok_or_else(|| anyhow::anyhow!("{}: text encoder is not loaded", ERR_TEXT_ENCODER_REQUIRED))?;
-    let tok = model
-        .tokenizer
-        .as_ref()
-        .ok_or_else(|| anyhow::anyhow!("SigLIP2 tokenizer is not loaded"))?;
-    encode_phrase_rows_with(model, text, tok, phrases, fixed_shape)
-}
-
-fn encode_phrase_rows_with(
-    model: &Siglip2Model,
-    text: &super::text::Siglip2TextModel,
-    tok: &super::tokenizer::Siglip2Tokenizer,
-    phrases: &[String],
-    fixed_shape: bool,
+    _fixed_shape: bool,
 ) -> anyhow::Result<Vec<Vec<f32>>> {
     if phrases.is_empty() {
         return Ok(Vec::new());
     }
-    #[cfg(feature = "vulkan")]
-    let _vk_mode = model.device.is_vulkan().then(|| {
-        candle_core::vulkan_backend::shaders::scoped_exec_mode(logis_llm::models::embedding::vulkan_exec_mode())
-    });
-    let mut outs: Vec<Tensor> = Vec::new();
-    for chunk in phrases.chunks(PHRASE_BATCH_ROWS) {
-        let mut batch = tok.encode_batch(chunk)?;
-        let g = batch.len();
-        // 마지막 토큰 풀링 뒤 프로젝션 헤드는 [행, D] 행렬곱입니다. 레거시 CPU gemm · Metal GEMM 은
-        // M=1 gemv 분기로 비트가 달라지므로 최소 2행으로 계산하지만, Part 2 `CpuPacked` 경로는
-        // M=1 특수 분기가 없는 단일 FMA 체인이므로 더미 2행 복제 없이 1행 그대로 비트 동일 실행합니다.
-        let min_rows = if super::quant::cpu_packed_active(&model.device) { 1 } else { 2 };
-        let rows = if fixed_shape { PHRASE_BATCH_ROWS } else { min_rows };
-        if g < rows {
-            let first = batch[0].clone();
-            batch.resize(rows, first);
-        }
-        let t = text.encode_batch(&batch, &model.device)?; // (rows, D)
-        outs.push(if t.dim(0)? > g { t.narrow(0, 0, g)? } else { t });
-    }
-    let all = if outs.len() == 1 { outs.pop().unwrap() } else { Tensor::cat(&outs, 0)? };
-    let mut rows: Vec<Vec<f32>> = all.to_dtype(DType::F32)?.to_vec2::<f32>()?;
-    for r in rows.iter_mut() {
-        l2_normalize(r);
-    }
-    Ok(rows)
+    let prompts: Vec<String> = phrases
+        .iter()
+        .map(|p| with_prompt(Role::Query, p))
+        .collect();
+    let parts: Vec<[GemmaPart<'_>; 1]> = prompts
+        .iter()
+        .map(|s| [GemmaPart::Text(s.as_str())])
+        .collect();
+    let slices: Vec<&[GemmaPart<'_>]> = parts.iter().map(|a| a.as_slice()).collect();
+    model
+        .embedder
+        .embed_batch_parts(&slices, EmbedMode::CanonicalFull, None)
 }
 
-/// 레거시 호환 래퍼. 소유 벡터가 필요한 호출부(encode_query_text)용입니다.
 pub fn encode_phrases(
-    model: &Siglip2Model,
+    model: &DocVisionModel,
     phrases: &[String],
 ) -> anyhow::Result<Vec<Vec<f32>>> {
     Ok(encode_phrases_shared(model, phrases)?
@@ -217,11 +155,11 @@ pub fn encode_phrases(
 }
 
 pub fn phrases_all_cached(phrases: &[String]) -> bool {
-    crate::siglip2::phrase_cache::SIGLIP2_PHRASE_CACHE.all_cached(phrases)
+    CACHE.all_cached(phrases)
 }
 
 pub fn build_anchor_bank(
-    model: &Siglip2Model,
+    model: &DocVisionModel,
     bias_defs: &[(String, String, String)],
     prej_defs: &[(String, String, String)],
 ) -> anyhow::Result<AnchorBank> {
@@ -237,11 +175,11 @@ pub fn build_anchor_bank(
     }
 
     let shared: Vec<std::sync::Arc<Vec<f32>>> = encode_phrases_shared(model, &uniq)?;
-    let zero = std::sync::Arc::new(vec![0.0f32; model.config.text_hidden_size]);
+    let zero = std::sync::Arc::new(vec![0.0f32; model.config.hidden_size]);
 
     let lookup = |p: &str| -> std::sync::Arc<Vec<f32>> {
         match index.get(p) {
-            Some(&i) => shared[i].clone(), // Arc clone = 참조 카운트 증가만
+            Some(&i) => shared[i].clone(),
             None => zero.clone(),
         }
     };
@@ -275,110 +213,112 @@ impl PatchGrid {
         self.patches.len()
     }
 
-    /// 패치 인덱스 → (row, col)
     pub fn rc(&self, idx: usize) -> (usize, usize) {
-        (idx / self.grid_cols, idx % self.grid_cols)
+        (idx / self.grid_cols.max(1), idx % self.grid_cols.max(1))
     }
 }
 
-/// 이미지 → 패치 임베딩 격자.
-///
-/// preprocess → vision.forward → L2 정규화 까지 한 번에 수행합니다.
+/// Encodes a page/document image into normalized 768d patch embeddings + global pooled vector:
+/// - Option B (or Deterministic768): uses `GemmaEmbedder::embed_dense_grid` (Slot V only, 0 B text VRAM).
+/// - Option A fallback (raw `embeddinggemma-2` checkpoint without `gemma_dense_patch_head.safetensors`):
+///   uses `VisionTower` 3x3 supercells + `GemmaTowerProbe` + canonical `embed_image`.
 pub fn encode_image(
-    model: &Siglip2Model,
+    model: &DocVisionModel,
     image: &DynamicImage,
 ) -> anyhow::Result<PatchGrid> {
-    let vision = model
-        .vision
-        .as_ref()
-        .ok_or_else(|| anyhow::anyhow!(
-            "SigLIP2 vision encoder is not loaded. Call ensure_siglip2 with needs_vision=true."
-        ))?;
+    let (rgb, orig_w, orig_h) = to_rgb_image(image)?;
+    let dim = model.config.hidden_size;
 
-    let (pre, out) = if super::quant::cpu_packed_active(&model.device) {
-        let pre = super::preprocessor::preprocess_image_patches_1pass(
-            image,
-            &model.config,
-            &model.device,
+    if model.dense_head.is_some() || model.is_deterministic() {
+        let g = model.embedder.embed_dense_grid(
+            &rgb,
+            model.config.max_num_patches,
+            model.dense_head.as_deref(),
+            None,
         )?;
-        let px = pre.pixel_values.to_dtype(model.dtype)?;
-        let out = vision.forward_patches(&px, pre.grid_rows, pre.grid_cols)?;
-        drop(px);
-        (pre, out)
-    } else {
-        let pre: PreprocessedImage = preprocess_image(image, &model.config, &model.device)?;
-        let px = pre.pixel_values.to_dtype(model.dtype)?;
-        let out = vision.forward(&px, pre.grid_rows, pre.grid_cols)?;
-        drop(px);
-        (pre, out)
-    };
-
-    let shared = out.patch_shared.squeeze(0)?.to_dtype(DType::F32)?; // (N, D)
-    let mut patches: Vec<Vec<f32>> = shared.to_vec2::<f32>()?;
-    for p in patches.iter_mut() {
-        l2_normalize(p);
+        let (ph, pw) = g.grid;
+        let patches: Vec<Vec<f32>> = g
+            .patch_embeds
+            .chunks_exact(dim)
+            .map(|c| {
+                let mut v = c.to_vec();
+                l2_normalize(&mut v);
+                v
+            })
+            .collect();
+        let mut pooled = g.pooled_768.clone();
+        l2_normalize(&mut pooled);
+        let scale_x = orig_w as f64 / (pw * PATCH_SIZE).max(1) as f64;
+        let scale_y = orig_h as f64 / (ph * PATCH_SIZE).max(1) as f64;
+        return Ok(PatchGrid {
+            patches,
+            pooled,
+            grid_rows: ph,
+            grid_cols: pw,
+            scale_x,
+            scale_y,
+            orig_width: orig_w,
+            orig_height: orig_h,
+            patch_size: PATCH_SIZE,
+        });
     }
 
-    let pooled_t = out.pooled.to_dtype(DType::F32)?; // (1, D)
-    let mut pooled: Vec<f32> = pooled_t.squeeze(0)?.to_vec1::<f32>()?;
+    // Case 2: Option A fallback when distilled dense patch head is absent on disk.
+    model.ensure_option_a()?;
+    let (patches, grid_rows, grid_cols) = {
+        let guard = model.option_a_fallback.lock().unwrap_or_else(|p| p.into_inner());
+        let fb = guard
+            .as_ref()
+            .ok_or_else(|| anyhow::anyhow!("Option A fallback missing after ensure_option_a"))?;
+        let prep = preprocess(&rgb, model.config.max_num_patches.min(IMAGE_MAX_SOFT_TOKENS))?;
+        let (ph, pw) = prep.grid;
+        let (oh, ow) = ((ph / POOLING_KERNEL).max(1), (pw / POOLING_KERNEL).max(1));
+        let soft = fb
+            .tower
+            .encode_image(&rgb, model.config.max_num_patches.min(IMAGE_MAX_SOFT_TOKENS))?;
+        let patches = fb.probe.project_soft_tokens(&soft)?;
+        (patches, oh, ow)
+    };
+    let mut pooled = model.embedder.embed_image(&rgb)?;
     l2_normalize(&mut pooled);
-
-    drop(out);
-    drop(shared);
-    drop(pooled_t);
-
+    let scale_x = orig_w as f64 / (grid_cols * SIDE_MULTIPLE).max(1) as f64;
+    let scale_y = orig_h as f64 / (grid_rows * SIDE_MULTIPLE).max(1) as f64;
     Ok(PatchGrid {
         patches,
         pooled,
-        grid_rows: pre.grid_rows,
-        grid_cols: pre.grid_cols,
-        scale_x: pre.scale_x,
-        scale_y: pre.scale_y,
-        orig_width: pre.orig_width,
-        orig_height: pre.orig_height,
-        patch_size: model.config.patch_size,
+        grid_rows,
+        grid_cols,
+        scale_x,
+        scale_y,
+        orig_width: orig_w,
+        orig_height: orig_h,
+        patch_size: SIDE_MULTIPLE,
     })
 }
 
 pub fn encode_image_pooled(
-    model: &Siglip2Model,
+    model: &DocVisionModel,
     image: &DynamicImage,
 ) -> anyhow::Result<Vec<f32>> {
-    let vision = model
-        .vision
-        .as_ref()
-        .ok_or_else(|| anyhow::anyhow!(
-            "SigLIP2 vision encoder is not loaded. Call ensure_siglip2 with needs_vision=true."
-        ))?;
-
-    let pooled_t = if super::quant::cpu_packed_active(&model.device) {
-        let pre = super::preprocessor::preprocess_image_patches_1pass(
-            image,
-            &model.config,
-            &model.device,
+    let (rgb, _, _) = to_rgb_image(image)?;
+    if model.dense_head.is_some() || model.is_deterministic() {
+        let g = model.embedder.embed_dense_grid(
+            &rgb,
+            model.config.max_num_patches,
+            model.dense_head.as_deref(),
+            None,
         )?;
-        let px = pre.pixel_values.to_dtype(model.dtype)?;
-        vision
-            .forward_pooled_patches(&px, pre.grid_rows, pre.grid_cols)?
-            .to_dtype(DType::F32)?
-    } else {
-        let pre = preprocess_image(image, &model.config, &model.device)?;
-        let px = pre.pixel_values.to_dtype(model.dtype)?;
-        vision
-            .forward_pooled(&px, pre.grid_rows, pre.grid_cols)?
-            .to_dtype(DType::F32)?
-    };
-
-    let mut pooled: Vec<f32> = pooled_t.squeeze(0)?.to_vec1::<f32>()?;
+        let mut pooled = g.pooled_768.clone();
+        l2_normalize(&mut pooled);
+        return Ok(pooled);
+    }
+    let mut pooled = model.embedder.embed_image(&rgb)?;
     l2_normalize(&mut pooled);
     Ok(pooled)
 }
 
-/// 2차 소형 크롭 다건을 CPU 병렬 전처리(Rayon) + 순차 인코딩으로 처리하는 헬퍼.
-/// 1차 전체 페이지 스캔(`encode_image`) 의 비트 동일 계약을 일절 건드리지 않으면서
-/// 2차 크롭 전처리 레이턴시를 병렬로 숨깁니다.
 pub fn encode_crops_pooled_batched(
-    model: &Siglip2Model,
+    model: &DocVisionModel,
     images: &[DynamicImage],
 ) -> anyhow::Result<Vec<Vec<f32>>> {
     if images.is_empty() {
@@ -387,55 +327,31 @@ pub fn encode_crops_pooled_batched(
     if images.len() == 1 {
         return Ok(vec![encode_image_pooled(model, &images[0])?]);
     }
-    let vision = model.vision.as_ref().ok_or_else(|| {
-        anyhow::anyhow!(
-            "SigLIP2 vision encoder is not loaded. Call ensure_siglip2 with needs_vision=true."
-        )
-    })?;
-    let use_packed = super::quant::cpu_packed_active(&model.device);
-    let cfg = &model.config;
-    use rayon::prelude::*;
-    let preprocessed: Vec<candle_core::Result<PreprocessedImage>> = images
-        .par_iter()
-        .map(|img| {
-            if use_packed {
-                super::preprocessor::preprocess_image_patches_1pass(img, cfg, &Device::Cpu)
-            } else {
-                preprocess_image(img, cfg, &Device::Cpu)
-            }
-        })
-        .collect();
-
-    let mut out = Vec::with_capacity(images.len());
-    for pre in preprocessed {
-        let pre = pre?;
-        let px = pre
-            .pixel_values
-            .to_device(&model.device)?
-            .to_dtype(model.dtype)?;
-        let pooled_t = if use_packed {
-            vision
-                .forward_pooled_patches(&px, pre.grid_rows, pre.grid_cols)?
-                .to_dtype(DType::F32)?
-        } else {
-            vision
-                .forward_pooled(&px, pre.grid_rows, pre.grid_cols)?
-                .to_dtype(DType::F32)?
-        };
-        let mut pooled: Vec<f32> = pooled_t.squeeze(0)?.to_vec1::<f32>()?;
-        l2_normalize(&mut pooled);
-        out.push(pooled);
+    if model.dense_head.is_some() || model.is_deterministic() {
+        let mut out = Vec::with_capacity(images.len());
+        for img in images {
+            out.push(encode_image_pooled(model, img)?);
+        }
+        return Ok(out);
     }
-    Ok(out)
+    let mut rgbs = Vec::with_capacity(images.len());
+    for img in images {
+        rgbs.push(to_rgb_image(img)?.0);
+    }
+    let parts: Vec<[GemmaPart<'_>; 1]> = rgbs.iter().map(|r| [GemmaPart::Image(r)]).collect();
+    let slices: Vec<&[GemmaPart<'_>]> = parts.iter().map(|a| a.as_slice()).collect();
+    model
+        .embedder
+        .embed_batch_parts(&slices, EmbedMode::CanonicalFull, None)
 }
 
 pub fn encode_image_and_release(
-    model: &mut Siglip2Model,
+    model: &DocVisionModel,
     image: &DynamicImage,
 ) -> anyhow::Result<PatchGrid> {
     let grid = encode_image(model, image)?;
     println!(
-        "    ♻️ [VISION RELEASE] 패치 {}개({}x{}) 를 호스트로 확보했습니다. 비전 가중치를 즉시 반납합니다.",
+        "    [VISION RELEASE] Extracted {} ({}x{}) 768d patches; releasing 3-Way GPU slots.",
         grid.len(),
         grid.grid_rows,
         grid.grid_cols
@@ -444,12 +360,11 @@ pub fn encode_image_and_release(
     Ok(grid)
 }
 
-/// 텍스트 한 줄을 SigLIP2 공유공간 벡터로 (검색 쿼리용).
-pub fn encode_query_text(model: &Siglip2Model, text: &str) -> anyhow::Result<Vec<f32>> {
+pub fn encode_query_text(model: &DocVisionModel, text: &str) -> anyhow::Result<Vec<f32>> {
     let v = encode_phrases(model, &[text.to_string()])?;
     v.into_iter()
         .next()
-        .ok_or_else(|| anyhow::anyhow!("SigLIP2 text encoding returned nothing"))
+        .ok_or_else(|| anyhow::anyhow!("embeddinggemma-2 query text encoding returned nothing"))
 }
 
 #[derive(Debug, Clone)]
@@ -471,7 +386,7 @@ pub struct DocTypeVerdict {
 fn bank_neutral_key_scores(
     grid: &PatchGrid,
     bank: &AnchorBank,
-    legible: Option<&crate::siglip2::legibility::LegibilityMap>,
+    legible: Option<&crate::doc_vision::legibility::LegibilityMap>,
 ) -> (Vec<(String, f32)>, usize) {
     let (keys, matrix) = score_patches_bank_neutral(grid, bank, legible);
     let mut out: Vec<(String, f32)> = keys
@@ -618,7 +533,7 @@ fn z_scores(v: &[f32]) -> Vec<f32> {
 }
 
 fn run_title_gate(
-    model: &Siglip2Model,
+    model: &DocVisionModel,
     grid: &PatchGrid,
     chrome_phrases: &[String],
     emit: &dyn Fn(&str),
@@ -838,7 +753,7 @@ fn run_title_gate(
 ///  scheduler.rs STEP A 와 동일한 구조이며,
 ///  판정 대상만 PUG 라인 → 이미지 패치로 바뀝니다.
 pub fn classify_doc_type(
-    model: &Siglip2Model,
+    model: &DocVisionModel,
     grid: &PatchGrid,
     emit: &dyn Fn(&str),
 ) -> anyhow::Result<DocTypeVerdict> {
@@ -1328,11 +1243,11 @@ pub struct CategoryHeatmap {
 ///   (header / parties / logistics / conditions / financials / cargo / items / containers)
 ///   를 그대로 씁니다. 저장 스키마와 히트맵 축이 어긋나지 않습니다.
 pub fn build_column_heatmaps(
-    model: &Siglip2Model,
+    model: &DocVisionModel,
     grid: &PatchGrid,
     doc_type: &str,
     doc_lang: &str,
-    legibility: Option<&crate::siglip2::legibility::LegibilityMap>,
+    legibility: Option<&crate::doc_vision::legibility::LegibilityMap>,
     title_prejudice: &[String],
     emit: &dyn Fn(&str),
 ) -> anyhow::Result<Vec<CategoryHeatmap>> {
@@ -2324,7 +2239,7 @@ pub fn render_heatmap_ascii(hm: &CategoryHeatmap, grid: &PatchGrid) -> String {
 
 /// `Device` / `DType` 는 상위 모듈에서만 쓰이므로 미사용 경고를 방지합니다.
 #[allow(dead_code)]
-fn _unused_marker(_d: &Device, _t: DType, _c: &Siglip2Config, _x: &Tensor) {}
+
 
 /// 🌟 [VISION-SCORE] 뱅크의 구 벡터를 열로 모읍니다. 같은 Arc(같은 구)는 한 열만 씁니다.
 #[derive(Default)]
@@ -2401,7 +2316,7 @@ impl PatchPhraseDots {
 pub fn score_patches_bank_neutral(
     grid: &PatchGrid,
     bank: &AnchorBank,
-    legible: Option<&crate::siglip2::legibility::LegibilityMap>,
+    legible: Option<&crate::doc_vision::legibility::LegibilityMap>,
 ) -> (Vec<String>, Vec<Vec<f32>>) {
     use std::collections::HashMap;
 
@@ -2574,7 +2489,7 @@ pub fn score_patches_bank_neutral(
 
 pub fn pool_row_runs(
     grid: &PatchGrid,
-    legible: &crate::siglip2::legibility::LegibilityMap,
+    legible: &crate::doc_vision::legibility::LegibilityMap,
 ) -> (Vec<Vec<f32>>, Vec<Vec<usize>>) {
     let mut embs: Vec<Vec<f32>> = Vec::new();
     let mut members: Vec<Vec<usize>> = Vec::new();

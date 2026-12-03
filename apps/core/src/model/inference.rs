@@ -359,7 +359,7 @@ impl crate::model::LogisModel {
     }
 
     // =====================================================================
-    // 🌟 [EMBED-CACHE] 임베딩 벡터 캐시 = 프로세스 전역 GRANITE_TEXT_CACHE
+    // 🌟 [EMBED-CACHE] 임베딩 벡터 캐시 = 프로세스 전역 EMBED_TEXT_CACHE
     // ---------------------------------------------------------------------
     //  ── 무엇이 바뀌었나 ──
     //   예전에는 self.embedding_cache(HashMap)를 썼고, 64MB 를 넘으면 전체를 비웠으며
@@ -382,6 +382,10 @@ impl crate::model::LogisModel {
     /// 이 LogisModel 의 임베딩 캐시 공간 id.
     pub fn embed_cache_space(&self) -> u64 {
         crate::models::embedding::text_cache::space_for(&self.embedding_path, &self.device_config.device)
+    }
+
+    pub fn embed_cache_space_for_role(&self, role: crate::models::embedding::EmbedRoleId) -> u64 {
+        crate::models::embedding::text_cache::space_for_role(&self.embedding_path, &self.device_config.device, role)
     }
 
     /// 배치 순전파가 켜져 있어 '쓰일지 모르는 텍스트까지 미리 임베딩' 하는 추측성 프리패치가 싼지 여부.
@@ -444,14 +448,14 @@ impl crate::model::LogisModel {
         LAST_TRIM_MS.store(now_ms, std::sync::atomic::Ordering::Relaxed);
         // 🌟 [EMBED-CACHE] RAM 비상(저수위 미만): 질의 텍스트 LRU 계층을 비웁니다.
         //    뱅크 구(고정 계층)는 남기므로 다음 검색의 뱅크 재계산은 생기지 않습니다.
-        let dropped = crate::models::embedding::text_cache::GRANITE_TEXT_CACHE.drop_lru_tier();
+        let dropped = crate::models::embedding::text_cache::EMBED_TEXT_CACHE.drop_lru_tier();
         crate::model::release_os_working_set();
         let (free_now, _) = crate::model::ram_snapshot();
         crate::utils::score_dynamics::record_baseline(
             "model.ram_trim_gain_mb.embed",
             (free_now.saturating_sub(avail) / 1_000_000) as f32,
         );
-        let cache = crate::models::embedding::text_cache::GRANITE_TEXT_CACHE.stats();
+        let cache = crate::models::embedding::text_cache::EMBED_TEXT_CACHE.stats();
         println!(
             "[MODEL] 🧠 [RAM WATCH / EMBED] 실연산 {}건 직전 {} → 저수위 {}MB 미만이라 임베딩 캐시 LRU {}건 비움 + 작업 집합 반환 후 여유 {}MB | 임베딩 장치 {} · 임베딩 캐시 {}건(고정 {}) | 반환은 10초에 한 번까지 (SDS 는 매번 기록)",
             texts,
@@ -466,12 +470,12 @@ impl crate::model::LogisModel {
     }
 
     pub async fn get_embedding(&self, text: String) -> anyhow::Result<Vec<f32>> {
-        use crate::models::embedding::text_cache::{is_cacheable, GRANITE_TEXT_CACHE};
+        use crate::models::embedding::text_cache::{is_cacheable, EMBED_TEXT_CACHE};
         // 🌟 1. 전역 캐시부터 확인합니다 (중복된 텍스트면 GPU 연산·모델 로드 원천 차단)
         let space = self.embed_cache_space();
         // 🌟 [DISK CHECKPOINT] 이 공간을 처음 볼 때 지난 실행의 뱅크 구를 한 번 복원합니다.
         crate::models::embedding::text_cache::restore_pinned(space);
-        if let Some(vector) = GRANITE_TEXT_CACHE.get(space, &text) {
+        if let Some(vector) = EMBED_TEXT_CACHE.get(space, &text) {
             return Ok(vector.to_vec());
         }
         // 🌟 [EMBED-LEASE] 슬롯을 쥔 채 계산 스레드로 넘깁니다. 계산이 끝날 때까지 아무도 임베딩을 내릴 수 없어
@@ -512,7 +516,7 @@ impl crate::model::LogisModel {
         if !in_space {
             // 다른 공간(per-text)의 값이라 캐시하지 않습니다.
         } else if is_cacheable(&vector) {
-            GRANITE_TEXT_CACHE.insert(space, text, std::sync::Arc::from(vector.as_slice()), false);
+            EMBED_TEXT_CACHE.insert(space, text, std::sync::Arc::from(vector.as_slice()), false);
         } else {
             println!("[MODEL] ⚠️ [EMBED FAIL] 1건이 0벡터로 반환되었습니다. 캐시에 넣지 않고 다음 호출에서 다시 계산합니다.");
         }
@@ -578,7 +582,7 @@ impl crate::model::LogisModel {
     }
 
     async fn get_embedding_batch_inner(&self, texts: Vec<String>, pinned: bool) -> anyhow::Result<Vec<Vec<f32>>> {
-        use crate::models::embedding::text_cache::{is_cacheable, GRANITE_TEXT_CACHE};
+        use crate::models::embedding::text_cache::{is_cacheable, EMBED_TEXT_CACHE};
         use crate::models::embedding::EMBED_DIM;
         if texts.is_empty() {
             return Ok(Vec::new());
@@ -589,7 +593,7 @@ impl crate::model::LogisModel {
         let space = self.embed_cache_space();
         // 🌟 [DISK CHECKPOINT] 이 공간을 처음 볼 때 지난 실행의 뱅크 구(고정 계층)를 한 번 복원합니다.
         crate::models::embedding::text_cache::restore_pinned(space);
-        let cached = GRANITE_TEXT_CACHE.get_many(space, &texts, pinned);
+        let cached = EMBED_TEXT_CACHE.get_many(space, &texts, pinned);
         let mut out: Vec<Option<Vec<f32>>> = vec![None; texts.len()];
         let mut miss_texts: Vec<String> = Vec::new();
         let mut miss_slots: Vec<Vec<usize>> = Vec::new();
@@ -762,7 +766,7 @@ impl crate::model::LogisModel {
                 out[slot] = Some(vec.clone());
             }
         }
-        GRANITE_TEXT_CACHE.insert_many(space, inserts, pinned);
+        EMBED_TEXT_CACHE.insert_many(space, inserts, pinned);
         if pinned {
             // 🌟 [DISK CHECKPOINT] 뱅크 구(고정 계층)는 다음 실행에서 다시 임베딩하지 않도록 디스크에 덧붙입니다.
             crate::models::embedding::text_cache::persist_pinned(
@@ -779,6 +783,96 @@ impl crate::model::LogisModel {
 
         // 모델이 사라졌거나 embed_batch 가 짧게 반환한 자리는 0벡터로 채웁니다.
         // (호출부는 전부 이 길이를 전제로 인덱싱하므로 길이 보존이 계약입니다)
+        Ok(out.into_iter().map(|v| v.unwrap_or_else(|| vec![0.0; EMBED_DIM])).collect())
+    }
+
+    async fn get_embedding_with_role_cached(
+        &self,
+        role: crate::models::embedding::Role,
+        role_id: crate::models::embedding::EmbedRoleId,
+        text: String,
+    ) -> anyhow::Result<Vec<f32>> {
+        use crate::models::embedding::{EMBED_DIM, text_cache::{is_cacheable, EMBED_TEXT_CACHE}};
+        if text.trim().is_empty() {
+            return Ok(vec![0.0; EMBED_DIM]);
+        }
+        let space = self.embed_cache_space_for_role(role_id);
+        if let Some(vector) = EMBED_TEXT_CACHE.get(space, &text) {
+            return Ok(vector.as_ref().to_vec());
+        }
+        let lease = self.lease_embedding().await?;
+        let text_clone = text.clone();
+        let vector = tokio::task::spawn_blocking(move || {
+            (&*lease).embed_with_role(role, &text_clone)
+                .map_err(|e| anyhow::anyhow!("Embedding error: {}", e))
+        }).await??;
+        if is_cacheable(&vector) && vector.len() == EMBED_DIM {
+            EMBED_TEXT_CACHE.insert(space, text, std::sync::Arc::from(vector.as_slice()), false);
+        }
+        Ok(vector)
+    }
+
+    /// Asymmetric search query embedding (`Role::Query`, 768d unit L2).
+    pub async fn get_query_embedding(&self, text: String) -> anyhow::Result<Vec<f32>> {
+        self.get_embedding_with_role_cached(
+            crate::models::embedding::Role::Query,
+            crate::models::embedding::EmbedRoleId::Query,
+            text,
+        ).await
+    }
+
+    /// Asymmetric document chunk embedding (`Role::Document`, 768d unit L2).
+    pub async fn get_document_embedding(&self, text: String) -> anyhow::Result<Vec<f32>> {
+        self.get_embedding_with_role_cached(
+            crate::models::embedding::Role::Document,
+            crate::models::embedding::EmbedRoleId::Document,
+            text,
+        ).await
+    }
+
+    /// Batch asymmetric document chunk embedding (`Role::Document`, 768d unit L2).
+    pub async fn get_document_embedding_batch(&self, texts: Vec<String>) -> anyhow::Result<Vec<Vec<f32>>> {
+        use crate::models::embedding::{EMBED_DIM, Role, EmbedRoleId, text_cache::{is_cacheable, EMBED_TEXT_CACHE}};
+        if texts.is_empty() {
+            return Ok(Vec::new());
+        }
+        let space = self.embed_cache_space_for_role(EmbedRoleId::Document);
+        let cached = EMBED_TEXT_CACHE.get_many(space, &texts, false);
+        let mut out: Vec<Option<Vec<f32>>> = cached.into_iter().map(|v| v.map(|a| a.as_ref().to_vec())).collect();
+        let mut miss_idx = Vec::new();
+        let mut miss_texts = Vec::new();
+        for (i, slot) in out.iter_mut().enumerate() {
+            if slot.is_none() {
+                if texts[i].trim().is_empty() {
+                    *slot = Some(vec![0.0; EMBED_DIM]);
+                } else {
+                    miss_idx.push(i);
+                    miss_texts.push(texts[i].clone());
+                }
+            }
+        }
+        if !miss_texts.is_empty() {
+            let lease = self.lease_embedding().await?;
+            let computed = tokio::task::spawn_blocking(move || -> anyhow::Result<Vec<Vec<f32>>> {
+                let mut acc = Vec::with_capacity(miss_texts.len());
+                for part in miss_texts.chunks(128) {
+                    let vecs = (&*lease).embed_many_with_role(Role::Document, part)
+                        .map_err(|e| anyhow::anyhow!("Embedding error: {}", e))?;
+                    acc.extend(vecs);
+                }
+                Ok(acc)
+            }).await??;
+            let mut inserts = Vec::new();
+            for (idx, vec) in miss_idx.into_iter().zip(computed.into_iter()) {
+                if is_cacheable(&vec) && vec.len() == EMBED_DIM {
+                    inserts.push((texts[idx].clone(), std::sync::Arc::from(vec.as_slice())));
+                }
+                out[idx] = Some(vec);
+            }
+            if !inserts.is_empty() {
+                EMBED_TEXT_CACHE.insert_many(space, inserts, false);
+            }
+        }
         Ok(out.into_iter().map(|v| v.unwrap_or_else(|| vec![0.0; EMBED_DIM])).collect())
     }
 }

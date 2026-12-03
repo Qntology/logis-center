@@ -99,20 +99,19 @@ bench)
   # [MAC-SSD-IO] KV block SSD offload: parallel pread/pwrite + F_NOCACHE vs std::fs
   run kv-io-bench env LOGIS_IO_BENCH_MB=512 cargo test "${IT[@]}" "${FEAT[@]}" -- direct_loader::kv_block_io_bench --ignored --nocapture --test-threads 1
   require_measured kv-io-bench "\\[KV-IO\\] best"
-  # 3-2: packed-kernel contract + CPU profile / custom kernels (mock weights)
-  run cpu-kernel-contract cargo test --release --manifest-path ../../crates/embed-cpu-kernels/Cargo.toml
+  # 3-2: CPU packed/quant kernels live in workspace dependency premium-discount-cpu-kernels / tools/cpu-embed-bench
   run cpu-kernel-bench cargo run --release --manifest-path ../../tools/cpu-embed-bench/Cargo.toml -- \
-    "$MOCK_MODELS/granite-embedding-97m-multilingual-r2" --quick
+    "$MOCK_MODELS/embeddinggemma-2" --quick
   ;;
 real)
   # real weights: decision-level checks (bank top-1 150 x 170) under the default policy
-  if [ -f "${REAL_MODELS:-/nonexistent}/granite-embedding-97m-multilingual-r2/model.safetensors" ]; then
+  if [ -f "${REAL_MODELS:-/nonexistent}/embeddinggemma-2/model.safetensors" ]; then
     embed "embed-$BACKEND-real" "$REAL_MODELS" main ${CPU_ENV[@]+"${CPU_ENV[@]}"}
     if [ "$BACKEND" = cpu ] && [ "${EMBED_COMPARE:-1}" = 1 ]; then
       embed embed-cpu-real-packed "$REAL_MODELS" compare ${CPU_ENV[@]+"${CPU_ENV[@]}"} LOGIS_EMBED_CPU_KERNEL=packed
     fi
   else
-    not_run "embed-$BACKEND-real" "real granite weights could not be downloaded (mock only)"
+    not_run "embed-$BACKEND-real" "real embeddinggemma-2 weights could not be downloaded (mock only)"
   fi
   ;;
 accel)

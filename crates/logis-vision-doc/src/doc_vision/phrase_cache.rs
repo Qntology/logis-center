@@ -1,13 +1,17 @@
+//! Unified `GM2P` (v2, 768d, BLAKE3 Role-isolated) phrase anchor cache for `doc_vision`.
+
 use once_cell::sync::Lazy;
+use premium_discount_distill::role::{gm2p_cache_key_u64, EmbedRoleId};
 use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, RwLock};
 
-const CACHE_MAGIC: u32 = 0x5347_4C32; // "SGL2"
-const CACHE_VERSION: u32 = 1;
-const EMBED_DIM: usize = 1152;
+pub use logis_schema::embed_space::{EMBED_DIM, EMBED_SPACE_TAG};
+
+const CACHE_MAGIC: u32 = 0x474D_3250; // "GM2P"
+const CACHE_VERSION: u32 = 2;
 const MAX_RECORDS: usize = 50_000;
 
 pub struct PhraseCache {
@@ -31,24 +35,19 @@ impl PhraseCache {
         }
     }
 
-    /// 🌟 [WEIGHTS FINGERPRINT] 예전 정밀도(GPU BF16 · CPU F32)의 키는 예전과 같고, 다른 정밀도(ROCm 기본 q8 · F32 강제 ·
-    /// 양자화 계획)는 그 꼬리표가 키에 들어가 같은 구라도 따로 저장됩니다 (`siglip2::quant::fingerprint_suffix`).
     pub fn key_of(phrase: &str) -> u64 {
-        Self::key_with(phrase, crate::siglip2::quant::fingerprint_suffix().as_deref())
+        Self::key_with(phrase, crate::doc_vision::quant_fingerprint_suffix().as_deref())
     }
 
+    /// Vision-heatmap anchor phrases use `EmbedRoleId::Query` (`task: search result | query: {phrase}`),
+    /// isolated via BLAKE3 from symmetric (`Similarity`) and `Document` spaces.
     pub fn key_with(phrase: &str, suffix: Option<&str>) -> u64 {
-        use std::hash::Hasher;
-        let mut h = std::collections::hash_map::DefaultHasher::new();
-        h.write_u32(CACHE_VERSION);
-        h.write_usize(EMBED_DIM);
-        h.write(phrase.as_bytes());
-        h.write_u8(0xFF);
-        if let Some(s) = suffix {
-            h.write(s.as_bytes());
-            h.write_u8(0xFE);
-        }
-        h.finish()
+        Self::key_with_role(phrase, EmbedRoleId::Query, suffix)
+    }
+
+    pub fn key_with_role(phrase: &str, role: EmbedRoleId, suffix: Option<&str>) -> u64 {
+        let plan = suffix.unwrap_or("default");
+        gm2p_cache_key_u64(EMBED_SPACE_TAG, plan, role, phrase)
     }
 
     fn ensure_loaded(&self) {
@@ -76,7 +75,7 @@ impl PhraseCache {
         let dim = u32::from_le_bytes([head[8], head[9], head[10], head[11]]) as usize;
         if magic != CACHE_MAGIC || ver != CACHE_VERSION || dim != self.dim {
             let _ = std::fs::remove_file(&self.path);
-            println!("[SIGLIP2-PHRASE] 캐시 스키마 불일치 → 폐기 후 재생성합니다.");
+            println!("[DOC-VISION-PHRASE] Cache schema mismatch; resetting anchors_768.bin.");
             return;
         }
 
@@ -104,7 +103,7 @@ impl PhraseCache {
             off += rec;
         }
         println!(
-            "[SIGLIP2-PHRASE] 디스크 캐시 복원: 구 {}개 ({:.1} MB) | {:?}",
+            "[DOC-VISION-PHRASE] Restored {} anchors ({:.1} MB) from {:?}",
             n,
             (n * rec) as f64 / 1e6,
             self.path
@@ -138,7 +137,7 @@ impl PhraseCache {
             let mut map = self.mem.write().unwrap();
             if map.len() >= MAX_RECORDS {
                 println!(
-                    "[SIGLIP2-PHRASE] 캐시가 상한 {}구에 도달했습니다. 디스크 기록을 중단합니다.",
+                    "[DOC-VISION-PHRASE] Reached max limit {} anchors; skipping disk write.",
                     MAX_RECORDS
                 );
                 return;
@@ -170,7 +169,7 @@ impl PhraseCache {
         {
             Ok(f) => f,
             Err(e) => {
-                println!("[SIGLIP2-PHRASE] 디스크 기록 실패(메모리 캐시는 유지): {}", e);
+                println!("[DOC-VISION-PHRASE] Disk append failed (in-memory preserved): {}", e);
                 return;
             }
         };
@@ -190,7 +189,7 @@ impl PhraseCache {
         }
         let _ = f.write_all(&buf);
         println!(
-            "[SIGLIP2-PHRASE] 신규 구 {}개 디스크 기록 ({:.1} KB)",
+            "[DOC-VISION-PHRASE] Persisted {} new 768d anchors ({:.1} KB)",
             fresh.len(),
             buf.len() as f64 / 1024.0
         );
@@ -213,14 +212,14 @@ impl PhraseCache {
     pub fn clear_all(&self) {
         self.mem.write().unwrap().clear();
         let _ = std::fs::remove_file(&self.path);
-        println!("[SIGLIP2-PHRASE] 캐시를 전량 삭제했습니다.");
+        println!("[DOC-VISION-PHRASE] Cleared 768d anchor phrase cache.");
     }
 }
 
-pub static SIGLIP2_PHRASE_CACHE: Lazy<PhraseCache> = Lazy::new(|| {
+pub static DOC_VISION_PHRASE_CACHE: Lazy<PhraseCache> = Lazy::new(|| {
     let p = logis_schema::paths::get_app_dir()
         .join("cache")
-        .join("siglip2_phrases")
-        .join("anchors.bin");
+        .join("gemma2_phrases")
+        .join("anchors_768.bin");
     PhraseCache::new(p, EMBED_DIM)
 });

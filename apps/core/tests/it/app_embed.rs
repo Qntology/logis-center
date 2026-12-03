@@ -14,8 +14,9 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use logis_app::models::embedding::text_cache::{
-    is_cacheable, note_purge, space_id, TextEmbedCache, GRANITE_TEXT_CACHE,
+    is_cacheable, note_purge, space_for_role, space_id, TextEmbedCache, EMBED_TEXT_CACHE,
 };
+use logis_app::models::embedding::EmbedRoleId;
 use logis_app::utils::ai_utils::{
     cosine_similarity, max_pool_sim, max_pool_sim_bank, raw_chunk_spans, surprisal_dual_scores,
     surprisal_dual_scores_bank, weighted_max_pool_sim, weighted_max_pool_sim_bank, l2_norm_exact,
@@ -38,10 +39,10 @@ fn fake_embed(text: &str) -> Vec<f32> {
     let h = fnv(text);
     // 약 1/17 은 '실패' 처럼 0벡터를 돌려 0벡터 경로도 함께 검증합니다.
     if h % 17 == 3 {
-        return vec![0.0; 384];
+        return vec![0.0; logis_schema::embed_space::EMBED_DIM];
     }
     let mut x = h | 1;
-    let mut v: Vec<f32> = (0..384)
+    let mut v: Vec<f32> = (0..logis_schema::embed_space::EMBED_DIM)
         .map(|_| {
             x ^= x << 13;
             x ^= x >> 7;
@@ -72,18 +73,18 @@ fn text_cache_lru_evicts_oldest_but_keeps_pinned_and_recent() {
         assert!(c.insert(sp, format!("pin{}", i), arc(fake_embed(&format!("pin{}", i)).iter().map(|x| x + 0.5).collect()), true));
     }
     // 고정 상한(4)을 넘는 고정 요청은 LRU 로 들어갑니다.
-    assert!(c.insert(sp, "pin_overflow".into(), arc(vec![1.0; 384]), true));
+    assert!(c.insert(sp, "pin_overflow".into(), arc(vec![1.0; logis_schema::embed_space::EMBED_DIM]), true));
     assert!(!c.is_pinned(sp, "pin_overflow"));
     // LRU 9건 더 → LRU 10건 (상한 10, 아직 퇴출 없음)
     for i in 0..9 {
-        c.insert(sp, format!("t{}", i), arc(vec![1.0 + i as f32; 384]), false);
+        c.insert(sp, format!("t{}", i), arc(vec![1.0 + i as f32; logis_schema::embed_space::EMBED_DIM]), false);
     }
     assert_eq!(c.stats().lru, 10);
     assert_eq!(c.stats().evicted, 0);
     // t0 을 최근에 사용 → 퇴출 대상에서 밀려납니다.
     assert!(c.get(sp, "t0").is_some());
     // 11번째 LRU 엔트리 → 상한 초과 → 90%(9건)까지 오래된 것부터 퇴출 (2건)
-    c.insert(sp, "t9".into(), arc(vec![3.0; 384]), false);
+    c.insert(sp, "t9".into(), arc(vec![3.0; logis_schema::embed_space::EMBED_DIM]), false);
     let st = c.stats();
     assert_eq!(st.lru, 9, "{:?}", st);
     assert_eq!(st.pinned, 4);
@@ -107,20 +108,20 @@ fn text_cache_never_stores_zero_or_nonfinite_vectors() {
     let c = TextEmbedCache::new(100, 100);
     let sp = space_id(2, "t");
     assert!(!is_cacheable(&[]));
-    assert!(!is_cacheable(&vec![0.0; 384]));
-    assert!(!is_cacheable(&vec![-0.0; 384]));
-    let mut nan = vec![0.1; 384];
+    assert!(!is_cacheable(&vec![0.0; logis_schema::embed_space::EMBED_DIM]));
+    assert!(!is_cacheable(&vec![-0.0; logis_schema::embed_space::EMBED_DIM]));
+    let mut nan = vec![0.1; logis_schema::embed_space::EMBED_DIM];
     nan[7] = f32::NAN;
     assert!(!is_cacheable(&nan));
-    let mut inf = vec![0.1; 384];
+    let mut inf = vec![0.1; logis_schema::embed_space::EMBED_DIM];
     inf[3] = f32::INFINITY;
     assert!(!is_cacheable(&inf));
     let n = c.insert_many(
         sp,
         vec![
-            ("zero".to_string(), arc(vec![0.0; 384])),
+            ("zero".to_string(), arc(vec![0.0; logis_schema::embed_space::EMBED_DIM])),
             ("nan".to_string(), arc(nan)),
-            ("ok".to_string(), arc(vec![0.3; 384])),
+            ("ok".to_string(), arc(vec![0.3; logis_schema::embed_space::EMBED_DIM])),
         ],
         true,
     );
@@ -137,8 +138,8 @@ fn text_cache_first_vector_wins_and_spaces_are_isolated() {
     let a = space_id(3, "granite-r2/fwd-pertext/v1");
     let b = space_id(3, "granite-r2/fwd-batched/v1");
     assert_ne!(a, b);
-    let v1 = vec![0.25f32; 384];
-    let v2 = vec![0.5f32; 384];
+    let v1 = vec![0.25f32; logis_schema::embed_space::EMBED_DIM];
+    let v2 = vec![0.5f32; logis_schema::embed_space::EMBED_DIM];
     assert!(c.insert(a, "같은 텍스트".into(), arc(v1.clone()), false));
     // 같은 키 재삽입은 처음 벡터를 유지합니다.
     assert!(!c.insert(a, "같은 텍스트".into(), arc(v2.clone()), false));
@@ -178,16 +179,16 @@ fn global_text_cache_survives_purge_paths() {
 
     // 다른 테스트와 겹치지 않는 고유 공간
     let sp = space_id(0xA5A5_0001, "it-purge");
-    let v: Vec<f32> = (0..384).map(|i| (i as f32 * 0.01).sin() + 0.5).collect();
+    let v: Vec<f32> = (0..logis_schema::embed_space::EMBED_DIM).map(|i| (i as f32 * 0.01).sin() + 0.5).collect();
     assert!(is_cacheable(&v));
-    GRANITE_TEXT_CACHE.insert(sp, "purge-survivor".into(), arc(v.clone()), true);
+    EMBED_TEXT_CACHE.insert(sp, "purge-survivor".into(), arc(v.clone()), true);
     // lifecycle.rs 의 세 퍼지 지점(unload_embedding / deep_purge / relay)이 부르는 함수
     note_purge("unload_embedding");
     note_purge("deep_purge");
     note_purge("relay (image pipeline)");
-    let got = GRANITE_TEXT_CACHE.get(sp, "purge-survivor").expect("퍼지 후에도 남아 있어야 합니다");
+    let got = EMBED_TEXT_CACHE.get(sp, "purge-survivor").expect("퍼지 후에도 남아 있어야 합니다");
     assert_eq!(&*got, v.as_slice());
-    GRANITE_TEXT_CACHE.forget_space(sp);
+    EMBED_TEXT_CACHE.forget_space(sp);
 }
 
 // ---------------------------------------------------------------------
@@ -314,8 +315,8 @@ fn stage1_reference(
                 let contexts = logis_app::utils::parsing::get_multi_pass_contexts(cat, lang);
                 let mut field_scores = Vec::new();
                 for (key, _bias, _prejudice) in contexts {
-                    let bias_emb = layout_embs.get(&format!("{}_{}_bias", cat, key)).cloned().unwrap_or(vec![0.0; 384]);
-                    let prej_emb = layout_embs.get(&format!("{}_{}_prejudice", cat, key)).cloned().unwrap_or(vec![0.0; 384]);
+                    let bias_emb = layout_embs.get(&format!("{}_{}_bias", cat, key)).cloned().unwrap_or(vec![0.0; logis_schema::embed_space::EMBED_DIM]);
+                    let prej_emb = layout_embs.get(&format!("{}_{}_prejudice", cat, key)).cloned().unwrap_or(vec![0.0; logis_schema::embed_space::EMBED_DIM]);
                     let bias_score = cosine_similarity(&test_emb, &bias_emb);
                     let prej_score = cosine_similarity(&test_emb, &prej_emb);
                     let field_score = (bias_score - (prej_score * penalty_weight) - verb_penalty).max(0.0);
@@ -351,8 +352,8 @@ fn gap_reference(emb: &[f32], cat: &str, lang: &str, layout_embs: &HashMap<Strin
     let contexts = logis_app::utils::parsing::get_multi_pass_contexts(cat, lang);
     let mut scores = Vec::new();
     for (key, _bias, _prej) in contexts {
-        let bias_emb = layout_embs.get(&format!("{}_{}_bias", cat, key)).cloned().unwrap_or(vec![0.0; 384]);
-        let prej_emb = layout_embs.get(&format!("{}_{}_prejudice", cat, key)).cloned().unwrap_or(vec![0.0; 384]);
+        let bias_emb = layout_embs.get(&format!("{}_{}_bias", cat, key)).cloned().unwrap_or(vec![0.0; logis_schema::embed_space::EMBED_DIM]);
+        let prej_emb = layout_embs.get(&format!("{}_{}_prejudice", cat, key)).cloned().unwrap_or(vec![0.0; logis_schema::embed_space::EMBED_DIM]);
         scores.push((cosine_similarity(emb, &bias_emb) - cosine_similarity(emb, &prej_emb)).max(0.0));
     }
     scores.sort_by(|a, b| b.partial_cmp(a).unwrap_or(std::cmp::Ordering::Equal));
@@ -442,13 +443,13 @@ fn stage1_score_table_matches_per_ngram_loop_bit_identical() {
 // ---------------------------------------------------------------------
 fn bank(n: usize, tag: &str, zero_every: usize) -> Vec<Vec<f32>> {
     (0..n)
-        .map(|i| if zero_every > 0 && i % zero_every == 0 { vec![0.0; 384] } else { fake_embed(&format!("{}-{}", tag, i)) })
+        .map(|i| if zero_every > 0 && i % zero_every == 0 { vec![0.0; logis_schema::embed_space::EMBED_DIM] } else { fake_embed(&format!("{}-{}", tag, i)) })
         .collect()
 }
 
 #[test]
 fn emb_bank_scoring_is_bit_identical_to_legacy_helpers() {
-    let queries: Vec<Vec<f32>> = (0..12).map(|i| fake_embed(&format!("q{}", i))).chain(std::iter::once(vec![0.0; 384])).collect();
+    let queries: Vec<Vec<f32>> = (0..12).map(|i| fake_embed(&format!("q{}", i))).chain(std::iter::once(vec![0.0; logis_schema::embed_space::EMBED_DIM])).collect();
     for &(n, zero_every) in &[(7usize, 3usize), (PAR_MIN_ROWS - 1, 11), (PAR_MIN_ROWS + 77, 9), (1115, 0)] {
         let b = bank(n, &format!("b{}", n), zero_every);
         let w: Vec<f32> = (0..n).map(|i| if i % 5 == 0 { 0.7 } else { 1.0 }).collect();
@@ -473,7 +474,7 @@ fn emb_bank_scoring_is_bit_identical_to_legacy_helpers() {
     for i in 0..470 {
         let cat = ["substantial_filters", "find_filters", "status_filters", "time_filters"][i % 4].to_string();
         let key = format!("k{}", i % 23);
-        let e = if i % 31 == 0 { vec![0.0; 384] } else { fake_embed(&format!("fb{}", i)) };
+        let e = if i % 31 == 0 { vec![0.0; logis_schema::embed_space::EMBED_DIM] } else { fake_embed(&format!("fb{}", i)) };
         fb.push((cat, key, e));
     }
     let fp: Vec<(String, String, Vec<f32>)> = (0..120)
@@ -547,7 +548,7 @@ fn field_bank_prefetch_covers_every_loop_request() {
 /// `LOGIS_MODELS_DIR` 또는 OS 별 앱 데이터 경로의 granite 디렉터리 (tests/it/common.rs).
 /// 목업(tests/fixtures/granite_mock)이면 디렉터리에 `MOCK` 파일이 있습니다.
 fn granite_dir() -> Result<std::path::PathBuf, String> {
-    crate::common::model_subdir("granite-embedding-97m-multilingual-r2", "model.safetensors")
+    crate::common::model_subdir(logis_schema::embed_space::EMBED_MODEL_DIR_NAME, "model.safetensors")
 }
 
 /// ~300개의 길이가 섞인 텍스트: 짧은 뱅크 구, 질의형 n-gram, 긴 레이아웃 텍스트(>64, >512 토큰 포함).
@@ -1102,4 +1103,113 @@ fn embed_many_decisions_match_per_text() {
         assert_eq!(nms_same, nms_total, "NMS 생존 목록이 per-text 와 다릅니다");
         assert_eq!(pa, pb, "Plinko 슬롯이 per-text 와 다릅니다");
     }
+}
+
+#[test]
+fn text_cache_role_spaces_are_isolated() {
+    let dir = std::path::Path::new("embeddinggemma-2-role-test");
+    let dev = candle_core::Device::Cpu;
+    let q = space_for_role(dir, &dev, EmbedRoleId::Query);
+    let d = space_for_role(dir, &dev, EmbedRoleId::Document);
+    let s = space_for_role(dir, &dev, EmbedRoleId::Similarity);
+    assert_ne!(q, d);
+    assert_ne!(q, s);
+    assert_ne!(d, s);
+}
+
+#[test]
+fn mrl_256_bank_contract_and_speed_vs_768d_norm_bank() {
+    use logis_app::models::embedding::{EmbeddingModel, Role, MRL_256_DIM};
+    use logis_app::utils::ai_utils::{
+        max_pool_sim_bank, max_pool_sim_mrl256, project_mrl_256, weighted_max_pool_sim_bank,
+        weighted_max_pool_sim_mrl256, Mrl256Bank,
+    };
+
+    assert_eq!(MRL_256_DIM, 256);
+    let model = EmbeddingModel::deterministic_for_tests(42);
+    let phrases: Vec<String> = (0..256)
+        .map(|i| match i {
+            0 => "Commercial Invoice Number BL-2026-08814".to_string(),
+            1 => "Port of Loading Busan Port".to_string(),
+            2 => "HS Code 8471.30 Portable Automatic Data Processing Machine".to_string(),
+            _ => format!("Auxiliary Trade Ledger Entry Field Group {i:03} Section A"),
+        })
+        .collect();
+
+    let rows_768 = model.embed_many_with_role(Role::Document, &phrases).unwrap();
+    let rows_256 = model.embed_many_with_role_mrl_256(Role::Document, &phrases).unwrap();
+    assert_eq!(rows_768.len(), 256);
+    assert_eq!(rows_256.len(), 256);
+    for (r768, r256) in rows_768.iter().zip(rows_256.iter()) {
+        assert_eq!(r768.len(), 768);
+        assert_eq!(r256.len(), 256);
+        let proj = project_mrl_256(r768);
+        let diff: f32 = proj.iter().zip(r256.iter()).map(|(a, b)| (a - b).abs()).fold(0.0, f32::max);
+        assert!(diff < 1e-6, "project_mrl_256 must match truncate_mrl_256 (max diff={diff})");
+    }
+
+    // Plant dense 768d representations where MRL leading 256 dims carry core semantics for top-hit agreement
+    let planted_768: Vec<Vec<f32>> = (0..256)
+        .map(|r| {
+            let mut v = vec![0.0f32; 768];
+            for k in 0..256 {
+                v[k] = if k == r { 1.0 } else { 0.01 * (((r * 13 + k) % 17) as f32) };
+            }
+            for k in 256..768 {
+                v[k] = 0.002 * (((r + k) % 19) as f32);
+            }
+            let norm: f64 = v.iter().map(|&x| (x as f64) * (x as f64)).sum::<f64>().sqrt();
+            v.iter_mut().for_each(|x| *x = (*x as f64 / norm) as f32);
+            v
+        })
+        .collect();
+
+    let norm_bank = NormBank::new(&planted_768);
+    let mrl_bank = Mrl256Bank::from_768d_rows(&planted_768);
+    let q_indices = [0usize, 1, 2, 17, 63, 128, 255];
+    let weights = vec![1.0f32; 256];
+    let mut agreements = 0usize;
+    for &qi in &q_indices {
+        let q768 = &planted_768[qi];
+        let qn = l2_norm_exact(q768);
+        let q256 = project_mrl_256(q768);
+        let sims_768 = norm_bank.sims(q768, qn);
+        let sims_256 = mrl_bank.sims(&q256);
+        let top_768 = sims_768.iter().enumerate().max_by(|a, b| a.1.total_cmp(b.1)).unwrap().0;
+        let top_256 = sims_256.iter().enumerate().max_by(|a, b| a.1.total_cmp(b.1)).unwrap().0;
+        assert_eq!(top_768, qi);
+        assert_eq!(top_256, qi);
+        if top_768 == top_256 {
+            agreements += 1;
+        }
+        let mp768 = max_pool_sim_bank(q768, qn, &norm_bank);
+        let mp256 = max_pool_sim_mrl256(&q256, &mrl_bank);
+        assert!((mp768 - mp256).abs() < 0.02, "max-pool gap too wide: {mp768} vs {mp256}");
+        let wp768 = weighted_max_pool_sim_bank(q768, qn, &norm_bank, &weights);
+        let wp256 = weighted_max_pool_sim_mrl256(&q256, &mrl_bank, &weights);
+        assert!((wp768 - wp256).abs() < 0.02);
+    }
+    assert_eq!(agreements, q_indices.len());
+
+    let queries = 200usize;
+    let q768_sample = &planted_768[17];
+    let qn_sample = l2_norm_exact(q768_sample);
+    let q256_sample = project_mrl_256(q768_sample);
+    let t0 = std::time::Instant::now();
+    let mut acc768 = 0.0f64;
+    for _ in 0..queries {
+        acc768 += max_pool_sim_bank(q768_sample, qn_sample, &norm_bank) as f64;
+    }
+    let dt768 = t0.elapsed();
+    let t1 = std::time::Instant::now();
+    let mut acc256 = 0.0f64;
+    for _ in 0..queries {
+        acc256 += max_pool_sim_mrl256(&q256_sample, &mrl_bank) as f64;
+    }
+    let dt256 = t1.elapsed();
+    assert!(acc768 > 0.0 && acc256 > 0.0);
+    println!(
+        "[MRL-256-BANK-BENCH] 256 rows x {queries} queries: NormBank(768d)={:?} vs Mrl256Bank(256d)={:?}",
+        dt768, dt256
+    );
 }

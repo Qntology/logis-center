@@ -937,9 +937,9 @@ fn embedding_mapped_and_glu_bench() -> R {
         return Ok(());
     }
     let Some(dev) = gpu() else { return Ok(()) };
-    let embed_dir = models_dir().join("granite-embedding-97m-multilingual-r2");
+    let embed_dir = models_dir().join(logis_schema::embed_space::EMBED_MODEL_DIR_NAME);
     if !embed_dir.join("model.safetensors").exists() {
-        anyhow::bail!("granite-embedding-97m-multilingual-r2 not found at {embed_dir:?}");
+        anyhow::bail!("{} not found at {embed_dir:?}", logis_schema::embed_space::EMBED_MODEL_DIR_NAME);
     }
     let samples: Vec<String> = bench_12lang_prompts().into_iter().map(|(_, _, p)| p.to_string()).collect();
 

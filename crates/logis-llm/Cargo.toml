@@ -9,10 +9,10 @@ repository.workspace = true
 [features]
 default = []
 # 앱(apps/desktop)의 같은 이름 기능이 이 기능도 켭니다. 옮긴 코드의 #[cfg(feature = …)] 는 이 crate 의 기능을 봅니다.
-cuda = ["candle-core/cuda", "candle-nn/cuda", "candle-transformers/cuda", "candle-flash-attn?/cuda"]
-rocm = ["dep:candle-rocm", "candle-core/rocm", "candle-nn/rocm", "candle-flash-attn?/rocm"]
-vulkan = ["candle-core/vulkan", "candle-nn/vulkan", "candle-flash-attn?/vulkan"]
-metal = ["candle-core/metal", "candle-nn/metal", "candle-transformers/metal"]
+cuda = ["lv-core/cuda", "candle-core/cuda", "candle-nn/cuda", "candle-transformers/cuda", "candle-flash-attn?/cuda"]
+rocm = ["lv-core/rocm", "dep:candle-rocm", "candle-core/rocm", "candle-nn/rocm", "candle-flash-attn?/rocm"]
+vulkan = ["lv-core/vulkan", "candle-core/vulkan", "candle-nn/vulkan", "candle-flash-attn?/vulkan"]
+metal = ["lv-core/metal", "candle-core/metal", "candle-nn/metal", "candle-transformers/metal"]
 # Fused FlashAttention (v1/v2/v3 tiers, picked per GPU) from the candle-rocm-vulkan fork (models/common · models/qwen/common).
 flash-attn = ["dep:candle-flash-attn", "candle-flash-attn/flash-attn", "candle-core/flash-attn", "candle-nn/flash-attn"]
 # TurboQuant / NVFP4 / MXFP4 / MXFP8 / FP8 quantization kernels (candle_nn::turbo_quant).
@@ -35,16 +35,17 @@ libc = "0.2"
 logis-bias.workspace = true
 logis-schema.workspace = true
 logis-sds.workspace = true
+lv-core.workspace = true
 memmap2 = "0.9"
 # utils::device_utils::release_heap 이 부르는 mi_collect (전역 할당기는 앱 main.rs)
 mimalloc = { version = "0.1.48", features = ["v3"] }
 minijinja = "2.12.0"
 nvml-wrapper = "0.9.0"
 once_cell.workspace = true
-# granite 임베딩의 ModernBERT 인코더(예전 ForwardMode::Exact 순전파, 연산 그대로)는 premium-discount-nlp 에 있습니다 (models/embedding.rs).
+# 임베딩 인코더는 lv-core (`google/embeddinggemma-2`) 로 통합되었습니다.
 premium-discount-cpu-kernels.workspace = true
+premium-discount-distill.workspace = true
 premium-discount-manifest.workspace = true
-premium-discount-nlp = { workspace = true, features = ["granite"] }
 premium-discount-quant = { workspace = true, features = ["mine"] }
 rand = "0.8"
 rayon = "1.10"

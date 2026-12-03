@@ -5,8 +5,7 @@ pub fn cosine_similarity(a: &[f32], b: &[f32]) -> f32 {
     if norm_a == 0.0 || norm_b == 0.0 { 0.0 } else { granite_scale(a.len(), dot_product / (norm_a * norm_b)) }
 }
 
-/// 🌟 [COS CALIBRATION] granite(384차원) 코사인만 예전 순전파 눈금으로 옮깁니다(models::embedding::calibrate_cos).
-///    SigLIP2(1152차원) 등 다른 공간의 코사인은 그대로입니다. 0벡터의 0.0 은 이 함수까지 오지 않습니다.
+/// 🌟 [COS CALIBRATION] unified `embeddinggemma-2` (768d) 등방성 공간은 왜곡 보정 없이 원형 코사인을 통과시킵니다.
 #[inline]
 pub fn granite_scale(dim: usize, raw: f32) -> f32 {
     if dim == logis_schema::embed_space::EMBED_DIM {
@@ -7544,6 +7543,129 @@ pub fn max_pool_sim_nonzero_bank(q: &[f32], qn: f32, bank: &NormBank) -> f32 {
     m
 }
 
+/// Matryoshka (MRL) 256D Fast-Path dimension matching `logis_schema::embed_space::MRL_DICT_DIM`.
+pub const MRL_256_DIM: usize = logis_schema::embed_space::MRL_DICT_DIM;
+
+/// Projects `vec` (`>= 256d`) onto leading 256 MRL dimensions with F64 L2 renormalization.
+/// Returns `[0.0; 256]` if shorter than 256 or prefix norm is below `1e-12`.
+pub fn project_mrl_256(vec: &[f32]) -> [f32; MRL_256_DIM] {
+    let mut out = [0.0f32; MRL_256_DIM];
+    if vec.len() < MRL_256_DIM {
+        return out;
+    }
+    let mut norm_sq = 0.0f64;
+    for (dst, &src) in out.iter_mut().zip(&vec[..MRL_256_DIM]) {
+        if src.is_finite() {
+            *dst = src;
+            norm_sq += (src as f64) * (src as f64);
+        }
+    }
+    let norm = norm_sq.sqrt();
+    if norm <= 1e-12 || !norm.is_finite() {
+        return [0.0f32; MRL_256_DIM];
+    }
+    let inv = 1.0 / norm;
+    for x in out.iter_mut() {
+        *x = ((*x as f64) * inv) as f32;
+    }
+    out
+}
+
+/// 4-way unrolled inner product for two F64-normalized 256D MRL vectors.
+#[inline]
+pub fn dot_mrl_256(a: &[f32; MRL_256_DIM], b: &[f32]) -> f32 {
+    if b.len() < MRL_256_DIM {
+        return 0.0;
+    }
+    let (mut d0, mut d1, mut d2, mut d3) = (0.0f64, 0.0f64, 0.0f64, 0.0f64);
+    for c in 0..(MRL_256_DIM / 4) {
+        let i = c * 4;
+        d0 += (a[i] as f64) * (b[i] as f64);
+        d1 += (a[i + 1] as f64) * (b[i + 1] as f64);
+        d2 += (a[i + 2] as f64) * (b[i + 2] as f64);
+        d3 += (a[i + 3] as f64) * (b[i + 3] as f64);
+    }
+    ((d0 + d1) + (d2 + d3)) as f32
+}
+
+/// Cache-contiguous flattened `[N * 256]` MRL Fast-Path phrase/dictionary bank.
+pub struct Mrl256Bank {
+    pub data: Vec<f32>,
+    pub zero: Vec<bool>,
+}
+
+impl Mrl256Bank {
+    /// Builds a contiguous 256D F64-normalized bank from 768D (or `>= 256d`) embedding rows.
+    pub fn from_768d_rows<V: AsRef<[f32]>>(rows: &[V]) -> Self {
+        let n = rows.len();
+        let mut data = Vec::with_capacity(n * MRL_256_DIM);
+        let mut zero = Vec::with_capacity(n);
+        for row in rows {
+            let proj = project_mrl_256(row.as_ref());
+            let is_z = proj.iter().all(|&x| x == 0.0);
+            zero.push(is_z);
+            data.extend_from_slice(&proj);
+        }
+        Self { data, zero }
+    }
+
+    pub fn len(&self) -> usize {
+        self.zero.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.zero.is_empty()
+    }
+
+    /// Computes cosine similarities against all rows in original row order.
+    pub fn sims(&self, q256: &[f32; MRL_256_DIM]) -> Vec<f32> {
+        if q256.iter().all(|&x| x == 0.0) {
+            return vec![0.0; self.zero.len()];
+        }
+        if self.zero.len() >= PAR_MIN_ROWS {
+            use rayon::prelude::*;
+            self.data
+                .par_chunks_exact(MRL_256_DIM)
+                .zip(self.zero.par_iter())
+                .map(|(row, &is_z)| if is_z { 0.0 } else { dot_mrl_256(q256, row) })
+                .collect()
+        } else {
+            self.data
+                .chunks_exact(MRL_256_DIM)
+                .zip(self.zero.iter())
+                .map(|(row, &is_z)| if is_z { 0.0 } else { dot_mrl_256(q256, row) })
+                .collect()
+        }
+    }
+}
+
+/// Fast 256D MRL equivalent of `max_pool_sim_bank` (0.0 floor).
+pub fn max_pool_sim_mrl256(q256: &[f32; MRL_256_DIM], bank: &Mrl256Bank) -> f32 {
+    let mut best = 0.0f32;
+    for s in bank.sims(q256) {
+        if s > best {
+            best = s;
+        }
+    }
+    best
+}
+
+/// Fast 256D MRL equivalent of `weighted_max_pool_sim_bank` (skips zero rows, defaults weight 1.0).
+pub fn weighted_max_pool_sim_mrl256(q256: &[f32; MRL_256_DIM], bank: &Mrl256Bank, weights: &[f32]) -> f32 {
+    let mut best = 0.0f32;
+    for (i, s) in bank.sims(q256).into_iter().enumerate() {
+        if bank.zero[i] {
+            continue;
+        }
+        let w = weights.get(i).copied().unwrap_or(1.0);
+        let ws = s * w;
+        if ws > best {
+            best = ws;
+        }
+    }
+    best
+}
+
 /// (category, key, embedding) 트리플 뱅크 + group_sims 의 묶음 구조를 미리 계산합니다.
 pub struct TripleBank<'a> {
     pub bank: NormBank<'a>,
@@ -7874,5 +7996,37 @@ mod label_surface_tests {
             field_value_matches("issue_date", detect_field_format("issue_date"), "2026-08-20"),
             value_matches_format(detect_field_format("issue_date"), "2026-08-20")
         );
+    }
+
+    #[test]
+    fn mrl_256_bank_norms_zero_safety_and_ranking_agreement() {
+        let mut r0 = vec![0.0f32; 768];
+        r0[0] = 1.0;
+        r0[1] = 0.25;
+        let mut r1 = vec![0.0f32; 768];
+        r1[3] = 1.0;
+        let r_zero = vec![0.0f32; 768];
+        let rows = vec![r0.clone(), r1.clone(), r_zero.clone()];
+        let mrl_bank = Mrl256Bank::from_768d_rows(&rows);
+        let norm_bank = NormBank::new(&rows);
+        assert_eq!(mrl_bank.len(), 3);
+        assert!(!mrl_bank.zero[0] && !mrl_bank.zero[1] && mrl_bank.zero[2]);
+
+        let q = project_mrl_256(&r0);
+        let norm_q: f64 = q.iter().map(|&x| (x as f64) * (x as f64)).sum::<f64>().sqrt();
+        assert!((norm_q - 1.0).abs() < 1e-6);
+
+        let mrl_sims = mrl_bank.sims(&q);
+        assert!((mrl_sims[0] - 1.0).abs() < 1e-6);
+        assert!(mrl_sims[1].abs() < 1e-6);
+        assert_eq!(mrl_sims[2], 0.0);
+
+        let full_max = max_pool_sim_bank(&r0, l2_norm_exact(&r0), &norm_bank);
+        let mrl_max = max_pool_sim_mrl256(&q, &mrl_bank);
+        assert!((full_max - mrl_max).abs() < 1e-6);
+
+        let w_max = weighted_max_pool_sim_mrl256(&q, &mrl_bank, &[0.5, 2.0, 10.0]);
+        assert!((w_max - 0.5).abs() < 1e-6, "zero row must stay skipped: {w_max}");
+        assert_eq!(max_pool_sim_mrl256(&[0.0f32; MRL_256_DIM], &mrl_bank), 0.0);
     }
 }

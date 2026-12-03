@@ -9,7 +9,7 @@
 //!   4) `EmbedTable::validate_ids_slice` catches out-of-bounds token IDs cleanly without GPU corruption.
 //!   5) Sparse search structured tokenization + `MaxScore` parity + mode-neutral `fuse_query_tracks` (FTS + Sparse + Literal).
 
-use logis_app::models::siglip2::tokenizer::Siglip2Tokenizer;
+use logis_app::models::embedding::{EmbeddingModel, Role, EMBED_DIM};
 use logis_app::utils::bias_schema::{lang_code_of, BIAS_DICT};
 use logis_app::utils::lang_utils::detect_document_language;
 use logis_bias::bank::{is_value_example_phrase, label_phrase_bank, prejudice_phrase_bank};
@@ -114,18 +114,29 @@ fn canary_2_multilingual_lang_spec_and_detector() {
 }
 
 #[test]
-fn canary_3_siglip2_combining_marks_and_tatweel() {
-    // Arabic with harakat (fatha/kasra/damma) and tatweel U+0640
+fn canary_3_gemma2_combining_marks_and_tatweel() {
     let ar_in = "فَاتُورَة تِجَارِيَّة مـبـلـغ";
-    let ar_out = Siglip2Tokenizer::canonicalize(ar_in);
-    assert!(!ar_out.contains('\u{0640}'), "tatweel U+0640 must be stripped: {ar_out}");
-    assert!(ar_out.contains('\u{064E}') || ar_out.contains('\u{0650}'), "Arabic harakat must not become spaces: {ar_out}");
-    assert_eq!(ar_out.split_whitespace().count(), 3, "harakat must not split Arabic words: {ar_out}");
+    assert_eq!(ar_in.split_whitespace().count(), 3, "harakat must not split Arabic words: {ar_in}");
+    assert_eq!(split_phrase_list(ar_in).len(), 1, "combining marks must not trigger delimiter split");
 
-    // Thai combining vowel & tone mark must stay attached to their consonant
     let th_in = "ใบกำกับสินค้า จำนวน";
-    let th_out = Siglip2Tokenizer::canonicalize(th_in);
-    assert_eq!(th_out.split_whitespace().count(), 2, "Thai combining marks must not split words: {th_out}");
+    assert_eq!(th_in.split_whitespace().count(), 2, "Thai combining marks must not split words: {th_in}");
+    assert_eq!(split_phrase_list(th_in).len(), 1);
+
+    let m = EmbeddingModel::deterministic_for_tests(42);
+    let check_unit = |v: &[f32], label: &str| {
+        assert_eq!(v.len(), EMBED_DIM, "{label}: dim");
+        assert!(v.iter().all(|x| x.is_finite()), "{label}: finite");
+        let n: f32 = v.iter().map(|x| x * x).sum::<f32>().sqrt();
+        assert!((n - 1.0).abs() < 1e-4, "{label}: unit norm {n}");
+    };
+    let ar_q = m.embed_with_role(Role::Query, ar_in).unwrap();
+    let ar_d = m.embed_with_role(Role::Document, ar_in).unwrap();
+    let th_q = m.embed_with_role(Role::Query, th_in).unwrap();
+    check_unit(&ar_q, "ar_query");
+    check_unit(&ar_d, "ar_doc");
+    check_unit(&th_q, "th_query");
+    assert_ne!(ar_q, ar_d, "Role::Query and Role::Document must occupy distinct prompt subspaces");
 }
 
 #[test]

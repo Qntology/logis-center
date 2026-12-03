@@ -1868,27 +1868,11 @@ pub async fn ai_search_complex(
         }
 
         // =====================================================================
-        // 🌟 [VISION QUERY TRACK] shipping 모드에서 SigLIP2 텍스트 인코더로
-        //    질의를 1152차원 공유공간에 올려 비전 벡터 검색을 활성화합니다.
+        // 🌟 [VISION QUERY TRACK] shipping 모드에서 unified embeddinggemma-2 (768d)
+        //    Role::Query 인코딩으로 비전 벡터 검색 Track V 를 활성화합니다.
         // ---------------------------------------------------------------------
-        //  ── 무엇이 문제였나 ──
-        //   구버전은 컨텍스트 루프 안에서 `model.siglip2_model` 을 들여다봤지만,
-        //   검색 경로 어디에도 ensure_siglip2() 호출이 없었습니다.
-        //   parse_shipping_query 는 granite(384) 만 올립니다.
-        //   그래서 siglip2_model 은 항상 None → vision_qvec 은 항상 None →
-        //   Track V 가 단 한 번도 발화하지 않았습니다.
-        //   (이미지로 추출한 문서의 vision_vec 이 저장만 되고 검색에는 쓰이지 않는 상태)
-        //
-        //  ── 왜 루프 밖에서 1회만 만드는가 ──
-        //   ① 비전 벡터는 '이미지 전체' 를 대표하는 pooled 벡터입니다.
-        //      컨텍스트별로 쪼갠 텍스트보다 원 질의 문장이 더 적합합니다.
-        //   ② SigLIP2(2.2GB)를 컨텍스트마다 올렸다 내리면 4GB GPU 에서 즉시 OOM 입니다.
-        //      한 번 올려 인코딩하고 즉시 반환합니다.
-        //
-        //  ── VRAM 순서 ──
-        //   parse_shipping_query 가 남긴 Qwen3.5(2GB) 를 먼저 내리고,
-        //   SigLIP2 를 올려 인코딩한 뒤 즉시 반환합니다.
-        //   그 다음 컨텍스트 루프가 granite(384) 를 올립니다. 동시 상주가 없습니다.
+        //  DocVision (Slot V) 와 텍스트 임베딩이 같은 768d 공유 공간에 있으므로
+        //  별도 비전 텍스트 인코더를 올리거나 재로딩할 필요가 없습니다.
         // =====================================================================
         if search_mode == "shipping" && !query.trim().is_empty() {
             if cancel_token.load(Ordering::Relaxed) {
@@ -1898,46 +1882,28 @@ pub async fn ai_search_complex(
             let remembered = VISION_QUERY_MEMO
                 .lock()
                 .ok()
-                .and_then(|m| m.get(&qkey).cloned())
-                .or_else(|| {
-                    crate::models::siglip2::phrase_cache::SIGLIP2_PHRASE_CACHE
-                        .get(&qkey)
-                        .map(|v| (*v).clone())
-                });
+                .and_then(|m| m.get(&qkey).cloned());
             if let Some(v) = remembered {
-                emit_term("[VISION TRACK] ⚡ 같은 질의의 비전 질의 벡터가 이미 있어 SigLIP2 를 올리지 않습니다. (퍼지·로드·해제·VRAM 대기 0회)");
+                emit_term("[VISION TRACK] ⚡ 같은 질의의 768d 비전 질의 벡터가 메모리에 있어 재계산을 건너뜁니다.");
                 vision_qvec = Some(v);
             } else {
-                emit_term("[VISION TRACK] 🖼️ SigLIP2 텍스트 인코더만 올려 비전 질의 벡터를 생성합니다. 질의 인코딩에는 비전 인코더가 쓰이지 않아 올리지 않습니다.");
-                match model.check_siglip2_downloaded().await {
+                emit_term("[VISION TRACK] 🖼️ unified embeddinggemma-2 (768d Role::Query)로 비전 질의 벡터를 생성합니다.");
+                match model.check_embedding_downloaded().await {
                     Err(e) => {
                         emit_term(&format!(
-                            "[VISION TRACK] ⚪ SigLIP2 미설치로 비전 검색을 건너뜁니다: {}", e
+                            "[VISION TRACK] ⚪ 임베딩 모델 미설치로 비전 검색을 건너뜁니다: {}", e
                         ));
                     }
                     Ok(_) => {
-                        model.unload_generation_slots("vision query text encoding").await;
-                        match model.ensure_siglip2_ext(false, true).await {
+                        match model.get_query_embedding(qkey.clone()).await {
+                            Ok(v) if v.len() == logis_schema::embed_space::VISION_EMBED_DIM && v.iter().any(|&x| x != 0.0) => {
+                                vision_qvec = Some(v);
+                            }
+                            Ok(_) => {}
                             Err(e) => {
                                 emit_term(&format!(
-                                    "[VISION TRACK] ⚪ SigLIP2 로드 실패로 비전 검색을 건너뜁니다: {}", e
+                                    "[VISION TRACK] ⚪ 768d 질의 임베딩 생성 실패로 비전 검색을 건너뜁니다: {}", e
                                 ));
-                            }
-                            Ok(_) => {
-                                {
-                                    let guard = model.siglip2_model.lock().await;
-                                    if let Some(sig) = guard.as_ref() {
-                                        if sig.has_text() {
-                                            vision_qvec = crate::models::siglip2::vision_encoder::encode_phrases_ephemeral(
-                                                sig,
-                                                &[qkey.clone()],
-                                            )
-                                            .ok()
-                                            .and_then(|v| v.into_iter().next());
-                                        }
-                                    }
-                                }
-                                model.release_siglip2("search vision query encoded").await;
                             }
                         }
                     }
@@ -2060,7 +2026,7 @@ pub async fn ai_search_complex(
                 // 🌟 [TRACKING] tracking_number 는 이제 LIKE 땜질이 아니라
                 //    dexie_plan 의 data.tracking_number eq 조건으로 정확히 처리됩니다.
                 //    여기서는 FTS 를 끄지 않습니다. 리콜을 넓게 가져가는 것이 v4 의 역할이기 때문입니다.
-                let emb = model.get_embedding(search_text.clone()).await.unwrap_or(vec![0.0; 384]);
+                let emb = model.get_query_embedding(search_text.clone()).await.unwrap_or_else(|_| vec![0.0; logis_schema::embed_space::EMBED_DIM]);
 
                 // 🌟 [RECALL LIMIT] Dexie 가 뒤에서 조건으로 잘라내므로 여기서는 넓게 긁습니다.
                 //    기존 limit 5 는 '조건이 SQL 에 이미 적용되었다' 는 전제였는데,

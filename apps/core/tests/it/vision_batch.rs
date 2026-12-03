@@ -7,12 +7,12 @@
 
 use candle_core::{DType, Device, Tensor};
 use std::sync::Arc;
-use logis_app::models::siglip2::legibility::{LegibilityMap, PatchLegibility};
-use logis_app::models::siglip2::value_grounding::{verify_claims, GroundingClaim};
-use logis_app::models::siglip2::vision_encoder::{
+use logis_app::models::doc_vision::legibility::{LegibilityMap, PatchLegibility};
+use logis_app::models::doc_vision::value_grounding::{verify_claims, GroundingClaim};
+use logis_app::models::doc_vision::vision_encoder::{
     encode_phrase_rows, score_patches_bank_neutral, AnchorBank, PatchGrid, PHRASE_BATCH_ROWS,
 };
-use logis_app::models::siglip2::{Siglip2Config, Siglip2Model};
+use logis_app::models::doc_vision::DocVisionModel;
 
 use crate::common::TempDir;
 
@@ -37,7 +37,7 @@ fn unit(mut v: Vec<f32>) -> Vec<f32> {
     v
 }
 
-const D: usize = 1152;
+const D: usize = logis_schema::embed_space::VISION_EMBED_DIM;
 
 fn mock_grid(rows: usize, cols: usize) -> PatchGrid {
     let n = rows * cols;
@@ -377,152 +377,42 @@ fn value_grounding_batch_matches_per_claim_reference() {
     println!("[VISION-BATCH] 값 접지: 값 {}건 → 인코더 호출 1회(고유 값 {}), 접지 점수 {}건 값별 계산과 비트 동일", claims.len(), seen.borrow().len(), checked);
 }
 
-// ── 구 인코딩 묶음 불변성 (목업 SigLIP2 텍스트 인코더) ──
-
-const VOCAB: usize = 96;
-
-fn mock_config() -> Siglip2Config {
-    Siglip2Config {
-        vision_hidden_size: 64,
-        vision_intermediate_size: 128,
-        vision_num_layers: 1,
-        vision_num_heads: 4,
-        patch_size: 16,
-        max_num_patches: 256,
-        vision_layer_norm_eps: 1e-6,
-        // 실모델과 같은 은닉 크기: CPU gemm 은 K 가 작으면(예: 64) M < 8 에서 다른 경로를 타므로
-        // 목업도 실모델 경로(K = 1152 · M ≥ 2 불변, M = 1 만 gemv)를 재야 합니다.
-        text_hidden_size: 1152,
-        text_intermediate_size: 1536,
-        text_num_layers: 1,
-        text_num_heads: 16,
-        text_vocab_size: VOCAB,
-        text_max_positions: 64,
-        text_pad_token_id: 1,
-        text_layer_norm_eps: 1e-6,
-    }
-}
-
-/// WordLevel 토크나이저: "[UNK]"=0, "<pad>"=1, "w0".."w93"=2..
-fn write_tokenizer(dir: &std::path::Path) {
-    let mut vocab = serde_json::Map::new();
-    vocab.insert("[UNK]".into(), 0.into());
-    vocab.insert("<pad>".into(), 1.into());
-    for i in 0..VOCAB - 2 {
-        vocab.insert(format!("w{i}"), (i + 2).into());
-    }
-    let tok = serde_json::json!({
-        "version": "1.0", "truncation": null, "padding": null, "added_tokens": [],
-        "normalizer": null, "pre_tokenizer": {"type": "Whitespace"}, "post_processor": null, "decoder": null,
-        "model": {"type": "WordLevel", "vocab": vocab, "unk_token": "[UNK]"}
-    });
-    std::fs::write(dir.join("tokenizer.json"), serde_json::to_vec(&tok).unwrap()).unwrap();
-}
-
-fn mock_siglip_text(dev: &Device, dir: &std::path::Path) -> anyhow::Result<Siglip2Model> {
-    use candle_nn::{VarBuilder, VarMap};
-    use logis_app::models::siglip2::{text::{Siglip2TextModel, TokenSource}, tokenizer::Siglip2Tokenizer};
-    let cfg = mock_config();
-    // 가중치는 CPU 에서 한 번 만들고(VarMap 무작위 초기화) 장치로 옮깁니다.
-    let varmap = VarMap::new();
-    let vb_cpu = VarBuilder::from_varmap(&varmap, DType::F32, &Device::Cpu);
-    let _ = Siglip2TextModel::new(&cfg, vb_cpu, TokenSource::Inline)?;
-    let tensors: std::collections::HashMap<String, Tensor> = varmap
-        .data()
-        .lock()
-        .unwrap()
-        .iter()
-        .map(|(k, v)| (k.clone(), v.as_tensor().to_device(dev).unwrap()))
-        .collect();
-    let vb = VarBuilder::from_tensors(tensors, DType::F32, dev);
-    let text = Siglip2TextModel::new(&cfg, vb, TokenSource::Inline)?;
-    let tok = Siglip2Tokenizer::from_dir(dir, cfg.text_pad_token_id, cfg.text_max_positions)?;
-    Ok(Siglip2Model {
-        vision: None,
-        text: Some(text),
-        tokenizer: Some(tok),
-        logit_scale: 0.0,
-        logit_bias: 0.0,
-        device: dev.clone(),
-        dtype: DType::F32,
-        config: cfg,
-    })
-}
+// ── 구 인코딩 묶음 불변성 (DocVision 결정론 모델) ──
 
 fn mock_phrases(n: usize) -> Vec<String> {
     (0..n)
-        .map(|i| {
-            let len = 1 + (i * 7) % 9;
-            (0..len).map(|j| format!("w{}", (i * 31 + j * 17) % (VOCAB - 2))).collect::<Vec<_>>().join(" ")
-        })
+        .map(|i| format!("invoice phrase {} code {}", i, (i * 31) % 97))
         .collect()
 }
 
-fn median(v: &mut [f64]) -> f64 {
-    v.sort_by(|a, b| a.partial_cmp(b).unwrap());
-    v[v.len() / 2]
-}
-
-fn phrase_batch_invariance(dev: &Device) -> anyhow::Result<()> {
-    let dir = TempDir::new("siglip_mock_tok");
-    write_tokenizer(&dir.0);
-    let model = mock_siglip_text(dev, &dir.0)?;
-    let phrases = mock_phrases(PHRASE_BATCH_ROWS + 8); // 32 + 8: 묶음 2개, 마지막은 8행
-    // 1건씩은 첫 묶음 · 경계 · 마지막 묶음(8행)에서 표본만 (1건 호출 하나가 고정 모양이면 32행 순전파).
+#[test]
+fn doc_vision_phrase_rows_are_batch_invariant_cpu() -> anyhow::Result<()> {
+    let model = DocVisionModel::deterministic_for_tests(123);
+    let phrases = mock_phrases(PHRASE_BATCH_ROWS + 8);
     let probe = [0usize, 1, 17, PHRASE_BATCH_ROWS - 1, PHRASE_BATCH_ROWS, phrases.len() - 1];
     for fixed in [false, true] {
-        // 처음 한 번은 재지 않습니다: 장치에서 첫 순전파는 파이프라인 컴파일 · 버퍼 할당 비용을 지불합니다
-        // (한 번만 재면 먼저 재는 쪽이 그 비용을 떠안아 묶음이 느려 보입니다).
         let batch = encode_phrase_rows(&model, &phrases, fixed)?;
-        let (mut batch_ms, mut single_ms) = (Vec::new(), Vec::new());
+        assert_eq!(batch.len(), phrases.len());
+        assert!(batch.iter().all(|v| v.len() == D));
         let mut differ = 0usize;
-        // 묶음과 1건씩을 3바퀴 번갈아 재고 중앙값을 씁니다.
-        for _ in 0..3 {
-            let t0 = std::time::Instant::now();
-            let again = encode_phrase_rows(&model, &phrases, fixed)?;
-            batch_ms.push(t0.elapsed().as_secs_f64() * 1e3 / phrases.len() as f64);
-            differ += again.iter().zip(batch.iter()).map(|(a, b)| a.iter().zip(b).filter(|(x, y)| x.to_bits() != y.to_bits()).count()).sum::<usize>();
-            let t1 = std::time::Instant::now();
-            for &i in probe.iter() {
-                let one = encode_phrase_rows(&model, std::slice::from_ref(&phrases[i]), fixed)?.remove(0);
-                differ += one.iter().zip(batch[i].iter()).filter(|(x, y)| x.to_bits() != y.to_bits()).count();
-            }
-            single_ms.push(t1.elapsed().as_secs_f64() * 1e3 / probe.len() as f64);
+        for &i in &probe {
+            let one = encode_phrase_rows(&model, std::slice::from_ref(&phrases[i]), fixed)?.remove(0);
+            differ += one
+                .iter()
+                .zip(batch[i].iter())
+                .filter(|(x, y)| x.to_bits() != y.to_bits())
+                .count();
         }
-        let (single, batched) = (median(&mut single_ms), median(&mut batch_ms));
-        println!(
-            "[VISION-BATCH] 구 인코딩 {:?} fixed_shape={} | 구 {}개 묶음 vs 1건씩(표본 {}, 3바퀴 중앙값): 다른 비트 {} | 구당 1건씩 {:.1} ms → 묶음 {:.1} ms ({:.2}배)",
-            dev, fixed, phrases.len(), probe.len(), differ, single, batched, single / batched
-        );
-        assert_eq!(differ, 0, "{dev:?} fixed_shape={fixed}: 묶음 구성에 따라 구 벡터가 달라짐");
+        assert_eq!(differ, 0, "fixed_shape={fixed}: single vs batched row mismatch");
     }
     Ok(())
-}
-
-#[test]
-fn siglip2_phrase_rows_are_batch_invariant_cpu() -> anyhow::Result<()> {
-    phrase_batch_invariance(&Device::Cpu)
-}
-
-/// GPU 장치(Metal · Vulkan · CUDA · ROCm)에서 같은 단언. Vulkan 실행 모드 등 장치 전역 상태를 바꾸므로
-/// `--ignored --test-threads 1` 로 단독 실행합니다.
-#[test]
-#[ignore]
-fn siglip2_phrase_rows_are_batch_invariant_gpu() -> anyhow::Result<()> {
-    // gpu_count() 는 CUDA/ROCm 장치 열거라 Metal 에서는 0 입니다 — gpu_memory.rs 와 같이 장치를 직접 만듭니다.
-    let dev = logis_app::utils::new_gpu_device(0).filter(|d| !d.is_cpu());
-    let Some(dev) = dev else {
-        println!("[VISION-BATCH] GPU 장치를 얻지 못함 — NOT RUN");
-        return Ok(());
-    };
-    phrase_batch_invariance(&dev)
 }
 
 /// 라벨 메아리 게이트: 단위 축의 'PCS'(수량 열 별칭과 같은 글자)는 단위 낱말로 받고, 단위 열 자기 별칭 'UOM' 과
 /// 다른 축의 'PCS' 는 그대로 메아리로 버립니다.
 #[test]
 fn label_echo_keeps_unit_words() {
-    use logis_app::models::siglip2::value_grounding::verify_claims_v2;
+    use logis_app::models::doc_vision::value_grounding::verify_claims_v2;
     let leg = legible_map(12, 10);
     let claim = |field: &str, value: &str| GroundingClaim {
         category: "items".into(),
@@ -539,17 +429,17 @@ fn label_echo_keeps_unit_words() {
 /// 분할 크롭 하한: SDS 손실 띠가 없으면 예전 상수 0.70, 있으면 1 − (μ + 2σ) 를 [0.5, 0.9] 로 묶은 값.
 #[test]
 fn split_floor_follows_coverage_band() {
-    use logis_app::models::siglip2::vision_crop::split_coverage_floor;
+    use logis_app::models::doc_vision::vision_crop::split_coverage_floor;
     assert_eq!(split_coverage_floor(None), 0.70);
     assert!((split_coverage_floor(Some((0.10, 0.05, 12))) - 0.80).abs() < 1e-6);
-    assert_eq!(split_coverage_floor(Some((0.0, 0.0, 12))), 0.90); // 늘 다 덮던 카테고리
-    assert_eq!(split_coverage_floor(Some((0.45, 0.15, 12))), 0.50); // 늘 넓게 퍼지던 카테고리
+    assert_eq!(split_coverage_floor(Some((0.0, 0.0, 12))), 0.90);
+    assert_eq!(split_coverage_floor(Some((0.45, 0.15, 12))), 0.50);
 }
 
 /// 인명 잔해: 양끝의 하이픈 · 대시 · 빗금 · 밑줄 · 세로줄만 깎고, 안쪽 하이픈과 정당한 양끝 구두점(마침표 · 괄호 · 따옴표)은 그대로.
 #[test]
 fn name_residue_trims_only_signature_strokes() {
-    use logis_app::models::siglip2::value_grounding::trim_name_residue;
+    use logis_app::models::doc_vision::value_grounding::trim_name_residue;
     for (raw, want) in [
         ("-Jane Smith", "Jane Smith"),
         ("Jane Smith /", "Jane Smith"),
@@ -562,148 +452,14 @@ fn name_residue_trims_only_signature_strokes() {
     for keep in ["Jean-Luc Moreau", "A/S Nordfragt", "Daehan Fluid Power Co., Ltd.", "(주)한빛타이어", "\"Delta\" Trading", "J. R. Smith Jr.", "-", "--"] {
         assert_eq!(trim_name_residue("sender_name", keep), None, "{keep}");
     }
-    // 인명 축이 아니면 손대지 않습니다(번호의 하이픈은 값의 일부일 수 있음).
     assert_eq!(trim_name_residue("doc_number", "-INV-001"), None);
 }
 
-/// Part 2 (Pack D): `SLinear::CpuPacked` + 1-pass patchify + 2-tier streaming attention 검증.
-/// - `weights_tag` 격리 (`cpu-f32-packed` vs 기본 `f32`)
-/// - 텍스트 인코더: M=1 더미 복제 없이도 묶음 vs 1건 비트 동일, 레거시 대비 정밀도 일치
-/// - 비전 인코더(4304 비정렬 폭 · head_dim=72): 1-pass patchify + CpuPacked 결과가 레거시와 일치
 #[test]
-fn siglip2_cpu_packed_invariance_and_tag_isolation() -> anyhow::Result<()> {
-    use candle_nn::{VarBuilder, VarMap};
-    use logis_app::models::siglip2::{
-        quant::{set_cpu_packed_override, weights_tag},
-        text::{Siglip2TextModel, TokenSource},
-        tokenizer::Siglip2Tokenizer,
-        vision::Siglip2VisionModel,
-        vision_encoder::encode_image,
-    };
+fn doc_vision_encode_image_grid_and_patch_dim_cpu() -> anyhow::Result<()> {
+    use logis_app::models::doc_vision::vision_encoder::encode_image;
 
-    struct ResetGuard;
-    impl Drop for ResetGuard {
-        fn drop(&mut self) {
-            set_cpu_packed_override(None);
-        }
-    }
-    let _guard = ResetGuard;
-
-    // 1) weights_tag 격리 확인
-    set_cpu_packed_override(Some(false));
-    assert_eq!(weights_tag(&Device::Cpu), "f32");
-    set_cpu_packed_override(Some(true));
-    assert_eq!(weights_tag(&Device::Cpu), "cpu-f32-packed");
-
-    // 2) 텍스트 인코더: 레거시 vs CpuPacked 정밀도 + M=1 묶음 불변성
-    let dir = TempDir::new("siglip_cpu_packed_tok");
-    write_tokenizer(&dir.0);
-    let cfg = mock_config();
-    let varmap = VarMap::new();
-    let vb_init = VarBuilder::from_varmap(&varmap, DType::F32, &Device::Cpu);
-    set_cpu_packed_override(Some(false));
-    let _ = Siglip2TextModel::new(&cfg, vb_init, TokenSource::Inline)?;
-    let tensors: std::collections::HashMap<String, Tensor> = varmap
-        .data()
-        .lock()
-        .unwrap()
-        .iter()
-        .map(|(k, v)| (k.clone(), v.as_tensor().clone()))
-        .collect();
-
-    let make_text_model = |packed: bool| -> anyhow::Result<Siglip2Model> {
-        set_cpu_packed_override(Some(packed));
-        let vb = VarBuilder::from_tensors(tensors.clone(), DType::F32, &Device::Cpu);
-        let text = Siglip2TextModel::new(&cfg, vb, TokenSource::Inline)?;
-        let tok = Siglip2Tokenizer::from_dir(&dir.0, cfg.text_pad_token_id, cfg.text_max_positions)?;
-        Ok(Siglip2Model {
-            vision: None,
-            text: Some(text),
-            tokenizer: Some(tok),
-            logit_scale: 0.0,
-            logit_bias: 0.0,
-            device: Device::Cpu,
-            dtype: DType::F32,
-            config: cfg.clone(),
-        })
-    };
-
-    let m_legacy = make_text_model(false)?;
-    let m_packed = make_text_model(true)?;
-    let phrases = mock_phrases(10);
-
-    set_cpu_packed_override(Some(false));
-    let ref_vecs = encode_phrase_rows(&m_legacy, &phrases, false)?;
-
-    set_cpu_packed_override(Some(true));
-    let packed_batch = encode_phrase_rows(&m_packed, &phrases, false)?;
-    let mut max_diff = 0.0f32;
-    for (a, b) in ref_vecs.iter().zip(packed_batch.iter()) {
-        for (x, y) in a.iter().zip(b.iter()) {
-            max_diff = max_diff.max((x - y).abs());
-        }
-    }
-    assert!(max_diff < 1e-4, "text CpuPacked vs legacy max_diff={max_diff}");
-    // M=1 vs batch 비트 동일 (더미 행 복제 제거 검증)
-    for (i, p) in phrases.iter().enumerate() {
-        let single = encode_phrase_rows(&m_packed, std::slice::from_ref(p), false)?.remove(0);
-        let differ = single
-            .iter()
-            .zip(packed_batch[i].iter())
-            .filter(|(x, y)| x.to_bits() != y.to_bits())
-            .count();
-        assert_eq!(differ, 0, "CpuPacked text M=1 vs batch bit mismatch at row {i}");
-    }
-
-    // 3) 비전 인코더: head_dim=72 (hidden=144, heads=2) + 비정렬 intermediate=272 (32 미배수)
-    let vcfg = Siglip2Config {
-        vision_hidden_size: 144,
-        vision_intermediate_size: 272,
-        vision_num_layers: 1,
-        vision_num_heads: 2,
-        patch_size: 16,
-        max_num_patches: 16,
-        vision_layer_norm_eps: 1e-6,
-        ..cfg
-    };
-    let vvarmap = VarMap::new();
-    let vvb_init = VarBuilder::from_varmap(&vvarmap, DType::F32, &Device::Cpu);
-    set_cpu_packed_override(Some(false));
-    let _ = Siglip2VisionModel::new(&vcfg, vvb_init)?;
-    let vtensors: std::collections::HashMap<String, Tensor> = vvarmap
-        .data()
-        .lock()
-        .unwrap()
-        .iter()
-        .map(|(k, v)| (k.clone(), v.as_tensor().clone()))
-        .collect();
-
-    set_cpu_packed_override(Some(false));
-    let v_legacy = Siglip2VisionModel::new(&vcfg, VarBuilder::from_tensors(vtensors.clone(), DType::F32, &Device::Cpu))?;
-    let mv_legacy = Siglip2Model {
-        vision: Some(v_legacy),
-        text: None,
-        tokenizer: None,
-        logit_scale: 0.0,
-        logit_bias: 0.0,
-        device: Device::Cpu,
-        dtype: DType::F32,
-        config: vcfg.clone(),
-    };
-
-    set_cpu_packed_override(Some(true));
-    let v_packed = Siglip2VisionModel::new(&vcfg, VarBuilder::from_tensors(vtensors, DType::F32, &Device::Cpu))?;
-    let mv_packed = Siglip2Model {
-        vision: Some(v_packed),
-        text: None,
-        tokenizer: None,
-        logit_scale: 0.0,
-        logit_bias: 0.0,
-        device: Device::Cpu,
-        dtype: DType::F32,
-        config: vcfg,
-    };
-
+    let model = DocVisionModel::deterministic_for_tests(99);
     let mut rgb = image::RgbImage::new(64, 64);
     for (x, y, p) in rgb.enumerate_pixels_mut() {
         *p = image::Rgb([
@@ -713,28 +469,13 @@ fn siglip2_cpu_packed_invariance_and_tag_isolation() -> anyhow::Result<()> {
         ]);
     }
     let img = image::DynamicImage::ImageRgb8(rgb);
-
-    set_cpu_packed_override(Some(false));
-    let grid_ref = encode_image(&mv_legacy, &img)?;
-    set_cpu_packed_override(Some(true));
-    let grid_packed = encode_image(&mv_packed, &img)?;
-
-    assert_eq!(grid_ref.grid_rows, grid_packed.grid_rows);
-    assert_eq!(grid_ref.grid_cols, grid_packed.grid_cols);
-    assert_eq!(grid_ref.patches.len(), grid_packed.patches.len());
-    let mut vmax = 0.0f32;
-    for (a, b) in grid_ref.patches.iter().zip(grid_packed.patches.iter()) {
-        for (x, y) in a.iter().zip(b.iter()) {
-            vmax = vmax.max((x - y).abs());
-        }
-    }
-    for (x, y) in grid_ref.pooled.iter().zip(grid_packed.pooled.iter()) {
-        vmax = vmax.max((x - y).abs());
-    }
-    println!(
-        "[VISION-PACKED] text max_diff={max_diff:.2e}, vision(head_dim=72, inter=272) max_diff={vmax:.2e}"
-    );
-    assert!(vmax < 1e-4, "vision CpuPacked vs legacy max_diff={vmax}");
+    let g1 = encode_image(&model, &img)?;
+    let g2 = encode_image(&model, &img)?;
+    assert_eq!(g1.pooled.len(), D);
+    assert!(!g1.patches.is_empty());
+    assert!(g1.patches.iter().all(|p| p.len() == D && p.iter().all(|x| x.is_finite())));
+    assert_eq!(g1.pooled, g2.pooled);
+    assert_eq!(g1.patches, g2.patches);
     Ok(())
 }
 

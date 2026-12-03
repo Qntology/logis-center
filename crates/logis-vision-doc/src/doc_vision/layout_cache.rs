@@ -8,12 +8,11 @@ use std::sync::RwLock;
 use super::legibility::LegibilityMap;
 use super::vision_encoder::{CategoryHeatmap, DocTypeVerdict, PatchGrid};
 
-const LAYOUT_RECIPE: &str = "layout-v1:siglip2-so400m-naflex/label-anchor-int8/raw-heatmap";
+const LAYOUT_RECIPE: &str = "layout-v2:embeddinggemma-2-768/label-anchor-int8/raw-heatmap";
 
-/// 🌟 [WEIGHTS FINGERPRINT] 템플릿의 앵커는 SigLIP2 히트맵에서 나오므로 정밀도가 다르면 레시피도 다릅니다.
-/// 예전 정밀도(GPU BF16 · CPU F32)는 예전 레시피 · 파일 그대로입니다.
+/// Weights precision fingerprint suffix for layout template isolation.
 fn layout_recipe() -> String {
-    match crate::siglip2::quant::fingerprint_suffix() {
+    match crate::doc_vision::quant_fingerprint_suffix() {
         Some(s) => format!("{LAYOUT_RECIPE}|w={s}"),
         None => LAYOUT_RECIPE.to_string(),
     }

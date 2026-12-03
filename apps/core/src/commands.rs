@@ -230,7 +230,7 @@ pub async fn get_query_embedding(state: &AppState, app_handle: crate::sink::Sink
     model.check_embedding_downloaded().await.map_err(|e| e.to_string())?;
     model.ensure_embedding().await.map_err(|e| e.to_string())?;
 
-    let vec = model.get_embedding(text).await.map_err(|e| e.to_string())?;
+    let vec = model.get_query_embedding(text).await.map_err(|e| e.to_string())?;
 
     println!("[EMBED-LOCAL] Query embedding generated locally. dim = {}", vec.len());
 
@@ -484,7 +484,7 @@ pub async fn reindex_pending_embeddings(state: &AppState, app_handle: crate::sin
 
         if text.trim().is_empty() { continue; }
 
-        let emb = model.get_embedding(text.clone()).await.map_err(|e| e.to_string())?;
+        let emb = model.get_document_embedding(text.clone()).await.map_err(|e| e.to_string())?;
 
         if let Some(o) = data.as_object_mut() {
             o.insert("text".to_string(), json!(text.clone()));
@@ -625,17 +625,17 @@ pub async fn search_documents(state: &AppState, query: String, limit: usize, off
         let is_task_active = crate::ACTIVE_TASK_MEM.read().unwrap().is_some();
         if is_task_active {
             println!("[DB-SEARCH] Background task is active. Skipping embedding model load to prevent VRAM overflow.");
-            vec![0.0; 384]
+            vec![0.0; logis_schema::embed_space::EMBED_DIM]
         } else {
             let model_opt = { state.model.lock().await.as_ref().cloned() }; 
             if let Some(model) = model_opt {
-                model.get_embedding(query.clone()).await.unwrap_or(vec![0.0; 384])
+                model.get_query_embedding(query.clone()).await.unwrap_or(vec![0.0; logis_schema::embed_space::EMBED_DIM])
             } else {
-                vec![0.0; 384]
+                vec![0.0; logis_schema::embed_space::EMBED_DIM]
             }
         }
     } else {
-        vec![0.0; 384]
+        vec![0.0; logis_schema::embed_space::EMBED_DIM]
     };
 
     if let Some(store) = store_opt {
@@ -825,7 +825,7 @@ pub async fn deep_research_command(state: &AppState, app_handle: crate::sink::Si
     
     if let Some(store) = store_guard.as_ref() {
         // General search for context
-        let emb = model.get_embedding(query.clone()).await.unwrap_or(vec![0.0; 384]);
+        let emb = model.get_query_embedding(query.clone()).await.unwrap_or(vec![0.0; logis_schema::embed_space::EMBED_DIM]);
         
         // Phase 4-2 D3: Enable FTS hybrid retrieval in deep research context gathering (`use_fts = true`).
         if let Ok(results) = store.search_items("items", &query, emb, None, 3, 0, None, true).await {
@@ -1439,21 +1439,21 @@ pub async fn get_lang_llm_status(language: Option<String>) -> Result<serde_json:
 pub async fn delete_all_models() -> Result<String, String> {
     let app_dir = crate::utils::get_app_dir();
     let models_dir = app_dir.join("models");
-    // 매핑 중인 파일은 Windows 에서 지울 수 없습니다.
-    crate::models::siglip2::gguf::close_handles(None);
     if models_dir.exists() {
         std::fs::remove_dir_all(&models_dir).map_err(|e| e.to_string())?;
     }
 
     crate::models::vision_cache::VISION_CACHE.clear_all();
-    crate::models::siglip2::layout_cache::LAYOUT_CACHE.clear_all();
+    crate::models::doc_vision::layout_cache::LAYOUT_CACHE.clear_all();
+    crate::models::doc_vision::phrase_cache::DOC_VISION_PHRASE_CACHE.clear_all();
 
     Ok("Deleted".to_string())
 }
 
 pub async fn reset_lancedb(state: &AppState) -> Result<String, String> {
     crate::utils::score_dynamics::purge();
-    crate::models::siglip2::layout_cache::LAYOUT_CACHE.clear_all();
+    crate::models::doc_vision::layout_cache::LAYOUT_CACHE.clear_all();
+    crate::models::doc_vision::phrase_cache::DOC_VISION_PHRASE_CACHE.clear_all();
     let mut store_guard = state.store.lock().await;
     if let Some(db) = store_guard.as_ref() {
         db.reset_database().await.map_err(|e| e.to_string())?;
@@ -1498,8 +1498,7 @@ pub async fn download_model(app_handle: crate::sink::Sink, model_name: String) -
             match model_name.as_str() {
                 "Qwen3" => "Qwen3-0.6B-Instruct-gguf".to_string(),
                 "Qwen3.5" => "Qwen3.5-2B-Instruct-gguf".to_string(),
-                "Embedding" => "granite-embedding-97m-multilingual-r2".to_string(),
-                "SigLIP2"  => "siglip2-so400m-patch16-naflex".to_string(),
+                "Embedding" => logis_schema::embed_space::EMBED_MODEL_DIR_NAME.to_string(),
                 _ => "unknown".to_string()
             }
         };
@@ -1542,13 +1541,9 @@ pub async fn download_model(app_handle: crate::sink::Sink, model_name: String) -
                     ("https://huggingface.co/unsloth/Qwen3.5-2B-GGUF/resolve/main/Qwen3.5-2B-Q8_0.gguf".to_string(), "Qwen3.5-2B-Q8_0.gguf".to_string())
                 ],
                 "Embedding" => vec![
-                    ("https://huggingface.co/ibm-granite/granite-embedding-97m-multilingual-r2/resolve/main/model.safetensors".to_string(), "model.safetensors".to_string())
-                ],
-                "SigLIP2" => vec![
-                    ("https://huggingface.co/google/siglip2-so400m-patch16-naflex/resolve/main/model.safetensors".to_string(), "model.safetensors".to_string()),
-                    ("https://huggingface.co/google/siglip2-so400m-patch16-naflex/resolve/main/config.json".to_string(), "config.json".to_string()),
-                    ("https://huggingface.co/google/siglip2-so400m-patch16-naflex/resolve/main/preprocessor_config.json".to_string(), "preprocessor_config.json".to_string()),
-                    ("https://huggingface.co/google/siglip2-so400m-patch16-naflex/resolve/main/tokenizer.json".to_string(), "tokenizer.json".to_string())
+                    ("https://huggingface.co/google/embeddinggemma-2/resolve/main/model.safetensors".to_string(), "model.safetensors".to_string()),
+                    ("https://huggingface.co/google/embeddinggemma-2/resolve/main/config.json".to_string(), "config.json".to_string()),
+                    ("https://huggingface.co/google/embeddinggemma-2/resolve/main/tokenizer.json".to_string(), "tokenizer.json".to_string())
                 ],
                 _ => vec![]
             }

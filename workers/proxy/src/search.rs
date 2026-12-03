@@ -276,31 +276,61 @@ async fn context_step(ctx: &mut Ctx, env: &Env) -> R<()> {
 
     console_log!("context.text", context.g("text")?);
 
-    // Client App 이 보낸 질의 벡터를 먼저 쓴다 (Phase 4-1 D3: 384-dim granite-r2 유한 벡터 가드)
-    const EXPECTED_EMBED_DIM: usize = 384;
+    // Client App 이 보낸 질의 벡터를 먼저 쓴다 (local `embeddinggemma-2` 768d 기준)
     let qv = task.g("queryVector")?;
-    if qv.truthy() && qv.is_arr() {
-        let dim = qv.g("length")?.to_f64() as usize;
-        let mut all_finite = dim == EXPECTED_EMBED_DIM;
-        if all_finite {
-            for idx in 0..dim {
-                if !qv.gi(idx)?.to_f64().is_finite() {
-                    all_finite = false;
-                    break;
+    if let Some(aligned) = logis_worker_common::embed::align_vector_to_local_dim(&qv) {
+        ctx.queryVector = aligned;
+        console_log!(
+            "[EMBED-CLIENT] Using aligned client query vector. dim =",
+            logis_worker_common::embed::LOCAL_EMBED_DIM
+        );
+    } else if qv.truthy() {
+        console_log!(
+            "[WORKER-EMBED-GUARD] Rejecting invalid client queryVector (expected >=",
+            logis_worker_common::embed::LOCAL_EMBED_DIM,
+            "finite non-zero floats)"
+        );
+    }
+
+    // Fallback to edge / remote embeddinggemma-2 aligned to local 768d when client vector is absent.
+    if !ctx.queryVector.truthy() {
+        let qtext = context.g("text")?.to_str();
+        let prompt = logis_worker_common::embed::format_embed_query(&qtext);
+        if !qtext.trim().is_empty() && models.g("cloudflare")?.truthy() {
+            if let Ok(out) = env
+                .ai_run(
+                    logis_worker_common::embed::WORKERS_AI_EMBED_MODEL,
+                    &obj! { "text" => vec![V::from(prompt.as_str())] },
+                )
+                .await
+            {
+                if let Ok(raw) = out.g("data").and_then(|d| d.gi(0)) {
+                    if let Some(aligned) = logis_worker_common::embed::align_vector_to_local_dim(&raw) {
+                        ctx.queryVector = aligned;
+                    }
                 }
             }
         }
-        if all_finite {
-            ctx.queryVector = qv;
-            console_log!("[EMBED-CLIENT] Using client-side query vector. dim =", dim);
-        } else {
-            console_log!("[WORKER-EMBED-GUARD] Rejecting invalid client queryVector (dim =", dim, ", expected 384 finite)");
+        if !ctx.queryVector.truthy() && !qtext.trim().is_empty() && models.g("deepinfra")?.truthy() {
+            if let Ok(raw) = crate::llm::deepinfra(
+                &ctx.deepinfra,
+                &V::from(logis_worker_common::embed::DEEPINFRA_EMBED_MODEL),
+                &V::from(""),
+                &V::from(prompt.as_str()),
+                &V::Undef,
+                &V::Undef,
+            )
+            .await
+            {
+                if let Some(aligned) = logis_worker_common::embed::align_vector_to_local_dim(&raw) {
+                    ctx.queryVector = aligned;
+                }
+            }
         }
     }
 
-    // Phase 4-1 D3: Do NOT fall back to 768-dim `embeddinggemma-300m` (incompatible with 384-dim granite-97m-r2 space).
     if !ctx.queryVector.truthy() {
-        console_log!("[WORKER-EMBED-GUARD] Missing/invalid 384-dim client queryVector -> overflow (skipping incompatible embeddinggemma-300m)");
+        console_log!("[WORKER-EMBED-GUARD] Missing/invalid 768-dim queryVector -> overflow");
         ctx.fallback = V::from("overflow");
         return Ok(());
     }

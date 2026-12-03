@@ -229,10 +229,10 @@ impl crate::model::LogisModel {
         let mut uniq_d1_embs: Vec<Vec<f32>> = Vec::with_capacity(uniq_d1.len());
         for part in uniq_d1.chunks(200) {
             let e = self.get_embedding_batch(part.to_vec()).await
-                .unwrap_or_else(|_| vec![vec![0.0; 384]; part.len()]);
+                .unwrap_or_else(|_| vec![vec![0.0; logis_schema::embed_space::EMBED_DIM]; part.len()]);
             uniq_d1_embs.extend(e);
         }
-        let zero_d1 = vec![0.0f32; 384];
+        let zero_d1 = vec![0.0f32; logis_schema::embed_space::EMBED_DIM];
         let d1_emb_of = |p: &str| -> Vec<f32> {
             match d1_index.get(p) {
                 Some(&i) => uniq_d1_embs[i].clone(),
@@ -256,7 +256,7 @@ impl crate::model::LogisModel {
             let mut acc: Vec<Vec<f32>> = Vec::with_capacity(chunk_texts.len());
             for part in chunk_texts.chunks(200) {
                 let e = self.get_embedding_batch(part.to_vec()).await
-                    .unwrap_or_else(|_| vec![vec![0.0; 384]; part.len()]);
+                    .unwrap_or_else(|_| vec![vec![0.0; logis_schema::embed_space::EMBED_DIM]; part.len()]);
                 acc.extend(e);
             }
             acc
@@ -752,7 +752,7 @@ impl crate::model::LogisModel {
             let g_span_embs: Vec<Vec<f32>> = self
                 .get_embedding_batch(g_span_texts.clone())
                 .await
-                .unwrap_or_else(|_| vec![vec![0.0; 384]; g_span_texts.len()]);
+                .unwrap_or_else(|_| vec![vec![0.0; logis_schema::embed_space::EMBED_DIM]; g_span_texts.len()]);
             let mut g_matrix: Vec<Vec<f32>> = vec![vec![-1.0f32; value_spans.len()]; g_fields.len()];
             for (si, wi) in value_spans.iter().enumerate() {
                 let e = &g_span_embs[si];
@@ -1023,7 +1023,7 @@ impl crate::model::LogisModel {
             let span_embs: Vec<Vec<f32>> = self
                 .get_embedding_batch(span_texts.clone())
                 .await
-                .unwrap_or_else(|_| vec![vec![0.0; 384]; span_texts.len()]);
+                .unwrap_or_else(|_| vec![vec![0.0; logis_schema::embed_space::EMBED_DIM]; span_texts.len()]);
 
             for (si, wi) in span_idxs.iter().enumerate() {
                 let e = &span_embs[si];
@@ -1369,7 +1369,7 @@ impl crate::model::LogisModel {
                     let o_embs: Vec<Vec<f32>> = self
                         .get_embedding_batch(o_texts.clone())
                         .await
-                        .unwrap_or_else(|_| vec![vec![0.0; 384]; o_texts.len()]);
+                        .unwrap_or_else(|_| vec![vec![0.0; logis_schema::embed_space::EMBED_DIM]; o_texts.len()]);
                     let mut matrix: Vec<Vec<f32>> = vec![vec![-1.0f32; orphan.len()]; t_fields.len()];
                     let mut span_lab: Vec<(String, f32)> = vec![(String::new(), f32::MIN); orphan.len()];
                     let mut best_val: Vec<(String, f32)> = vec![(String::new(), f32::MIN); orphan.len()];
@@ -2674,10 +2674,10 @@ impl crate::model::LogisModel {
             let e = self
                 .get_embedding_batch(part.to_vec())
                 .await
-                .unwrap_or_else(|_| vec![vec![0.0; 384]; part.len()]);
+                .unwrap_or_else(|_| vec![vec![0.0; logis_schema::embed_space::EMBED_DIM]; part.len()]);
             embs.extend(e);
         }
-        let zero = vec![0.0f32; 384];
+        let zero = vec![0.0f32; logis_schema::embed_space::EMBED_DIM];
         groups
             .iter()
             .map(|g| {
@@ -2995,10 +2995,10 @@ impl crate::model::LogisModel {
             let e = self
                 .get_embedding_batch(part.to_vec())
                 .await
-                .unwrap_or_else(|_| vec![vec![0.0; 384]; part.len()]);
+                .unwrap_or_else(|_| vec![vec![0.0; logis_schema::embed_space::EMBED_DIM]; part.len()]);
             embs.extend(e);
         }
-        let dim = embs.iter().map(|v| v.len()).max().unwrap_or(384).max(1);
+        let dim = embs.iter().map(|v| v.len()).max().unwrap_or(logis_schema::embed_space::EMBED_DIM).max(1);
         let table = ShipEmbTable {
             index: texts.iter().enumerate().map(|(i, t)| (t.clone(), i)).collect(),
             embs,

@@ -10,10 +10,10 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::sync::RwLock;
 
-pub const SDS_RECIPE: &str = "sds-v3:welford+ring/run-files/ledger-split/presence/granite-384/bias-json";
+pub const SDS_RECIPE: &str = "sds-v4:welford+ring/run-files/ledger-split/presence/gemma2-768/bias-json";
 
-// 🌟 [PRECISION HOOK] 비전 트랙 스코프 키의 정밀도 꼬리표(`vision@q8-…`)를 주는 함수. 앱이 SigLIP2 양자화 지문
-//    (`models::siglip2::quant::fingerprint_suffix`)을 등록합니다 (앱의 enter_scope 가 스코프에 들어가기 전에 부름).
+// 🌟 [PRECISION HOOK] 비전 트랙 스코프 키의 정밀도 꼬리표(`vision@…`)를 주는 함수. 앱이 embeddinggemma-2 양자화 지문
+//    (`models::doc_vision::quant_fingerprint_suffix`)을 등록합니다 (앱의 enter_scope 가 스코프에 들어가기 전에 부름).
 //    등록하지 않으면 꼬리표 없이 트랙 이름만 씁니다.
 static VISION_PRECISION: std::sync::OnceLock<fn() -> Option<String>> = std::sync::OnceLock::new();
 
@@ -501,15 +501,10 @@ fn legacy_sds_path() -> std::path::PathBuf {
     logis_schema::paths::get_app_dir().join("score_dynamics.json")
 }
 
-/// 🌟 [EMBED SPACE] 원장은 임베딩 공간(granite 순전파 판본)마다 따로 쌓습니다.
-///   예전 순전파 원장은 예전 자리(score_dynamics/*.json)에 그대로 두어 LOGIS_EMBED_FORWARD=legacy 로
-///   되돌려도 그 학습이 남아 있고, 다른 공간은 score_dynamics/spaces/<공간>/ 에 둡니다.
+/// 🌟 [EMBED SPACE] 원장은 임베딩 공간(`score_dynamics/spaces/<space_tag>/`)마다 따로 쌓습니다.
 ///   보유 현황(presence.json)은 임베딩과 무관해 공간과 상관없이 하나입니다.
 fn ledger_root() -> std::path::PathBuf {
-    match logis_schema::embed_space::forward_mode() {
-        logis_schema::embed_space::ForwardMode::Legacy => sds_dir(),
-        mode => sds_dir().join("spaces").join(mode.space_tag()),
-    }
+    sds_dir().join("spaces").join(logis_schema::embed_space::forward_mode().space_tag())
 }
 
 fn ledger_path(l: Ledger) -> std::path::PathBuf {
@@ -520,29 +515,10 @@ fn runs_dir(l: Ledger) -> std::path::PathBuf {
     ledger_root().join("runs").join(l.as_str())
 }
 
-/// 새 공간의 원장이 아직 없으면 예전 순전파 원장을 한 번 복사해 씨앗으로 씁니다. 코사인은 COS CALIBRATION 으로
-/// 예전 눈금에 맞춰 두었으니 기준선이 그대로 쓸 만하고, 혼동 사전의 승자는 텍스트의 뜻에서 나온 사실이라
-/// 공간과 무관합니다. 이후로는 두 공간이 따로 자랍니다.
+/// 새 공간(예: `gemma2-distill-768-v1`)의 원장 폴더만 준비합니다.
+/// 384d 레거시 코사인 기준선은 등방성 768d 공간과 눈금이 다르므로 복사하지 않고 0에서 새로 관측합니다.
 fn seed_space_ledgers() {
-    let root = ledger_root();
-    if root == sds_dir() {
-        return;
-    }
-    let _ = std::fs::create_dir_all(&root);
-    for l in Ledger::all() {
-        let (src, dst) = (sds_dir().join(l.file_name()), root.join(l.file_name()));
-        if dst.exists() || !src.exists() {
-            continue;
-        }
-        match std::fs::copy(&src, &dst) {
-            Ok(_) => println!(
-                "[SDS] 🌱 [EMBED SPACE SEED] '{}' 원장을 예전 순전파 원장에서 복사해 시작합니다 ({}).",
-                l.as_str(),
-                dst.display()
-            ),
-            Err(e) => println!("[SDS] ⚠️ [EMBED SPACE SEED] '{}' 원장 복사 실패({}). 빈 원장으로 시작합니다.", l.as_str(), e),
-        }
-    }
+    let _ = std::fs::create_dir_all(ledger_root());
 }
 
 fn presence_path() -> std::path::PathBuf {

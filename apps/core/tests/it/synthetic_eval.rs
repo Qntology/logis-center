@@ -501,9 +501,12 @@ fn run_plan() {
 #[test]
 #[ignore = "실모델: LOGIS_SYNTH_PAGES · LOGIS_SYNTH_OUT · LOGIS_APP_DIR"]
 fn vision_probe() {
-    use logis_app::models::siglip2::legibility::build_legibility_map;
-    use logis_app::models::siglip2::vision_encoder::{build_column_heatmaps, classify_doc_type, encode_image};
-    use logis_app::models::siglip2::{nms_arena, vision_crop, Siglip2Config, Siglip2Model};
+    use logis_app::models::doc_vision::{
+        legibility::build_legibility_map, nms_arena, quant_fingerprint_suffix, vision_crop,
+        vision_encoder::{build_column_heatmaps, classify_doc_type, encode_image},
+        DocVisionModel,
+    };
+    use logis_app::models::embedding::{default_load_options, EMBED_DIM, EMBED_MODEL_DIR_NAME};
 
     let (Ok(pages), Ok(out_path), Some(_)) = (
         std::env::var("LOGIS_SYNTH_PAGES"),
@@ -519,20 +522,19 @@ fn vision_probe() {
     if let Some(d) = dump.as_ref() {
         std::fs::create_dir_all(d).expect("덤프 폴더");
     }
-    let dir = crate::common::models_dir().join("siglip2-so400m-patch16-naflex");
+    let dir = crate::common::models_dir().join(EMBED_MODEL_DIR_NAME);
     // `LOGIS_SYNTH_CPU=1`: CPU(F32)로 돕니다 — GPU 검색 평가와 함께 돌릴 때. 판정 코드는 같고 수치만 장치 · 정밀도 차이만큼 다릅니다.
     let cpu = std::env::var("LOGIS_SYNTH_CPU").map(|v| v == "1").unwrap_or(false);
     let device = if cpu { candle_core::Device::Cpu } else { logis_app::utils::new_gpu_device(0).expect("GPU") };
-    // 정밀도는 앱과 같이 SigLIP2 가중치 계획(LOGIS_SIGLIP2_QUANT, 기본 bf16)을 따릅니다.
-    let dtype = logis_app::models::siglip2::quant::dtype_for(&device);
-    let plan_tag = logis_app::models::siglip2::quant::weights_tag(&device);
-    let config = Siglip2Config::from_json(&dir.join("config.json")).expect("config.json");
-    let encode_only = std::env::var("LOGIS_SYNTH_ENCODE_ONLY").map(|v| v == "1").unwrap_or(false);
+    let dtype = if cpu { candle_core::DType::F32 } else { candle_core::DType::BF16 };
+    let plan_tag = quant_fingerprint_suffix().unwrap_or_else(|| "gemma2-768".to_string());
+    let _encode_only = std::env::var("LOGIS_SYNTH_ENCODE_ONLY").map(|v| v == "1").unwrap_or(false);
     let t_load = std::time::Instant::now();
-    let mut model = Siglip2Model::load_vision_only(&dir.join("model.safetensors"), &config, &device, dtype).expect("비전 타워");
-    if !encode_only {
-        model.load_text_encoder(&dir).expect("텍스트 타워");
-    }
+    let embedder = std::sync::Arc::new(
+        lv_core::gemma_embed::GemmaEmbedder::load_with_on(&dir, default_load_options(&device), device.clone())
+            .expect("embeddinggemma-2"),
+    );
+    let mut model = DocVisionModel::from_embedder(embedder, &dir, device.clone()).expect("DocVisionModel");
     println!("@@EVAL WEIGHTS {} {:?} load {:.1} s", plan_tag, dtype, t_load.elapsed().as_secs_f64());
     // `LOGIS_SYNTH_HEAT`: 카테고리 히트맵 점수(타이틀 행 가리기 · 아레나 전)를 쪽마다 <덤프>/<쪽>.heat.json 으로 남깁니다.
     let heat = std::env::var("LOGIS_SYNTH_HEAT").map(|v| v == "1").unwrap_or(false);
@@ -569,8 +571,9 @@ fn vision_probe() {
         let t0 = std::time::Instant::now();
         let grid = encode_image(&model, &img).expect("encode_image");
         let encode_secs = t0.elapsed().as_secs_f64();
-        if let Some(d) = dump.as_ref() {
-            let mut flat: Vec<u8> = Vec::with_capacity(grid.len() * 1152 * 4);
+        if dump.is_some() {
+            let mut flat: Vec<u8> = Vec::with_capacity(grid.len() * EMBED_DIM * 4);
+            let d = dump.as_ref().unwrap();
             for p in grid.patches.iter() {
                 for x in p {
                     flat.extend_from_slice(&x.to_le_bytes());
@@ -580,7 +583,7 @@ fn vision_probe() {
             let pooled: Vec<u8> = grid.pooled.iter().flat_map(|x| x.to_le_bytes()).collect();
             std::fs::write(d.join(format!("{stem}.pooled.f32")), pooled).expect("풀링 덤프");
         }
-        if encode_only {
+        if _encode_only {
             writeln!(out, "{}", json!({"page": stem, "rows": grid.grid_rows, "cols": grid.grid_cols, "encode_secs": encode_secs})).expect("결과 쓰기");
             continue;
         }
@@ -667,10 +670,12 @@ fn vision_probe() {
 #[test]
 #[ignore = "합성 페이지: LOGIS_SYNTH_CASES · LOGIS_SYNTH_OUT · LOGIS_APP_DIR"]
 fn vision_gates() {
-    use logis_app::models::siglip2::legibility::build_legibility_map;
-    use logis_app::models::siglip2::preprocessor::preprocess_image;
-    use logis_app::models::siglip2::value_grounding::{verify_claims_v2, GroundingClaim};
-    use logis_app::models::siglip2::Siglip2Config;
+    use logis_app::models::doc_vision::{
+        legibility::build_legibility_map,
+        value_grounding::{verify_claims_v2, GroundingClaim},
+        DocVisionConfig,
+    };
+    use lv_core::gemma_vision::{preprocess, RgbImage};
 
     let (Ok(dir), Ok(out_path), Some(_)) = (
         std::env::var("LOGIS_SYNTH_CASES"),
@@ -682,8 +687,7 @@ fn vision_gates() {
     };
     let dir = PathBuf::from(dir);
     let bbox_kind = std::env::var("LOGIS_SYNTH_BBOX").unwrap_or_else(|_| "block".to_string());
-    let config = Siglip2Config::from_json(&crate::common::models_dir().join("siglip2-so400m-patch16-naflex").join("config.json"))
-        .expect("config.json");
+    let config = DocVisionConfig::default();
     let quiet = |_: &str| {};
     let text = std::fs::read_to_string(dir.join("cases.jsonl")).expect("cases.jsonl");
     let mut out = std::fs::File::create(&out_path).expect("결과 파일");
@@ -692,8 +696,12 @@ fn vision_gates() {
         let image = PathBuf::from(str_of(&case, "image"));
         let image = if image.is_absolute() { image } else { dir.join(image) };
         let img = image::DynamicImage::ImageRgb8(image::open(&image).expect("PNG").to_rgb8());
-        let pre = preprocess_image(&img, &config, &candle_core::Device::Cpu).expect("NaFlex 전처리");
-        let legibility = build_legibility_map(&img, pre.grid_rows, pre.grid_cols, &quiet);
+        let rgb = img.to_rgb8();
+        let (w, h) = rgb.dimensions();
+        let wrapped = RgbImage::new(w as usize, h as usize, rgb.into_raw()).expect("rgb");
+        let pre = preprocess(&wrapped, config.max_num_patches).expect("gemma2 preprocess");
+        let (grid_rows, grid_cols) = pre.grid;
+        let legibility = build_legibility_map(&img, grid_rows, grid_cols, &quiet);
         // calib 는 서식 코드 스코프에 쌓고, 평가 사례는 사례마다 따로 된 하위 스코프에 씁니다. 하위 스코프는 표본이 없으니 읽기는
         // 서식 코드 스코프(= calib 만)로 내려갑니다 — 같은 쪽의 다른 열화본이 서로의 기준선이 되지 않습니다.
         let secondary = if str_of(&case, "kind") == "calib" { "" } else { str_of(&case, "case") };
@@ -715,7 +723,7 @@ fn vision_gates() {
             })
             .collect();
         let before = sds::adaptive_baseline_n("vision.source_illegible_ratio");
-        let verdicts = verify_claims_v2(&claims, pre.grid_rows, pre.grid_cols, img.width(), img.height(), &legibility, str_of(&case, "lang"), &quiet);
+        let verdicts = verify_claims_v2(&claims, grid_rows, grid_cols, img.width(), img.height(), &legibility, str_of(&case, "lang"), &quiet);
         let rows: Vec<Value> = claims
             .iter()
             .zip(picked.iter())
@@ -730,7 +738,7 @@ fn vision_gates() {
             out,
             "{}",
             json!({"case": str_of(&case, "case"), "kind": str_of(&case, "kind"), "code": str_of(&case, "code"), "lang": str_of(&case, "lang"),
-                   "bbox_kind": bbox_kind, "grid": [pre.grid_rows, pre.grid_cols], "split_applied": legibility.split_applied,
+                   "bbox_kind": bbox_kind, "grid": [grid_rows, grid_cols], "split_applied": legibility.split_applied,
                    "sds_before": before.map(|(m, s, n)| json!([m, s, n])), "claims": rows})
         )
         .expect("결과 쓰기");
@@ -744,7 +752,7 @@ fn vision_gates() {
 #[test]
 #[ignore = "합성 인명: LOGIS_SYNTH_CASES · LOGIS_SYNTH_OUT"]
 fn name_residue_cases() {
-    use logis_app::models::siglip2::value_grounding::{strip_name_residue, GroundingClaim};
+    use logis_app::models::doc_vision::value_grounding::{strip_name_residue, GroundingClaim};
     let (Ok(dir), Ok(out_path)) = (std::env::var("LOGIS_SYNTH_CASES"), std::env::var("LOGIS_SYNTH_OUT")) else {
         println!("LOGIS_SYNTH_CASES · LOGIS_SYNTH_OUT 이 없어 건너뜁니다.");
         return;
@@ -802,7 +810,7 @@ fn label_gates() {
     // `LOGIS_SYNTH_SEED_CONFUSION=1`: 라벨마다 1 · 2위 축 쌍을 혼동 사전에 미리 적어 두는 상한 측정(아래).
     let seed_confusion = std::env::var("LOGIS_SYNTH_SEED_CONFUSION").map(|v| v == "1").unwrap_or(false);
     let device = if cpu { candle_core::Device::Cpu } else { logis_app::utils::new_gpu_device(0).expect("GPU") };
-    let gdir = crate::common::model_subdir("granite-embedding-97m-multilingual-r2", "model.safetensors").expect("granite");
+    let gdir = crate::common::model_subdir(logis_schema::embed_space::EMBED_MODEL_DIR_NAME, "model.safetensors").expect("embeddinggemma-2");
     let model = EmbeddingModel::new_with_device(&gdir, &device).expect("granite 로드");
     let mut cache: HashMap<String, Vec<f32>> = HashMap::new();
     let mut embed = |texts: &[String]| -> Vec<Vec<f32>> {
@@ -895,13 +903,13 @@ fn label_gates() {
 
 /// 🌟 [SYNTH EVAL / EMBED] 문장 목록을 앱과 같은 모델 코드로 임베딩해 f32 행렬 파일로 씁니다. 오프라인 실험용입니다.
 ///
-/// `LOGIS_SYNTH_TEXTS` 는 JSON 문자열 배열 파일, `LOGIS_SYNTH_MODEL` 은 `granite`(384차원) 또는 `siglip2`(1152차원)입니다.
+/// `LOGIS_SYNTH_TEXTS` 는 JSON 문자열 배열 파일, `LOGIS_SYNTH_MODEL` 은 `gemma2` 또는 `doc_vision`(768차원)입니다.
 #[test]
 #[ignore = "실모델: LOGIS_SYNTH_TEXTS · LOGIS_SYNTH_OUT · LOGIS_SYNTH_MODEL"]
 fn embed_dump() {
+    use logis_app::models::doc_vision::vision_encoder::encode_phrase_rows;
+    use logis_app::models::doc_vision::DocVisionModel;
     use logis_app::models::embedding::EmbeddingModel;
-    use logis_app::models::siglip2::vision_encoder::encode_phrase_rows;
-    use logis_app::models::siglip2::{Siglip2Config, Siglip2Model};
 
     let (Ok(texts_path), Ok(out_path), Ok(which)) = (
         std::env::var("LOGIS_SYNTH_TEXTS"),
@@ -912,20 +920,15 @@ fn embed_dump() {
         return;
     };
     let texts: Vec<String> = serde_json::from_str(&std::fs::read_to_string(&texts_path).expect("문장 파일")).expect("JSON 배열");
-    // GPU 빌드면 GPU, CPU 빌드(--no-default-features)면 CPU
     let device = logis_app::utils::new_gpu_device(0).unwrap_or(candle_core::Device::Cpu);
-    let rows: Vec<Vec<f32>> = if which == "siglip2" {
-        let dir = crate::common::models_dir().join("siglip2-so400m-patch16-naflex");
-        let dtype = logis_app::models::siglip2::quant::dtype_for(&device);
-        let config = Siglip2Config::from_json(&dir.join("config.json")).expect("config.json");
-        let model = Siglip2Model::load_text_only(&dir, &config, &device, dtype).expect("텍스트 타워");
-        encode_phrase_rows(&model, &texts, true).expect("인코딩")
+    let dir = crate::common::model_subdir(logis_schema::embed_space::EMBED_MODEL_DIR_NAME, "model.safetensors").expect("embeddinggemma-2");
+    let model = EmbeddingModel::new_with_device(&dir, &device).expect("embeddinggemma-2 로드");
+    let rows: Vec<Vec<f32>> = if which == "doc_vision" || which == "siglip2" {
+        let vis = DocVisionModel::from_embedder(model.embedder().clone(), &dir, device.clone()).expect("DocVision 로드");
+        encode_phrase_rows(&vis, &texts, true).expect("인코딩")
     } else {
-        let dir = crate::common::model_subdir("granite-embedding-97m-multilingual-r2", "model.safetensors").expect("granite");
-        let model = EmbeddingModel::new_with_device(&dir, &device).expect("granite 로드");
         let mut out = Vec::with_capacity(texts.len());
         if std::env::var("LOGIS_SYNTH_EMBED_SINGLE").map_or(false, |v| v == "1") {
-            // 문장마다 embed() (배치 순전파를 거치지 않는 경로)
             for t in &texts {
                 out.push(model.embed(t).expect("임베딩"));
             }
@@ -947,18 +950,14 @@ fn embed_dump() {
     logis_app::utils::device_utils::rocm_exit_now_if_used(0);
 }
 
-/// SigLIP2 타워 대조 덤프 (CPU F32): premium-discount-vision 의 `tests/siglip2_dump.rs` 와 같은 입력으로 견줍니다.
-///   LOGIS_SYNTH_IMAGES=<이미지 폴더> LOGIS_SYNTH_TEXTS=<문장 JSON 배열> LOGIS_SYNTH_OUT=<출력 폴더>
-/// 이미지마다 `<이름>.rgb`(디코딩한 RGB8, 상대 쪽이 같은 픽셀로 시작하게) · `.dims`(w h) · `.logis.pix`(전처리 (3, H, W) f32) ·
-/// `.logis.grid`(rows cols) · `.logis.pooled`(풀링 벡터) · `.logis.dense`(패치 공유공간 행, rows·cols × D), 문장은
-/// `texts.logis.ids.json` · `texts.logis.f32`(정규화한 구 행). 벡터는 f32 little-endian.
+/// DocVision(Slot V) 타워 대조 덤프 (CPU F32): 이미지 · 구 행을 768d f32 little-endian 으로 씁니다.
 #[test]
-#[ignore = "SigLIP2 대조: LOGIS_SYNTH_IMAGES · LOGIS_SYNTH_TEXTS · LOGIS_SYNTH_OUT"]
-fn siglip2_dump() {
-    use candle_core::{DType, Device};
-    use logis_app::models::siglip2::preprocessor::preprocess_image;
-    use logis_app::models::siglip2::vision_encoder::encode_phrase_rows;
-    use logis_app::models::siglip2::{Siglip2Config, Siglip2Model};
+#[ignore = "DocVision 대조: LOGIS_SYNTH_IMAGES · LOGIS_SYNTH_TEXTS · LOGIS_SYNTH_OUT"]
+fn doc_vision_dump() {
+    use candle_core::Device;
+    use logis_app::models::doc_vision::vision_encoder::{encode_image, encode_phrase_rows};
+    use logis_app::models::doc_vision::DocVisionModel;
+    use logis_app::models::embedding::EmbeddingModel;
 
     let (Ok(img_dir), Ok(texts_path), Ok(out)) = (
         std::env::var("LOGIS_SYNTH_IMAGES"),
@@ -971,38 +970,29 @@ fn siglip2_dump() {
     let out = PathBuf::from(out);
     let f32_bytes = |rows: &[f32]| -> Vec<u8> { rows.iter().flat_map(|x| x.to_le_bytes()).collect() };
     let device = Device::Cpu;
-    let dir = crate::common::models_dir().join("siglip2-so400m-patch16-naflex");
-    let config = Siglip2Config::from_json(&dir.join("config.json")).expect("config.json");
+    let dir = crate::common::models_dir().join(logis_schema::embed_space::EMBED_MODEL_DIR_NAME);
+    let emb = EmbeddingModel::new_with_device(&dir, &device).expect("embeddinggemma-2");
+    let vm = DocVisionModel::from_embedder(emb.embedder().clone(), &dir, device).expect("DocVision");
 
     let texts: Vec<String> = serde_json::from_str(&std::fs::read_to_string(&texts_path).expect("문장 파일")).expect("JSON 배열");
-    let tm = Siglip2Model::load_text_only(&dir, &config, &device, DType::F32).expect("텍스트 타워");
-    let tok = tm.tokenizer.as_ref().expect("토크나이저");
-    let ids: Vec<Vec<u32>> = texts.iter().map(|t| tok.encode_one(t).expect("토큰").0).collect();
-    std::fs::write(out.join("texts.logis.ids.json"), serde_json::to_string(&ids).unwrap()).unwrap();
-    let rows = encode_phrase_rows(&tm, &texts, true).expect("구 인코딩");
+    let rows = encode_phrase_rows(&vm, &texts, true).expect("구 인코딩");
     std::fs::write(out.join("texts.logis.f32"), f32_bytes(&rows.concat())).unwrap();
-    drop(tm);
 
-    let vm = Siglip2Model::load_vision_only(&dir.join("model.safetensors"), &config, &device, DType::F32).expect("비전 타워");
-    let vision = vm.vision.as_ref().expect("비전");
     let mut names: Vec<PathBuf> = std::fs::read_dir(&img_dir).unwrap().filter_map(|e| e.ok().map(|e| e.path())).collect();
     names.sort();
     for path in names.iter().filter(|p| matches!(p.extension().and_then(|e| e.to_str()), Some("png" | "jpg" | "jpeg"))) {
         let stem = path.file_stem().unwrap().to_string_lossy().to_string();
-        let rgb = image::open(path).expect("이미지").to_rgb8();
-        let (w, h) = rgb.dimensions();
+        let img = image::open(path).expect("이미지");
+        let (w, h) = (img.width(), img.height());
+        let rgb = img.to_rgb8();
         std::fs::write(out.join(format!("{stem}.rgb")), rgb.as_raw()).unwrap();
         std::fs::write(out.join(format!("{stem}.dims")), format!("{w} {h}")).unwrap();
-        let pre = preprocess_image(&image::DynamicImage::ImageRgb8(rgb), &config, &device).expect("전처리");
-        let pix: Vec<f32> = pre.pixel_values.flatten_all().unwrap().to_vec1().unwrap();
-        std::fs::write(out.join(format!("{stem}.logis.pix")), f32_bytes(&pix)).unwrap();
-        std::fs::write(out.join(format!("{stem}.logis.grid")), format!("{} {}", pre.grid_rows, pre.grid_cols)).unwrap();
-        let f = vision.forward(&pre.pixel_values, pre.grid_rows, pre.grid_cols).expect("순전파");
-        let pooled: Vec<f32> = f.pooled.flatten_all().unwrap().to_vec1().unwrap();
-        let dense: Vec<f32> = f.patch_shared.flatten_all().unwrap().to_vec1().unwrap();
-        std::fs::write(out.join(format!("{stem}.logis.pooled")), f32_bytes(&pooled)).unwrap();
+        let grid = encode_image(&vm, &img).expect("순전파");
+        std::fs::write(out.join(format!("{stem}.logis.grid")), format!("{} {}", grid.grid_rows, grid.grid_cols)).unwrap();
+        std::fs::write(out.join(format!("{stem}.logis.pooled")), f32_bytes(&grid.pooled)).unwrap();
+        let dense: Vec<f32> = grid.patches.concat();
         std::fs::write(out.join(format!("{stem}.logis.dense")), f32_bytes(&dense)).unwrap();
-        println!("@@SIGLIP2 {stem}: {w}x{h} → grid {}x{}", pre.grid_rows, pre.grid_cols);
+        println!("@@DOC-VISION {stem}: {w}x{h} → grid {}x{}", grid.grid_rows, grid.grid_cols);
     }
 }
 

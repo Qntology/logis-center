@@ -118,13 +118,15 @@ pub fn default_model_trim_policy() -> BTreeMap<String, ModelTrimPolicyEntry> {
 }
 
 /// Canonicalize slot / folder / IPC names to policy JSON keys.
-/// Strict exact matching for `granite-4.0-h-350m` prevents ever blocking `granite-embedding-97m-multilingual-r2`.
+/// Strict exact matching for `granite-4.0-h-350m` and `embeddinggemma-300m` prevents ever blocking active engines.
 pub fn canonical_policy_key(raw: &str) -> Option<&'static str> {
     let s = raw.trim().to_ascii_lowercase();
     if s == "granite-4.0-h-350m" || s == "ibm-granite/granite-4.0-h-350m" {
         Some("granite-4.0-h-350m")
     } else if s == "embeddinggemma-300m" || s == "google/embeddinggemma-300m" {
         Some("embeddinggemma-300m")
+    } else if s == "embeddinggemma-2" || s == "google/embeddinggemma-2" || s == "embeddinggemma_2" {
+        Some("embeddinggemma-2")
     } else if s.contains("granite-embedding-97m") || s == "granite_embed_97m_r2" {
         Some("granite-embedding-97m-multilingual-r2")
     } else if s.contains("siglip2") {
@@ -188,12 +190,13 @@ mod tests {
     #[test]
     fn vocab_trim_reflection_policy_and_net_gain_gate() {
         let pol = default_model_trim_policy();
-        assert_eq!(pol.len(), 7);
+        assert_eq!(pol.len(), 8);
         assert_eq!(pol["Qwen3-0.6B"].policy, TrimModePolicy::StaticPlusRuntime);
         assert_eq!(pol["Qwen3.5-2B"].policy, TrimModePolicy::StaticPlusRuntime);
         assert_eq!(pol["Qwen3.5-4B"].policy, TrimModePolicy::StaticPlusRuntime);
-        assert_eq!(pol["granite-embedding-97m-multilingual-r2"].policy, TrimModePolicy::StaticOnly);
-        assert_eq!(pol["siglip2-so400m-patch16-naflex"].policy, TrimModePolicy::StaticOnly);
+        assert_eq!(pol["embeddinggemma-2"].policy, TrimModePolicy::StaticOnly);
+        assert_eq!(pol["granite-embedding-97m-multilingual-r2"].policy, TrimModePolicy::Retire);
+        assert_eq!(pol["siglip2-so400m-patch16-naflex"].policy, TrimModePolicy::Retire);
         assert_eq!(pol["embeddinggemma-300m"].policy, TrimModePolicy::Forbidden);
         assert_eq!(pol["granite-4.0-h-350m"].policy, TrimModePolicy::Retire);
 
@@ -218,10 +221,12 @@ mod tests {
         assert!(gate.all_pass());
         assert!(gate.format_log("Qwen3.5-4B").contains("[REFLECT-GATE]"));
 
-        // Exact policy key checks: granite-4.0-h-350m blocked, granite-embedding-97m NOT blocked
+        // Exact policy key checks: retired/forbidden blocked, active embeddinggemma-2 allowed
         assert!(is_retired_or_forbidden_model("granite-4.0-h-350m").is_some());
         assert!(is_retired_or_forbidden_model("embeddinggemma-300m").is_some());
-        assert!(is_retired_or_forbidden_model("granite-embedding-97m-multilingual-r2").is_none());
+        assert!(is_retired_or_forbidden_model("granite-embedding-97m-multilingual-r2").is_some());
+        assert!(is_retired_or_forbidden_model("siglip2-so400m-patch16-naflex").is_some());
+        assert!(is_retired_or_forbidden_model("embeddinggemma-2").is_none());
 
         // Track M policy budgets strictly < 16384 for single-language modes
         assert_eq!(policy_runtime_k(Some("Qwen3-0.6B"), 151936, Langs::of_doc_lang("en")), 10_240);
