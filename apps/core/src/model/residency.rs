@@ -94,6 +94,8 @@ pub struct CostBook {
     coexists: AtomicU64,
     /// 마지막 스왑 시각 (epoch ms). 왕복 진단용.
     last_swap_ms: AtomicU64,
+    /// 정적 NLP-NMS 가중치 실측 (MB)
+    nms_mb: AtomicU64,
 }
 
 static PROCESS_COSTS: CostBook = CostBook::new();
@@ -116,6 +118,7 @@ impl CostBook {
             swaps: AtomicU64::new(0),
             coexists: AtomicU64::new(0),
             last_swap_ms: AtomicU64::new(0),
+            nms_mb: AtomicU64::new(0),
         }
     }
 
@@ -142,6 +145,14 @@ impl CostBook {
 
     pub fn last_generation_mb(&self) -> u64 {
         self.gen_mb.load(Ordering::SeqCst)
+    }
+
+    pub fn nms_mb(&self) -> u64 {
+        self.nms_mb.load(Ordering::SeqCst)
+    }
+
+    pub fn record_nms_load(&self, mb: u64) {
+        self.nms_mb.store(mb, Ordering::SeqCst);
     }
 
     pub fn activation_headroom_mb(&self) -> u64 {
@@ -282,6 +293,11 @@ impl HoldGate {
         self.holders.load(Ordering::SeqCst) > 0
     }
 
+    /// Returns `true` when GPU generation transition hold is active so NLP-NMS stays on host SIMD.
+    pub fn prefer_host_simd_for_nms(&self) -> bool {
+        self.is_held()
+    }
+
     /// 가드가 모두 풀릴 때까지 기다립니다. 풀렸으면 true, `limit` 에 닿았으면 false.
     pub async fn wait_released(&self, limit: Duration) -> bool {
         let deadline = tokio::time::Instant::now() + limit;
@@ -335,5 +351,25 @@ impl<T> std::ops::Deref for SlotLease<T> {
     fn deref(&self) -> &T {
         // `new` 가 빈 슬롯을 거르고, 가드를 쥔 동안에는 아무도 슬롯을 비울 수 없습니다.
         self.0.as_ref().expect("SlotLease 는 찬 슬롯에서만 만들어집니다")
+    }
+}
+
+#[cfg(test)]
+mod nms_residency_tests {
+    use super::*;
+
+    #[test]
+    fn costbook_nms_mb_and_holdgate_prefer_host_simd() {
+        let cb = CostBook::new();
+        assert_eq!(cb.nms_mb(), 0);
+        cb.record_nms_load(14);
+        assert_eq!(cb.nms_mb(), 14);
+
+        let gate = Arc::new(HoldGate::default());
+        assert!(!gate.prefer_host_simd_for_nms());
+        let guard = gate.hold();
+        assert!(gate.prefer_host_simd_for_nms());
+        drop(guard);
+        assert!(!gate.prefer_host_simd_for_nms());
     }
 }
