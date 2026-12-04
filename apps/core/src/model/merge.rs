@@ -1095,6 +1095,8 @@ pub struct PurgeView {
     pub dropped: Vec<String>,
     /// (필드, 끈 구 수, 뱅크 구 수) — 끈 구가 있는 필드만
     pub per_field: Vec<(String, usize, usize)>,
+    /// 필드별 남긴 뱅크 내부 응집도 (`bank_internal_cohesion`)
+    pub cohesion: Vec<f32>,
 }
 
 impl PurgeView {
@@ -1214,6 +1216,14 @@ pub fn compute_purge_view(banks: &[(String, Vec<Vec<f32>>, Vec<f32>)]) -> PurgeV
         dropped_all.extend(dropped);
         kept_all.push(kept);
     }
+    let cohesion: Vec<f32> = banks
+        .iter()
+        .enumerate()
+        .map(|(fi, (_, b, _))| {
+            let kept_vecs: Vec<Vec<f32>> = kept_all[fi].iter().map(|&pi| b[pi].clone()).collect();
+            crate::utils::ai_utils::bank_internal_cohesion(&kept_vecs)
+        })
+        .collect();
     PurgeView {
         fields: banks.iter().map(|(f, _, _)| f.clone()).collect(),
         lens: banks.iter().map(|(_, b, _)| b.len()).collect(),
@@ -1222,6 +1232,7 @@ pub fn compute_purge_view(banks: &[(String, Vec<Vec<f32>>, Vec<f32>)]) -> PurgeV
         zero,
         dropped: dropped_all,
         per_field,
+        cohesion,
     }
 }
 
@@ -1317,13 +1328,13 @@ fn purge_view(banks: &[(String, Vec<Vec<f32>>, Vec<f32>)]) -> std::sync::Arc<Pur
     view
 }
 
-/// 라벨 × 정화본 채점: (풀, 필드별 (이름, 최댓값, 살아 있는 구 수)).
+/// 라벨 × 정화본 채점: (풀, 필드별 (인덱스, 이름, 최댓값, 살아 있는 구 수)).
 /// 예전 루프(`cosine_similarity(label, e) * w`, 필드 순 · 남긴 구 순)와 같은 값 · 같은 순서입니다.
 fn label_pool(
     label_emb: &[f32],
     banks: &[(String, Vec<Vec<f32>>, Vec<f32>)],
     view: &PurgeView,
-) -> (Vec<f32>, Vec<(String, f32, usize)>) {
+) -> (Vec<f32>, Vec<(usize, String, f32, usize)>) {
     use crate::utils::ai_utils::{cosine_with_norms, l2_norm_exact, PAR_MIN_ROWS};
     let qn = l2_norm_exact(label_emb);
     let rows: Vec<(usize, usize)> = view
@@ -1341,7 +1352,7 @@ fn label_pool(
     };
 
     let mut pool: Vec<f32> = Vec::with_capacity(rows.len());
-    let mut per: Vec<(String, f32, usize)> = Vec::new();
+    let mut per: Vec<(usize, String, f32, usize)> = Vec::new();
     let mut r = 0usize;
     for (fi, (f, _, w)) in banks.iter().enumerate() {
         let mut mx = f32::MIN;
@@ -1354,7 +1365,7 @@ fn label_pool(
             r += 1;
         }
         if live > 0 {
-            per.push((f.clone(), mx, live));
+            per.push((fi, f.clone(), mx, live));
         }
     }
     (pool, per)
@@ -1416,7 +1427,46 @@ pub fn label_axis_scores_with_view(
     let sd = (pool.iter().map(|s| (s - mean) * (s - mean)).sum::<f32>() / n).sqrt().max(1e-6);
     let mut scored: Vec<(String, f32)> = per
         .into_iter()
-        .map(|(f, mx, cnt)| (f, (mx - mean) / sd - crate::utils::ai_utils::gumbel_expected_z(cnt)))
+        .map(|(_, f, mx, cnt)| (f, (mx - mean) / sd - crate::utils::ai_utils::gumbel_expected_z(cnt)))
+        .collect();
+    scored.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
+    scored
+}
+
+/// Cohesion-adjusted variant of [`label_axis_scores`] using `view.cohesion[fi]` (`gumbel_expected_max_keff`).
+pub fn label_axis_scores_keff(
+    label_emb: &[f32],
+    banks: &[(String, Vec<Vec<f32>>, Vec<f32>)],
+) -> Vec<(String, f32)> {
+    if label_emb.is_empty() || banks.is_empty() {
+        return Vec::new();
+    }
+    let view = purge_view(banks);
+    label_axis_scores_with_view_keff(label_emb, banks, &view)
+}
+
+/// Cohesion-adjusted scoring body over a precomputed [`PurgeView`].
+pub fn label_axis_scores_with_view_keff(
+    label_emb: &[f32],
+    banks: &[(String, Vec<Vec<f32>>, Vec<f32>)],
+    view: &PurgeView,
+) -> Vec<(String, f32)> {
+    if label_emb.is_empty() || banks.is_empty() || !view.matches(banks) {
+        return Vec::new();
+    }
+    let (pool, per) = label_pool(label_emb, banks, view);
+    if per.len() < 2 || pool.len() < 2 {
+        return Vec::new();
+    }
+    let n = pool.len() as f32;
+    let mean = pool.iter().sum::<f32>() / n;
+    let sd = (pool.iter().map(|s| (s - mean) * (s - mean)).sum::<f32>() / n).sqrt().max(1e-6);
+    let mut scored: Vec<(String, f32)> = per
+        .into_iter()
+        .map(|(fi, f, mx, cnt)| {
+            let coh = view.cohesion.get(fi).copied().unwrap_or(0.0);
+            (f, (mx - mean) / sd - crate::utils::ai_utils::gumbel_expected_max_keff(cnt, coh))
+        })
         .collect();
     scored.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
     scored
@@ -1542,8 +1592,8 @@ pub fn recovery_label_gate_guarded(
     if per.len() < 2 || pool.len() < 2 {
         let own = per
             .iter()
-            .find(|(f, _, _)| f.as_str() == field)
-            .map(|(_, s, _)| *s)
+            .find(|(_, f, _, _)| f.as_str() == field)
+            .map(|(_, _, s, _)| *s)
             .unwrap_or(f32::MIN);
         let out = if own == f32::MIN { 0.0 } else { own };
         return (out > 0.0, out, 0.0, String::new());
@@ -1555,10 +1605,11 @@ pub fn recovery_label_gate_guarded(
         .max(1e-6);
     let mut scored: Vec<(String, f32)> = per
         .iter()
-        .map(|(f, mx, cnt)| {
+        .map(|(fi, f, mx, cnt)| {
+            let coh = view.cohesion.get(*fi).copied().unwrap_or(0.0);
             (
                 f.clone(),
-                (mx - mean) / sd - crate::utils::ai_utils::gumbel_expected_z(*cnt),
+                (mx - mean) / sd - crate::utils::ai_utils::gumbel_expected_max_keff(*cnt, coh),
             )
         })
         .collect();
@@ -3604,6 +3655,19 @@ mod purge_memo_tests {
         // 기억된 정화본으로 채점해도 직접 계산한 정화본과 같습니다.
         let label = near(&a[1].1[0], 0.3, 77);
         assert_eq!(label_axis_scores(&label, &a), label_axis_scores_with_view(&label, &a, &compute_purge_view(&a)));
+    }
+
+    #[test]
+    fn label_scores_keff_discounts_correlated_banks() {
+        let banks = mock_banks();
+        let view = compute_purge_view(&banks);
+        assert_eq!(view.cohesion.len(), banks.len());
+        let label = near(&banks[0].1[0], 0.2, 77);
+        let iid = label_axis_scores_with_view(&label, &banks, &view);
+        let keff = label_axis_scores_with_view_keff(&label, &banks, &view);
+        assert_eq!(iid[0].0, keff[0].0);
+        // Correlated kept bank entries receive a strictly smaller Gumbel penalty -> higher net z-score.
+        assert!(keff[0].1 > iid[0].1, "keff={} iid={}", keff[0].1, iid[0].1);
     }
 }
 

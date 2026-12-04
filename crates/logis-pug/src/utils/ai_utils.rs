@@ -967,6 +967,19 @@ pub fn gumbel_expected_z(n: usize) -> f32 {
     if n <= 1 { 0.0 } else { (2.0f32 * (n as f32).ln()).sqrt() }
 }
 
+/// Effective-count Gumbel expected maximum correcting for intra-bank correlation (`cohesion` in `[0, 0.95]`).
+pub fn gumbel_expected_max_keff(k: usize, bank_cohesion: f32) -> f32 {
+    if k <= 1 {
+        return 0.0;
+    }
+    let indep_frac = (1.0 - bank_cohesion.clamp(0.0, 0.95)).clamp(0.10, 1.0);
+    let k_eff = 1.0 + ((k - 1) as f32) * indep_frac;
+    if k_eff <= 1.0 + 1e-5 {
+        return 0.0;
+    }
+    ((2.0 * k_eff.ln()).sqrt() - 0.5772 / k_eff.max(2.0)).max(0.0)
+}
+
 pub fn gumbel_max_sd(n: usize) -> f32 {
     let z = gumbel_expected_z(n);
     if z <= 1e-6 { 0.0 } else { std::f32::consts::PI / 6.0f32.sqrt() / z }
@@ -1223,15 +1236,50 @@ pub fn bank_neutral_key_matrix<V: AsRef<Vec<f32>>>(
         1.0
     };
     // ── ⑤ 행 센터링 + 편견 상쇄 ──
-    //    🌟 [SINGLE QUERY GUARD] 질의가 1개뿐이면 행 센터링이 자기 자신을 소거해
-    //       전부 0 이 됩니다. 그 경우 원시 코사인 차를 그대로 씁니다.
+    //    🌟 [SINGLE QUERY GUARD] 질의가 1개뿐이면 열 방향 (col_mu, col_sd) 표준화로
+    //       다수 질의 분기(Zb - Zp)와 동일한 z-스케일을 유지합니다.
+    let mut col_mu = vec![0.0f32; n];
+    let mut col_sd = vec![0.08f32; n];
+    if single {
+        for i in 0..n {
+            let (mut s, mut c) = (0.0f32, 0usize);
+            for ki in 0..m {
+                if raw_b[ki][i] != f32::MIN {
+                    s += raw_b[ki][i];
+                    c += 1;
+                }
+            }
+            if c > 0 {
+                let mu = s / c as f32;
+                col_mu[i] = mu;
+                if c >= 2 {
+                    let var = (0..m)
+                        .filter(|&ki| raw_b[ki][i] != f32::MIN)
+                        .map(|ki| {
+                            let d = raw_b[ki][i] - mu;
+                            d * d
+                        })
+                        .sum::<f32>()
+                        / c as f32;
+                    col_sd[i] = var.sqrt().max(1e-3);
+                } else {
+                    col_sd[i] = 0.08;
+                }
+            }
+        }
+    }
     let mut net = vec![vec![f32::MIN; n]; m];
     for ki in 0..m {
         for i in 0..n {
             if raw_b[ki][i] == f32::MIN { continue; }
             if single {
-                let p = if raw_p[ki][i] == f32::MIN { 0.0 } else { raw_p[ki][i].max(0.0) };
-                net[ki][i] = raw_b[ki][i] - p;
+                let zb = (raw_b[ki][i] - col_mu[i]) / col_sd[i];
+                let zp = if raw_p[ki][i] == f32::MIN {
+                    0.0
+                } else {
+                    ((raw_p[ki][i] - col_mu[i]) / col_sd[i]).max(0.0)
+                };
+                net[ki][i] = zb - zp;
             } else {
                 let zb = (raw_b[ki][i] - mu_b[ki]) / sd;
                 let zp = if raw_p[ki][i] == f32::MIN {
@@ -8028,5 +8076,22 @@ mod label_surface_tests {
         let w_max = weighted_max_pool_sim_mrl256(&q, &mrl_bank, &[0.5, 2.0, 10.0]);
         assert!((w_max - 0.5).abs() < 1e-6, "zero row must stay skipped: {w_max}");
         assert_eq!(max_pool_sim_mrl256(&[0.0f32; MRL_256_DIM], &mrl_bank), 0.0);
+    }
+
+    #[test]
+    fn keff_and_single_query_z_scale_work() {
+        assert_eq!(gumbel_expected_max_keff(1, 0.5), 0.0);
+        assert!(gumbel_expected_max_keff(32, 0.9) < gumbel_expected_max_keff(32, 0.0));
+
+        let q = vec![vec![1.0f32, 0.0, 0.0]];
+        let bias = vec![
+            ("c".to_string(), "k1".to_string(), vec![1.0f32, 0.0, 0.0]),
+            ("c".to_string(), "k2".to_string(), vec![0.0f32, 1.0, 0.0]),
+        ];
+        let prej: Vec<(String, String, Vec<f32>)> = Vec::new();
+        let (keys, net, _) = bank_neutral_key_matrix(&q, &bias, &prej);
+        assert_eq!(keys.len(), 2);
+        // Column-centered z-scale keeps clear winner positive and runner-up negative.
+        assert!(net[0][0] > 0.5 && net[1][0] < -0.5, "net={net:?}");
     }
 }
