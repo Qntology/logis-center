@@ -72,12 +72,12 @@ premium-discount-relay = { git = "https://github.com/Qntology/premium-discount",
 premium-discount-distill = { git = "https://github.com/Qntology/premium-discount", rev = "8043b4d9b1d18d9c2aa7f47fff4fe4b246a8c478", features = ["candle"] }
 
 # louis-vision Tier 1 통합 비전 · 도메인 · 에이전트 코어 (LV_LIB_PIN_REV 고정, 무통신/무DB/무SAM).
-lv-kernels = { git = "https://github.com/Qntology/louis-vision", rev = "bb9383f94386110a890eb3ecf4d09b23e50bdc6c" }
-lv-sds = { git = "https://github.com/Qntology/louis-vision", rev = "bb9383f94386110a890eb3ecf4d09b23e50bdc6c" }
-lv-core = { git = "https://github.com/Qntology/louis-vision", rev = "bb9383f94386110a890eb3ecf4d09b23e50bdc6c" }
-lv-doc = { git = "https://github.com/Qntology/louis-vision", rev = "bb9383f94386110a890eb3ecf4d09b23e50bdc6c", default-features = false }
-lv-domain = { git = "https://github.com/Qntology/louis-vision", rev = "bb9383f94386110a890eb3ecf4d09b23e50bdc6c" }
-lv-agent = { git = "https://github.com/Qntology/louis-vision", rev = "bb9383f94386110a890eb3ecf4d09b23e50bdc6c" }
+lv-kernels = { git = "https://github.com/Qntology/louis-vision", rev = "a8f9b29e92ff67fba4736a786d3650e5eb8a154a" }
+lv-sds = { git = "https://github.com/Qntology/louis-vision", rev = "a8f9b29e92ff67fba4736a786d3650e5eb8a154a" }
+lv-core = { git = "https://github.com/Qntology/louis-vision", rev = "a8f9b29e92ff67fba4736a786d3650e5eb8a154a" }
+lv-doc = { git = "https://github.com/Qntology/louis-vision", rev = "a8f9b29e92ff67fba4736a786d3650e5eb8a154a", default-features = false }
+lv-domain = { git = "https://github.com/Qntology/louis-vision", rev = "a8f9b29e92ff67fba4736a786d3650e5eb8a154a" }
+lv-agent = { git = "https://github.com/Qntology/louis-vision", rev = "a8f9b29e92ff67fba4736a786d3650e5eb8a154a" }
 
 # candle-rocm-vulkan 포크: premium-discount (crates/ · app/) · raon-zena 와 같은 커밋으로 고정한다.
 # 예전에는 branch = "master" 를 따라가고 커밋은 Cargo.lock 이 정했다 (60ec257, ebaf93d 의 조상).
@@ -86,12 +86,12 @@ lv-agent = { git = "https://github.com/Qntology/louis-vision", rev = "bb9383f943
 # 원격에 아직 없는 로컬 포크(../candle-rocm-vulkan)로 빌드하려면 아래 git 4줄(candle-rocm 과 패치 3줄)을 path 줄로 바꾼다.
 # candle-rocm 은 crates/logis-llm(장치 수 · VRAM 조회)만 쓴다 (기능 rocm).
 # candle-rocm-vulkan PR 머지 전까지 포크 브랜치 커밋으로 고정 (머지 후 Qntology/candle-rocm-vulkan 동일 rev 로 전환).
-candle-rocm = { git = "https://github.com/Qntology/candle-rocm-vulkan", rev = "f73415d4d149d7949e8a6a94911af670e4e10f7f" }
+candle-rocm = { git = "https://github.com/Qntology/candle-rocm-vulkan", rev = "15275278fb45b73f38e32f9ea6c300cc45d64295" }
 
 [patch.crates-io]
-candle-core = { git = "https://github.com/Qntology/candle-rocm-vulkan", rev = "f73415d4d149d7949e8a6a94911af670e4e10f7f" }
-candle-nn = { git = "https://github.com/Qntology/candle-rocm-vulkan", rev = "f73415d4d149d7949e8a6a94911af670e4e10f7f" }
-candle-flash-attn = { git = "https://github.com/Qntology/candle-rocm-vulkan", rev = "f73415d4d149d7949e8a6a94911af670e4e10f7f" }
+candle-core = { git = "https://github.com/Qntology/candle-rocm-vulkan", rev = "15275278fb45b73f38e32f9ea6c300cc45d64295" }
+candle-nn = { git = "https://github.com/Qntology/candle-rocm-vulkan", rev = "15275278fb45b73f38e32f9ea6c300cc45d64295" }
+candle-flash-attn = { git = "https://github.com/Qntology/candle-rocm-vulkan", rev = "15275278fb45b73f38e32f9ea6c300cc45d64295" }
 
 # [patch."https://github.com/Qntology/premium-discount"]
 # premium-discount-identity = { path = "../premium-discount/crates/premium-discount-identity" }
