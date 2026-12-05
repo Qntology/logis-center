@@ -13,8 +13,8 @@
 export const TRADING_DOC_CODES = [
     // 계약 · 결제
     'PO', 'PI', 'SC', 'LC', 'LLC', 'CP', 'BE', 'TR', 'LG', 'EL',
-    // 선적 · 운송
-    'CI', 'PL', 'BL', 'HBL', 'SWB', 'AWB', 'SA', 'DO', 'AN',
+    // 선적 · 운송 (마스터/하우스 B/L · AWB 포함 58종 SSOT)
+    'CI', 'PL', 'BL', 'MBL', 'HBL', 'SWB', 'AWB', 'MAWB', 'HAWB', 'SA', 'DO', 'AN',
     'BC', 'BK', 'SR', 'FCR', 'POD', 'CM', 'FI', 'WR',
     // 통관 · 신고
     'ED', 'ID', 'CINV', 'CO', 'CCC', 'CNM', 'CSI',

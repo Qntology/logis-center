@@ -1350,6 +1350,8 @@ pub fn ground_trade_conditions<E: Fn(&str)>(structured: &mut Value, query: &str,
                     FieldFormat::Text | FieldFormat::Address => {
                         if q_lower.contains(&raw.trim().to_lowercase()) {
                             hinted.push((field.clone(), spec.clone()));
+                        } else if logis_search::trade_domain::deterministic_lexicon_grounds_value(query, field, &raw) {
+                            hinted.push((field.clone(), spec.clone()));
                         } else {
                             dropped.push(format!("{} = {}", field, raw));
                         }
@@ -1358,6 +1360,8 @@ pub fn ground_trade_conditions<E: Fn(&str)>(structured: &mut Value, query: &str,
                     _ => true,
                 }
             };
+            let keep = keep
+                || logis_search::trade_domain::deterministic_lexicon_grounds_value(query, field, &raw);
             if !keep {
                 dropped.push(format!("{} {} {}", field, spec.get("operator").and_then(|v| v.as_str()).unwrap_or(""), raw));
             }

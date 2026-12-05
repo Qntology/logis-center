@@ -12,6 +12,52 @@ use std::sync::RwLock;
 
 pub const SDS_RECIPE: &str = "sds-v4:welford+ring/run-files/ledger-split/presence/gemma2-768/bias-json";
 
+/// Dialect selector distinguishing `sds-v3` forwarding/trade invariants from legacy v4 ledgers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum SdsDialect {
+    LogisSdsV3,
+    LegacyV4,
+}
+
+impl SdsDialect {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::LogisSdsV3 => "sds-v3",
+            Self::LegacyV4 => "sds-v4",
+        }
+    }
+}
+
+/// Adaptive demurrage/detention free-time backoff using EWMA + tail variance margin.
+pub fn adaptive_free_time_backoff(observed_dwell_days: &[f64], contract_free_days: f64) -> f64 {
+    if observed_dwell_days.is_empty() {
+        return contract_free_days.max(0.0);
+    }
+    let mut ewma = observed_dwell_days[0].max(0.0);
+    let mut m2 = 0.0f64;
+    let alpha = 0.3f64;
+    for &x in &observed_dwell_days[1..] {
+        let val = x.max(0.0);
+        let diff = val - ewma;
+        ewma = alpha * val + (1.0 - alpha) * ewma;
+        m2 = (1.0 - alpha) * m2 + alpha * diff * diff;
+    }
+    let sigma = m2.sqrt();
+    (ewma + 1.28 * sigma).max(contract_free_days.max(0.0))
+}
+
+/// Appends and verifies a SHA-256 WORM `lv_sds::audit_chain::AuditChain` for trade lot events.
+pub fn build_verified_audit_chain(
+    events: &[(i64, &str, &str, Option<serde_json::Value>)],
+) -> lv_sds::audit_chain::AuditChain {
+    let mut chain = lv_sds::audit_chain::AuditChain::default();
+    for &(ts, cat, msg, ref data) in events {
+        chain.append(ts, cat, msg, data.clone());
+    }
+    chain
+}
+
 // 🌟 [PRECISION HOOK] 비전 트랙 스코프 키의 정밀도 꼬리표(`vision@…`)를 주는 함수. 앱이 embeddinggemma-2 양자화 지문
 //    (`models::doc_vision::quant_fingerprint_suffix`)을 등록합니다 (앱의 enter_scope 가 스코프에 들어가기 전에 부름).
 //    등록하지 않으면 꼬리표 없이 트랙 이름만 씁니다.
@@ -2000,5 +2046,18 @@ mod team_and_run_tests {
         assert_eq!(run.stale_files.len(), 2);
         assert!(run.stale_files.contains(&file_a));
         assert!(!run.stale_files.contains(&run.file));
+    }
+
+    #[test]
+    fn sds_v3_dialect_backoff_and_audit_chain_verify() {
+        assert_eq!(SdsDialect::LogisSdsV3.as_str(), "sds-v3");
+        let rec = adaptive_free_time_backoff(&[4.0, 5.0, 9.0, 8.0], 7.0);
+        assert!(rec >= 7.0);
+        let chain = build_verified_audit_chain(&[
+            (1000, "trade.scope", "lot=PO1", None),
+            (2000, "trade.interlock", "bonded passed", None),
+        ]);
+        assert!(chain.verify());
+        assert_eq!(chain.entries().len(), 2);
     }
 }

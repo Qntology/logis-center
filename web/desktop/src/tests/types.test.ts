@@ -64,9 +64,9 @@ describe("modeLabel", () => {
 });
 
 describe("type taxonomy invariants", () => {
-  it("TRADING_DOC_CODES holds 55 unique upper-case codes", () => {
-    expect(TRADING_DOC_CODES).toHaveLength(55);
-    expect(new Set(TRADING_DOC_CODES).size).toBe(55);
+  it("TRADING_DOC_CODES holds 58 unique upper-case codes", () => {
+    expect(TRADING_DOC_CODES).toHaveLength(58);
+    expect(new Set(TRADING_DOC_CODES).size).toBe(58);
     for (const code of TRADING_DOC_CODES) expect(code).toBe(code.toUpperCase());
   });
 
@@ -75,7 +75,7 @@ describe("type taxonomy invariants", () => {
       expect(TRADING_DOC_TYPE_SET.has(code)).toBe(true);
       expect(TRADING_DOC_TYPE_SET.has(code.toLowerCase())).toBe(true);
     }
-    expect(TRADING_DOC_TYPE_SET.size).toBe(55 * 2 + 4);
+    expect(TRADING_DOC_TYPE_SET.size).toBe(58 * 2 + 4);
   });
 
   it("TYPE_SETS (read side) agrees with modeOfType (write side)", () => {

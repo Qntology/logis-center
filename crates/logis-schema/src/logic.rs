@@ -220,10 +220,13 @@ pub fn related_trading(doc_type: &str) -> Vec<&'static str> {
         // 선적 · 운송
         "CI"      => vec!["PL", "CINV", "CSI", "CO", "ED", "ID", "FI", "SOA"],
         "PL"      => vec!["ED", "ID", "WC", "CM"],
-        "BL"      => vec!["HBL", "SWB", "PL", "DO", "AN", "BC", "CM", "FI", "LG", "TR", "CCC", "CDR"],
-        "HBL"     => vec!["FCR", "BC"],
+        "BL"      => vec!["MBL", "HBL", "SWB", "PL", "DO", "AN", "BC", "CM", "FI", "LG", "TR", "CCC", "CDR"],
+        "MBL"     => vec!["HBL", "BL", "SWB", "CM", "BC", "BK", "FI", "AN", "DO"],
+        "HBL"     => vec!["MBL", "FCR", "BC"],
         "SWB"     => vec!["DO", "AN", "CI", "PL"],
-        "AWB"     => vec!["PL", "DGD"],
+        "AWB"     => vec!["MAWB", "HAWB", "PL", "DGD"],
+        "MAWB"    => vec!["HAWB", "AWB", "CM", "BC", "BK", "FI", "AN", "DO", "DGD"],
+        "HAWB"    => vec!["MAWB", "AWB", "FCR", "BC", "PL", "DGD"],
         "BC"      => vec!["FI", "HBL", "BK"],
         "BK"      => vec!["BC", "FI", "BL"],
         "SR"      => vec!["BK", "BC"],
@@ -314,9 +317,12 @@ pub fn trade_reference_field_of(doc_type: &str) -> Option<&'static str> {
         "CSI" => "reference_consular_invoice",
         "PL" => "reference_packing",
         "BL" => "reference_bl",
+        "MBL" => "reference_master_bl",
         "HBL" => "reference_hbl",
         "SWB" => "reference_swb",
         "AWB" => "reference_awb",
+        "MAWB" => "reference_master_awb",
+        "HAWB" => "reference_hawb",
         "BC" | "BK" => "reference_booking",
         "SA" => "reference_shipping_advice",
         "DO" => "reference_do",
@@ -369,9 +375,12 @@ pub fn doc_type_to_code(doc_type: &str) -> String {
         "PROFORMA INVOICE" => "PI".to_string(),
         "PACKING LIST" => "PL".to_string(),
         "BILL OF LADING" => "BL".to_string(),
+        "MASTER BILL OF LADING" => "MBL".to_string(),
         "HOUSE BILL OF LADING" => "HBL".to_string(),
         "SEA WAYBILL" => "SWB".to_string(),
         "AIR WAYBILL" => "AWB".to_string(),
+        "MASTER AIR WAYBILL" => "MAWB".to_string(),
+        "HOUSE AIR WAYBILL" => "HAWB".to_string(),
         "SHIPPING ADVICE" => "SA".to_string(),
         "DELIVERY ORDER" => "DO".to_string(),
         "ARRIVAL NOTICE" => "AN".to_string(),
@@ -419,7 +428,7 @@ pub fn doc_type_to_code(doc_type: &str) -> String {
         "TAX INVOICE" => "TI".to_string(),
         // 코드가 이미 코드인 경우 대문자화하여 그대로 반환
         "CI" | "PI" | "SC" | "LC" | "LLC" | "CP" | "BE" | "TR" | "LG" | "EL"
-        | "PL" | "BL" | "HBL" | "SWB" | "AWB" | "SA" | "DO" | "AN"
+        | "PL" | "BL" | "MBL" | "HBL" | "SWB" | "AWB" | "MAWB" | "HAWB" | "SA" | "DO" | "AN"
         | "BC" | "BK" | "SR" | "FCR" | "POD" | "CM" | "FI" | "WR"
         | "ED" | "ID" | "CINV" | "CO" | "CCC" | "CNM" | "CSI"
         | "IC" | "WC" | "CA" | "COA" | "PHYTO" | "PC" | "HC" | "BEN_CERT" | "FC" | "CDR"
@@ -462,12 +471,12 @@ pub fn doc_type_to_code(doc_type: &str) -> String {
 /// 🌟 [ALL REFERENCE FIELDS] 무역 문서가 가질 수 있는 모든 참조 축 목록입니다.
 ///  STEP C 정규화(FLATTEN)와 검색 조건 화이트리스트가 같은 목록을 공유해야
 ///  저장(정방향)과 조회(역방향)가 같은 이름 공간에서 만납니다.
-pub const TRADE_REFERENCE_FIELDS: [&str; 53] = [
+pub const TRADE_REFERENCE_FIELDS: [&str; 55] = [
     "reference_po", "reference_proforma", "reference_contract", "reference_lc",
     "reference_local_lc", "reference_purchase_confirm",
     "reference_invoice", "reference_customs_invoice", "reference_consular_invoice",
-    "reference_packing", "reference_bl", "reference_hbl", "reference_swb",
-    "reference_awb", "reference_booking", "reference_shipping_advice",
+    "reference_packing", "reference_bl", "reference_master_bl", "reference_hbl", "reference_swb",
+    "reference_awb", "reference_master_awb", "reference_hawb", "reference_booking", "reference_shipping_advice",
     "reference_do", "reference_arrival_notice", "reference_fcr", "reference_pod",
     "reference_manifest", "reference_freight_invoice",
     "reference_export_decl", "reference_import_decl", "reference_origin",
@@ -488,9 +497,6 @@ pub const TRADE_REFERENCE_FIELDS: [&str; 53] = [
     //    이 배열과 그 함수의 반환값 집합은 반드시 같아야 합니다.
     //    (한쪽만 늘리면 저장은 되는데 조회 조건에는 안 잡히는 비대칭이 생깁니다)
     "reference_sr", "reference_warehouse_receipt", "reference_bill_of_exchange",
-    // 🌟 [MASTER B/L] House → Master 방향은 reference_bl 로는 표현할 수 없습니다.
-    //    HBL 문서가 자기 상위 M B/L 을 가리킬 때 쓰는 전용 축입니다.
-    "reference_master_bl",
     // 🌟 [GENERIC] bias.json 의 trade_schema.base.header 에 reference_number 가
     //    이미 존재하는데 이 배열에 없어 조건 순회에서 빠져 있었습니다.
     "reference_number",
@@ -1570,10 +1576,18 @@ pub fn trade_condition_fields(category: &str) -> Vec<(&'static str, &'static str
              "package count, number of packages, cartons, CTNS, PKGS, pallets, PLT"),
             ("weight_gross",     "Gross weight",
              "gross weight, G.W., total gross weight, KGS"),
+            ("weight_vgm",       "Verified gross mass (SOLAS VGM)",
+             "verified gross mass, VGM, SOLAS VGM, certified gross mass"),
             ("weight_net",       "Net weight",
              "net weight, N.W., total net weight"),
+            ("container_tare_weight", "Container tare weight",
+             "container tare weight, tare weight, empty container weight"),
             ("volume",           "Volume in CBM",
              "volume, measurement, CBM, cubic meter, M3"),
+            ("chargeable_weight", "Chargeable weight (air freight)",
+             "chargeable weight, CW, volumetric weight"),
+            ("revenue_ton",      "Revenue ton / Freight ton (LCL)",
+             "revenue ton, freight ton, RT, W/M"),
             ("hs_code",          "HS Code or tariff number",
              "HS code, tariff number, harmonized code, HTS, 8543.70"),
             ("marks_numbers",    "Shipping marks and numbers",
@@ -1691,6 +1705,8 @@ pub fn trade_reference_anchor(field: &str) -> &'static str {
         "reference_hbl"               => "referenced house bill of lading number, HBL-55432219-01",
         "reference_swb"               => "referenced sea waybill number, SWB-55432219",
         "reference_awb"               => "referenced air waybill number, AWB-180-99281014",
+        "reference_master_awb"        => "referenced master air waybill number, master AWB, MAWB no, airline AWB covering this house AWB, MAWB-180-99281014",
+        "reference_hawb"              => "referenced house air waybill number, house AWB, HAWB no, forwarder air waybill, HAWB-55432219-01",
         "reference_booking"           => "referenced booking number, against booking, BK-2026-0822",
         "reference_shipping_advice"   => "referenced shipping advice number",
         "reference_do"                => "referenced delivery order number, DO-SFO-20260911",
@@ -1773,8 +1789,8 @@ pub fn trade_default_operator(field: &str) -> &'static str {
         //     이 기본값이 그 판정을 덮어쓰지 않습니다.
         "amount" | "amount_subtotal" | "amount_tax"
         | "freight_amount" | "insurance_amount" | "local_charges"
-        | "package_count" | "weight_gross" | "weight_net" | "volume"
-        | "chargeable_weight" | "exchange_rate"
+        | "package_count" | "weight_gross" | "weight_vgm" | "verified_gross_mass" | "weight_net" | "container_tare_weight" | "volume"
+        | "chargeable_weight" | "revenue_ton" | "exchange_rate"
         | "duty_rate" | "duty_amount" | "dutiable_value"
         | "insured_amount" | "premium" | "claim_amount"
         | "debit" | "credit" | "balance" | "charge_amount"
@@ -1811,7 +1827,7 @@ pub fn trade_default_operator(field: &str) -> &'static str {
 ///   서로를 희석해 Depth 1 판정이 흔들립니다.
 pub const TRADE_GROUPS: [(&str, &str); 7] = [
     ("contract",  "purchase order, proforma invoice, sales contract, letter of credit, documentary credit, local letter of credit, purchase confirmation, bill of exchange, trust receipt, letter of guarantee, payment terms, contract number, buyer seller agreement, tenor at sight, usance, drawer drawee payee, issuing bank, advising bank, beneficiary, applicant, order confirmation, quotation, export license"),
-    ("shipping",  "commercial invoice, packing list, bill of lading, ocean bill of lading, house bill of lading, sea waybill, air waybill, shipping request, booking confirmation, shipping advice, delivery order, arrival notice, proof of delivery, warehouse receipt, forwarder certificate of receipt, cargo manifest, freight invoice, vessel voyage number, flight number, port of loading, port of discharge, place of receipt, place of delivery, container number, seal number, notify party, freight prepaid, freight collect, shipper and consignee, gross weight net weight measurement, carton quantity, marks and numbers, incoterms fob cif exw"),
+    ("shipping",  "commercial invoice, packing list, bill of lading, ocean bill of lading, master bill of lading, house bill of lading, sea waybill, air waybill, master air waybill, house air waybill, shipping request, booking confirmation, shipping advice, delivery order, arrival notice, proof of delivery, warehouse receipt, forwarder certificate of receipt, cargo manifest, freight invoice, vessel voyage number, flight number, port of loading, port of discharge, place of receipt, place of delivery, container number, seal number, notify party, freight prepaid, freight collect, shipper and consignee, gross weight net weight measurement, carton quantity, marks and numbers, incoterms fob cif exw"),
     ("customs",   "export declaration, import declaration, customs invoice, consular invoice, certificate of origin, non manipulation certificate, customs clearance certificate, hs code, tariff classification, customs clearance, declaration number, customs value, duty and tax, chamber of commerce, country of origin, consular visa, legalization"),
     ("inspection","inspection certificate, weight certificate, certificate of analysis, phytosanitary certificate, fumigation certificate, health certificate, beneficiary certificate, cargo damage survey report, we hereby certify, test result, specification value, fumigation treatment, laboratory report, fit for human consumption, plant health, verified gross mass, surveyor findings"),
     ("legal",     "dangerous goods declaration, material safety data sheet, power of attorney, business license, insurance policy, insurance claim form, un number, proper shipping name, packing group, hazard class, policy number, insured amount, premium, coverage all risks, attorney in fact, business registration number, claim amount, cause of loss"),
@@ -1821,7 +1837,7 @@ pub const TRADE_GROUPS: [(&str, &str); 7] = [
 
 pub const TRADE_GROUP_CODES: [(&str, &[&str]); 7] = [
     ("contract",   &["PO", "PI", "SC", "LC", "LLC", "CP", "BE", "TR", "LG", "EL"]),
-    ("shipping",   &["CI", "PL", "BL", "HBL", "SWB", "AWB", "SA", "DO", "AN",
+    ("shipping",   &["CI", "PL", "BL", "MBL", "HBL", "SWB", "AWB", "MAWB", "HAWB", "SA", "DO", "AN",
                      "BC", "BK", "SR", "FCR", "POD", "CM", "FI", "WR"]),
     ("customs",    &["ED", "ID", "CINV", "CO", "CCC", "CNM", "CSI"]),
     ("inspection", &["IC", "WC", "CA", "COA", "PHYTO", "PC", "HC",
@@ -2156,11 +2172,11 @@ pub const TRADE_DOC_TITLES_ML_FULL: &[(&str, &str)] = &[
     ("Packing List", "Packliste, Lista de empaque, Liste de colisage, 梱包明細書, パッキングリスト, Lista de embalagem, Romaneio, قائمة التعبئة, Balicí list, Lista di imballaggio, 포장명세서, Paklijst, 装箱单"),
     ("Bill of Lading", "Konnossement, Conocimiento de embarque, Connaissement, 船荷証券, Conhecimento de embarque, بوليصة الشحن, Konosament, Polizza di carico, 선하증권, Cognossement, 提单"),
     ("House Bill of Lading", "House-Konnossement, Conocimiento de embarque house, Connaissement house, ハウス船荷証券, Conhecimento de embarque house, بوليصة شحن فرعية, House konosament, Polizza di carico house, 하우스 선하증권, House cognossement, 货代提单"),
-    ("Bill of Lading", "Master-Konnossement, Conocimiento de embarque master, Connaissement master, マスター船荷証券, Conhecimento de embarque master, بوليصة الشحن الرئيسية, Master konosament, Polizza di carico master, 마스터 선하증권, Master cognossement, 船东提单"),
+    ("Master Bill of Lading", "Master-Konnossement, Conocimiento de embarque master, Connaissement master, マスター船荷証券, Conhecimento de embarque master, بوليصة الشحن الرئيسية, Master konosament, Polizza di carico master, 마스터 선하증권, Master cognossement, 船东提单"),
     ("Sea Waybill", "Seefrachtbrief, Carta de porte marítimo, Lettre de transport maritime, 海上運送状, بيان الشحن البحري, Námořní nákladní list, Lettera di vettura marittima, 해상화물운송장, Zeevrachtbrief, 海运单"),
     ("Air Waybill", "Luftfrachtbrief, Guía aérea, Conocimiento aéreo, Lettre de transport aérien, 航空運送状, エアウェイビル, Conhecimento aéreo, بوليصة الشحن الجوي, Letecký nákladní list, Lettera di vettura aerea, 항공화물운송장, Luchtvrachtbrief, 航空运单"),
-    ("Air Waybill", "House-Luftfrachtbrief, Guía aérea house, Lettre de transport aérien house, ハウスエアウェイビル, Conhecimento aéreo house, بوليصة شحن جوي فرعية, House letecký nákladní list, Lettera di vettura aerea house, 하우스 항공화물운송장, House luchtvrachtbrief, 货代航空运单"),
-    ("Air Waybill", "Master-Luftfrachtbrief, Guía aérea master, Lettre de transport aérien master, マスターエアウェイビル, Conhecimento aéreo master, بوليصة الشحن الجوي الرئيسية, Master letecký nákladní list, Lettera di vettura aerea master, 마스터 항공화물운송장, Master luchtvrachtbrief, 主航空运单"),
+    ("House Air Waybill", "House-Luftfrachtbrief, Guía aérea house, Lettre de transport aérien house, ハウスエアウェイビル, Conhecimento aéreo house, بوليصة شحن جوي فرعية, House letecký nákladní list, Lettera di vettura aerea house, 하우스 항공화물운송장, House luchtvrachtbrief, 货代航空运单"),
+    ("Master Air Waybill", "Master-Luftfrachtbrief, Guía aérea master, Lettre de transport aérien master, マスターエアウェイビル, Conhecimento aéreo master, بوليصة الشحن الجوي الرئيسية, Master letecký nákladní list, Lettera di vettura aerea master, 마스터 항공화물운송장, Master luchtvrachtbrief, 主航空运单"),
     ("Certificate of Origin", "Ursprungszeugnis, Certificado de origen, Certificat d'origine, 原産地証明書, Certificado de origem, شهادة المنشأ, Osvědčení o původu, Certificato di origine, 원산지증명서, Certificaat van oorsprong, 原产地证书"),
     ("Letter of Credit", "Akkreditiv, Carta de crédito, Lettre de crédit, Crédit documentaire, 信用状, خطاب اعتماد, Akreditiv, Lettera di credito, 신용장, Documentair krediet, 信用证"),
     ("Import Declaration", "Einfuhranmeldung, Declaración de importación, Déclaration d'importation, 輸入申告書, Declaração de importação, إقرار الاستيراد, Dovozní prohlášení, Dichiarazione di importazione, 수입신고서, Invoeraangifte, 进口报关单"),
@@ -2296,7 +2312,10 @@ pub fn trade_code_anchor(code: &str) -> &'static str {
         "CI"       => "commercial invoice, seller bills buyer, unit price, total amount, incoterms, invoice number",
         "PL"       => "packing list, carton details, gross weight, net weight, measurement, marks and numbers",
         "BL"       => "bill of lading, ocean carrier document, shipper consignee notify party, vessel voyage, port of loading, port of discharge, freight prepaid collect",
+        "MBL"      => "master bill of lading, MBL, ocean carrier master B/L, feeder mother vessel, consolidated container manifest, feeder agent",
         "AWB"      => "air waybill, airline document, flight number, airport of departure, airport of destination, chargeable weight",
+        "MAWB"     => "master air waybill, MAWB, airline master air waybill, IATA prefix, consolidator shipper, house AWB manifest",
+        "HAWB"     => "house air waybill, HAWB, forwarder air waybill, consolidated under MAWB, house shipper consignee",
         "SA"       => "shipping advice, shipment notification to buyer, dispatch details",
         "DO"       => "delivery order, release cargo to consignee, pickup location, container release",
         "AN"       => "arrival notice, cargo arrival notification, local charges, free time, terminal",
@@ -2374,7 +2393,10 @@ pub fn trade_field_category(field: &str) -> &'static str {
     match field {
         // ── header ──
         "doc_type" | "doc_number" | "issue_date" | "expiry_date"
-            | "no" | "status" | "submission_date" => "header",
+            | "no" | "status" | "submission_date"
+            | "lot_ref" | "contract_ref" | "consol_ref"
+            | "amendment_seq" | "supersedes_doc" | "superseded_by"
+            | "switch_bl" => "header",
 
         // ── parties (스칼라 5축) ──
         //  🌟 [왜 배열로 바꾸지 않았는가]
@@ -2395,7 +2417,9 @@ pub fn trade_field_category(field: &str) -> &'static str {
         //     role 을 원소 필드로 두면 한 영역에서 여러 역할을 순서대로 읽어내고,
         //     우리가 예상하지 못한 역할까지 스키마 변경 없이 수용합니다.
         "party_role" | "party_name" | "party_address"
-            | "party_contact" | "signatory_name" => "other_parties",
+            | "party_contact" | "signatory_name"
+            | "forwarder_name" | "forwarder_address" | "carrier_name" | "nvocc_name"
+            | "issuing_bank" | "advising_bank" | "negotiating_bank" => "other_parties",
 
         // ── logistics ──
         //  🌟 place_receipt / place_delivery 를 되살렸습니다.
@@ -2442,9 +2466,9 @@ pub fn trade_field_category(field: &str) -> &'static str {
         //     구버전이 이 둘을 cargo 로 보내는 바람에 containers 카테고리에
         //     배정되는 필드가 0개가 되어, 히트맵이 아예 생성되지 않았습니다.
         //     (실측 로그가 8개가 아니라 7개 카테고리만 출력한 직접 원인)
-        "package_count" | "package_unit" | "weight_gross" | "weight_net"
-            | "volume" | "marks_numbers" | "chargeable_weight"
-            | "container_tare_weight" => "cargo",
+        "package_count" | "package_unit" | "weight_gross" | "weight_vgm" | "verified_gross_mass"
+            | "weight_net" | "volume" | "marks_numbers" | "chargeable_weight"
+            | "container_tare_weight" | "revenue_ton" => "cargo",
 
         // ── items (배열) ──
         //  🌟 구버전은 hs_code 하나뿐이었습니다.
@@ -2590,9 +2614,12 @@ pub const TRADE_DOC_TITLES: &[(&str, &str)] = &[
     ("FI", "freight invoice"),
     ("PL", "packing list"),
     ("BL", "bill of lading"),
+    ("MBL", "master bill of lading"),
     ("HBL", "house bill of lading"),
     ("SWB", "sea waybill"),
     ("AWB", "air waybill"),
+    ("MAWB", "master air waybill"),
+    ("HAWB", "house air waybill"),
     ("SA", "shipping advice"),
     ("DO", "delivery order"),
     ("AN", "arrival notice"),

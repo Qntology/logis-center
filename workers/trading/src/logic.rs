@@ -16,7 +16,7 @@ pub const TRADING_HOST: &str = "trading.logis.center";
 /// 31
 pub const TRADING_MODE: &str = "shipping";
 
-/// 35~46: bias_schema.rs 의 TRADE_DOC_TYPES 55종
+/// 35~46: bias_schema.rs 의 TRADE_DOC_TYPES 58종
 pub const TRADE_DOC_TYPES: &[&str] = &[
     // 기존 27종
     "BL", "AWB", "CI", "PI", "PL", "PO", "SC", "LC", "CO",
@@ -26,7 +26,8 @@ pub const TRADE_DOC_TYPES: &[&str] = &[
     // overlay 18종
     "HBL", "FCR", "POD", "LG", "TR", "LLC", "TI", "CP", "CM",
     "CCC", "CNM", "PC", "COA", "FI", "CDR", "ICF", "SOA", "EL",
-    // 공용 사전 10종
+    // 공용 사전 10종 + 마스터/하우스 3종
+    "MBL", "MAWB", "HAWB",
     "BE", "SR", "BK", "WR", "CSI", "SWB", "IP", "DN", "CN", "FC",
 ];
 
@@ -39,10 +40,20 @@ fn trade_doc_type_map(t: &str) -> Option<&'static str> {
 /// 57~62: logic.rs 의 TRADE_HUB_TYPES 와 같은 순서
 pub const HUB_PRIORITY: &[(&str, &str)] = &[("PO", "reference_po"), ("CI", "reference_invoice"), ("BL", "reference_bl"), ("LC", "reference_lc")];
 
+/// lot-level transport & hub fields (MBL/MAWB/Booking/Container are excluded from lot merging)
+const LOT_HUB_EXTRAS: &[(&str, &str)] = &[
+    ("HBL", "reference_hbl"),
+    ("HAWB", "reference_hawb"),
+    ("SWB", "reference_swb"),
+    ("AWB", "reference_awb"),
+];
+
+const LOT_SELF_HUB_CODES: &[&str] = &["PO", "CI", "BL", "HBL", "SWB", "AWB", "HAWB", "LC"];
+
 /// 75~84: parsing.rs 의 TRADE_RELAY_FIELDS 와 같은 집합 · 같은 순서
 pub const TRADE_RELAY_FIELDS: &[(&str, &[&str])] = &[
     ("self", &["doc_number", "reference_number", "reference_invoice"]),
-    ("transport", &["reference_bl", "reference_master_bl", "bl_number", "awb_number", "airway_bill_number", "tracking_number"]),
+    ("transport", &["reference_bl", "reference_master_bl", "reference_hbl", "reference_awb", "reference_master_awb", "reference_hawb", "reference_swb", "bl_number", "awb_number", "airway_bill_number", "tracking_number"]),
     ("booking", &["reference_booking", "booking_number"]),
     ("order", &["reference_po", "po_number", "order_number"]),
     ("contract", &["reference_contract", "reference_sr", "contract_number"]),
@@ -314,40 +325,77 @@ fn norm(s: &str) -> String {
     normalize_identifier(&V::from(s))
 }
 
-/// 318~347: `resolveHubKey(docType, data, fallbackId)`
+fn is_placeholder_ref(s: &str) -> bool {
+    let up = to_upper(js_trim(s));
+    matches!(
+        up.as_str(),
+        "" | "N/A" | "NA" | "NULL" | "NONE" | "NIL" | "-" | "--" | "TBD" | "UNKNOWN"
+    ) || js_trim(s) == "없음"
+}
+
+fn clean_norm(s: &str) -> String {
+    if is_placeholder_ref(s) {
+        return String::new();
+    }
+    let n = norm(s);
+    if is_placeholder_ref(&n) {
+        String::new()
+    } else {
+        n
+    }
+}
+
+/// 318~347: `resolveHubKey(docType, data, fallbackId)` — strict lot-level isolation
+/// (no Step-3 fallback to Master B/L, MAWB, Booking, or Container so sibling house lots never merge).
 pub fn resolve_hub_key(doc_type: &V, data: &V, fallback_id: &V) -> String {
-    // ① 허브 참조 (PO → CI → BL → LC)
+    // ① 허브 / 로트 단위 참조 (PO → CI → BL/HBL/HAWB/SWB/AWB → LC)
     for (_, field) in HUB_PRIORITY {
-        let v = norm(&find_relay_value(data, field));
+        let v = clean_norm(&find_relay_value(data, field));
         if !v.is_empty() {
             return v;
         }
     }
-    // ② 자기 자신이 허브 타입이면 자기 doc_number
+    for (_, field) in LOT_HUB_EXTRAS {
+        let v = clean_norm(&find_relay_value(data, field));
+        if !v.is_empty() {
+            return v;
+        }
+    }
+    // ② 자기 자신이 허브/로트 단위 문서이면 자기 doc_number
     let code = to_upper(&str_or_empty_trim(doc_type));
-    let self_no = norm(&find_relay_value(data, "doc_number"));
-    for (hub, _) in HUB_PRIORITY {
-        if *hub == code && !self_no.is_empty() {
-            return self_no;
-        }
+    let self_no = clean_norm(&find_relay_value(data, "doc_number"));
+    if LOT_SELF_HUB_CODES.iter().any(|h| *h == code) && !self_no.is_empty() {
+        return self_no;
     }
-    // ③ 아무 참조라도 (doc_number 는 ②에서)
-    for (_role, fields) in TRADE_RELAY_FIELDS {
-        for f in fields.iter() {
-            if *f == "doc_number" {
-                continue;
-            }
-            let rv = norm(&find_relay_value(data, f));
-            if !rv.is_empty() {
-                return rv;
-            }
-        }
-    }
-    // ④ 자기 번호 → id
+    // ③ 자기 문서번호 → 고립 fallback id (MBL / Booking / Container 로 강제 병합 금지)
     if !self_no.is_empty() {
         return self_no;
     }
     normalize_identifier(fallback_id)
+}
+
+/// Resolves consolidation tier (`consol_key`) separately from lot key (`resolve_hub_key`).
+pub fn resolve_consol_key(doc_type: &V, data: &V) -> String {
+    for f in [
+        "reference_master_bl",
+        "reference_master_awb",
+        "reference_booking",
+        "booking_number",
+        "container_number",
+    ] {
+        let v = clean_norm(&find_relay_value(data, f));
+        if !v.is_empty() {
+            return v;
+        }
+    }
+    let code = to_upper(&str_or_empty_trim(doc_type));
+    if matches!(code.as_str(), "MBL" | "MAWB" | "BK" | "BC" | "CM") {
+        let self_no = clean_norm(&find_relay_value(data, "doc_number"));
+        if !self_no.is_empty() {
+            return self_no;
+        }
+    }
+    String::new()
 }
 
 /// 350~352: `tradingRef(team, cc, hubKey)` = hashId(team + cc + '#' + hubKey)

@@ -181,9 +181,10 @@ pub const TRADE_DOC_TYPES: &[&str] = &[
     "ICF",  // Insurance Claim Form
     "SOA",  // Statement of Account
     "EL",   // Export License
-    // ── 무역 공용 사전으로 처리 가능한 10종 ──
-    //    개념이 갈리지 않으므로(SWB 의 pol 과 BL 의 pol 은 같은 개념)
-    //    공용 노드를 그대로 쓰는 것이 정확도를 해치지 않습니다.
+    // ── 무역 공용 사전으로 처리 가능한 10종 + 마스터/하우스 3종 (58종 SSOT) ──
+    "MBL",  // Master Bill of Lading
+    "MAWB", // Master Air Waybill
+    "HAWB", // House Air Waybill
     "BE",   // Bill of Exchange
     "SR",   // Shipping Request
     "BK",   // Booking Confirmation
@@ -330,7 +331,15 @@ pub fn canonical_trade_triples(doc_type: &str) -> Vec<(String, String, String)> 
           number of pieces, total pieces, no. of pkgs, CTNS, PKGS"),
         ("weight_gross",
          "total gross weight, gross weight kg, G.W., cargo gross weight, \
-          verified gross mass, VGM, total weight, shipment total weight"),
+          total weight, shipment total weight"),
+        ("weight_vgm",
+         "verified gross mass, VGM, SOLAS VGM, certified gross weight"),
+        ("container_tare_weight",
+         "container tare weight, tare weight, empty container tare"),
+        ("chargeable_weight",
+         "chargeable weight, C.W., volumetric weight"),
+        ("revenue_ton",
+         "revenue ton, freight ton, RT, W/M"),
         ("weight_net",
          "total net weight, net weight kg, N.W., cargo net weight"),
         ("volume",
@@ -1121,9 +1130,10 @@ pub fn get_detail_schema_fields(page_type: &str, _href: &str, lang: &str) -> Vec
         | "SA" | "DO" | "AN" | "BC" | "ED" | "ID" | "CINV"
         | "IC" | "WC" | "CA" | "PHYTO" | "HC" | "BEN_CERT"
         | "DGD" | "MSDS" | "POA" | "BIZ_LIC" | "INS"
-        | "HBL" | "FCR" | "POD" | "LG" | "TR" | "LLC" | "TI" | "CP" | "CM"
+        | "HBL" | "MBL" | "FCR" | "POD" | "LG" | "TR" | "LLC" | "TI" | "CP" | "CM"
         | "CCC" | "CNM" | "PC" | "COA" | "FI" | "CDR" | "ICF" | "SOA" | "EL"
-        | "BE" | "SR" | "BK" | "WR" | "CSI" | "SWB" | "IP" | "DN" | "CN" | "FC" => {
+        | "BE" | "SR" | "BK" | "WR" | "CSI" | "SWB" | "IP" | "DN" | "CN" | "FC"
+        | "MAWB" | "HAWB" => {
             // ── 봉투/시스템 축 (trade_schema 에는 없지만 저장 파이프라인이 요구) ──
             add("id,link", "", "id link document", "");
             add("status", "String", "status state", "");

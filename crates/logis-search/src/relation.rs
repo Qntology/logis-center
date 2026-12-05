@@ -494,8 +494,12 @@ pub fn trade_target(query: &str, lang: &str) -> Option<Vec<String>> {
     let pick = if head_final { m.last() } else { m.first() };
     match pick {
         Some((_, codes)) => Some(codes.clone()),
-        // 서식 이름을 못 찾았어도 서식 번호가 있으면 그 번호에 걸린 서식 전체를 묻는 질의로 봅니다 (복수형이 불규칙한 아랍어 'بوالص الشحن' 등)
-        None if !query_id_tokens(query).is_empty() => Some(vec!["*".to_string()]),
+        // 서식 이름을 못 찾았어도 서식 번호나 결여 질의(E \ A)가 있으면 서식 전체로 진입합니다.
+        None if !query_id_tokens(query).is_empty()
+            || crate::trade_domain::parse_missing_doc_intent(query).is_some() =>
+        {
+            Some(vec!["*".to_string()])
+        }
         None => None,
     }
 }
