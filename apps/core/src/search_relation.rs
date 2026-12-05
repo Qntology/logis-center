@@ -32,9 +32,15 @@ pub async fn trade_relation_join(
         Err(_) => return rep,
     };
     let mut docs: Vec<(String, Value)> = Vec::new();
+    let wants_superseded = {
+        let ql = query.to_lowercase();
+        ql.contains("superseded") || ql.contains("이전 버전") || ql.contains("개정전") || ql.contains("amended")
+    };
     for r in rows.into_iter() {
         if let Ok(v) = serde_json::from_str::<Value>(&r.json_data).map(logis_schema::json_order::sorted) {
-            if !is_relay_placeholder(&v) {
+            if !is_relay_placeholder(&v)
+                && (wants_superseded || v.get("superseded_by").and_then(|x| x.as_str()).is_none())
+            {
                 docs.push((r.id, v));
             }
         }
@@ -64,6 +70,19 @@ pub async fn trade_relation_join(
                 referrers.entry((key, ix)).or_default().push(i);
             }
         }
+        let consol_query = target.iter().any(|t| matches!(t.as_str(), "MBL" | "MAWB" | "CM" | "BK" | "BC"));
+        let same_lot_or_unscoped = |a: &Value, b: &Value| -> bool {
+            if consol_query {
+                return true;
+            }
+            match (
+                a.get("lot_ref").and_then(|v| v.as_str()).filter(|s| !s.is_empty()),
+                b.get("lot_ref").and_then(|v| v.as_str()).filter(|s| !s.is_empty()),
+            ) {
+                (Some(la), Some(lb)) => la == lb,
+                _ => true,
+            }
+        };
         for (i, (_, d)) in docs.iter().enumerate() {
             let own = ["doc_number", "no"].iter().map(|k| normalize_entity_key(&text_of(d.get(*k)))).find(|k| id_set.contains(k.as_str()));
             if own.is_some() {
@@ -71,10 +90,13 @@ pub async fn trade_relation_join(
                 if wants(d) {
                     tiered.push((0, i));
                 }
-                // 정방향 rel_* · 역방향(이 서식을 rel_<코드> 로 가리키는 서식)
-                for (_, ix) in relay_edges(d) {
+                // 정방향 rel_* · 역방향(이 서식을 rel_<코드> 로 가리키는 서식) — 로트 스코프 방화벽 적용
+                for (rkey, ix) in relay_edges(d) {
+                    if !consol_query && matches!(rkey.as_str(), "rel_mbl" | "rel_mawb" | "rel_bk" | "rel_bc") {
+                        continue;
+                    }
                     for &j in by_index.get(&ix).into_iter().flatten() {
-                        if wants(&docs[j].1) {
+                        if wants(&docs[j].1) && same_lot_or_unscoped(d, &docs[j].1) {
                             tiered.push((1, j));
                         }
                     }
@@ -82,7 +104,7 @@ pub async fn trade_relation_join(
                 if let Some(ix) = d.get("index").and_then(|v| v.as_u64()).filter(|n| *n > 0 && *n <= u64::from(u32::MAX)) {
                     let key = format!("rel_{}", code_of(d).to_lowercase());
                     for &j in referrers.get(&(key, ix as u32)).into_iter().flatten() {
-                        if wants(&docs[j].1) {
+                        if wants(&docs[j].1) && same_lot_or_unscoped(d, &docs[j].1) {
                             tiered.push((1, j));
                         }
                     }
@@ -105,20 +127,37 @@ pub async fn trade_relation_join(
     //    ([`phonetic_value_hit`]). v2 질의 R7 일본어 · 중국어 · 아랍어는 이 고정점이 없어 MRR 0.33 · 0.20 · 0.13 이었습니다.
     let query_norm = norm_text(query);
     let pspans = phonetic_spans(query);
+    let polarity = logis_search::trade_domain::detect_geo_polarity(query);
+    let missing_intent = logis_search::trade_domain::parse_missing_doc_intent(query);
     let mut phonetic: HashMap<String, Option<(String, f32)>> = HashMap::new();
     let mut item_anchors = 0usize;
+    let mut geo_anchors = 0usize;
+    let mut missing_anchors = 0usize;
     for (i, (_, d)) in docs.iter().enumerate() {
-        let hit = ["pol", "pod", "sender_name", "recipient_name", "vessel"].iter().any(|k| {
+        let port_keys: &[&str] = match polarity {
+            logis_search::trade_domain::GeoPolarity::LoadingOrigin => &["pol", "pol_locode", "place_receipt"],
+            logis_search::trade_domain::GeoPolarity::DischargeDest => &["pod", "pod_locode", "place_delivery"],
+            logis_search::trade_domain::GeoPolarity::Unspecified => &["pol", "pod", "pol_locode", "pod_locode"],
+        };
+        let geo_hit = port_keys.iter().any(|k| {
             let v = text_of(d.get(*k));
-            let head = norm_text(v.split(',').next().unwrap_or(""));
-            if name_like(&head) && contains_value(&query_norm, &head) {
-                return true;
-            }
-            if pspans.is_empty() || head.is_empty() {
-                return false;
-            }
-            phonetic.entry(head.clone()).or_insert_with(|| phonetic_value_hit(&pspans, &head)).is_some()
+            !v.is_empty() && logis_search::trade_domain::geo_matches_port(query, &v)
         });
+        if geo_hit {
+            geo_anchors += 1;
+        }
+        let hit = geo_hit
+            || ["pol", "pod", "sender_name", "recipient_name", "vessel"].iter().any(|k| {
+                let v = text_of(d.get(*k));
+                let head = norm_text(v.split(',').next().unwrap_or(""));
+                if name_like(&head) && contains_value(&query_norm, &head) {
+                    return true;
+                }
+                if pspans.is_empty() || head.is_empty() {
+                    return false;
+                }
+                phonetic.entry(head.clone()).or_insert_with(|| phonetic_value_hit(&pspans, &head)).is_some()
+            });
         // 🌟 [ITEM ANCHOR] 품목 이름이 질의에 그대로 나오는 서식 ('세라믹 식칼 품목이 실린 선하증권'). 값 고정점이 항구 · 당사자 · 선박만 보아
         //    v2 질의 R6 한국어는 저장 품목 이름이 질의에 그대로 있는데도 고정점이 없었습니다 (MRR 0.17). 글자 일치만 씁니다 — 번역된
         //    품목 이름은 임베딩으로 판별되지 않았습니다 (탐침: 열 센터링을 해도 맞는 품목이 1위가 아님).
@@ -132,6 +171,48 @@ pub async fn trade_relation_join(
                 tiered.push((2, i));
             }
         }
+    }
+    if let Some(ref intent) = missing_intent {
+        let mut by_lot: HashMap<String, Vec<(usize, Value)>> = HashMap::new();
+        for (i, (id, d)) in docs.iter().enumerate() {
+            let dt = code_of(d);
+            let lot = logis_schema::trade_scope::resolve_lot_key(&dt, d, id);
+            if !lot.is_empty() {
+                by_lot.entry(lot).or_default().push((i, d.clone()));
+            }
+        }
+        for (lot, group) in by_lot {
+            let raw_vals: Vec<Value> = group.iter().map(|(_, v)| v.clone()).collect();
+            let mat = logis_schema::lot_materializer::materialize_trade_lot(&lot, &raw_vals);
+            let matched = if intent.missing_codes.is_empty() {
+                !mat.missing_docs.is_empty()
+            } else {
+                intent
+                    .missing_codes
+                    .iter()
+                    .any(|want| mat.missing_docs.iter().any(|m| m.eq_ignore_ascii_case(want)))
+            };
+            if matched {
+                missing_anchors += 1;
+                for (i, d) in group {
+                    if wants(&d) {
+                        tiered.push((1, i));
+                    }
+                }
+            }
+        }
+        if missing_anchors > 0 {
+            emit(&format!(
+                "[AI-SEARCH] 📋 [E\\A MISSING DOCS] 결여 의도 {:?} 에 해당하는 로트 {}건을 고정점으로 올립니다.",
+                intent.missing_codes, missing_anchors
+            ));
+        }
+    }
+    if geo_anchors > 0 {
+        emit(&format!(
+            "[AI-SEARCH] 🌍 [GEO LOCODE ANCHOR] UN/LOCODE · 극성({:?}) 일치 문서 {}건을 고정점으로 씁니다.",
+            polarity, geo_anchors
+        ));
     }
     if item_anchors > 0 {
         emit(&format!("[AI-SEARCH] 🧭 [ITEM ANCHOR] 질의에 그대로 나온 품목 이름을 가진 서식 {}건을 고정점으로 씁니다.", item_anchors));
@@ -311,9 +392,15 @@ pub async fn relation_join(
         Err(_) => return rep,
     };
     let mut docs: Vec<(String, Value)> = Vec::new();
+    let wants_superseded = {
+        let ql = query.to_lowercase();
+        ql.contains("superseded") || ql.contains("이전 버전") || ql.contains("개정전") || ql.contains("amended")
+    };
     for r in rows.into_iter() {
         if let Ok(v) = serde_json::from_str::<Value>(&r.json_data).map(logis_schema::json_order::sorted) {
-            if !is_relay_placeholder(&v) {
+            if !is_relay_placeholder(&v)
+                && (wants_superseded || v.get("superseded_by").and_then(|x| x.as_str()).is_none())
+            {
                 docs.push((r.id, v));
             }
         }

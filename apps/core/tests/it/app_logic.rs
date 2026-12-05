@@ -19,7 +19,7 @@ use logis_app::logic::{
     TRADE_REFERENCE_FIELDS,
 };
 
-/// TRADE_GROUP_CODES 에서 택배(TRACKING)를 뺀 무역 서식 코드 (55종)
+/// TRADE_GROUP_CODES 에서 택배(TRACKING)를 뺀 무역 서식 코드 (58종)
 fn trade_codes() -> Vec<&'static str> {
     let mut out: Vec<&'static str> = Vec::new();
     for (_, codes) in TRADE_GROUP_CODES.iter() {
@@ -66,9 +66,9 @@ fn status_parse_is_case_insensitive() -> anyhow::Result<()> {
 #[test]
 fn trade_code_tables_are_consistent() -> anyhow::Result<()> {
     let codes = trade_codes();
-    assert_eq!(codes.len(), 55);
+    assert_eq!(codes.len(), 58);
     let group_set: BTreeSet<&str> = codes.iter().copied().collect();
-    assert_eq!(group_set.len(), 55, "a code appears in two groups");
+    assert_eq!(group_set.len(), 58, "a code appears in two groups");
     let doc_types: BTreeSet<&str> = TRADE_DOC_TYPES.iter().copied().collect();
     assert_eq!(group_set, doc_types, "TRADE_GROUP_CODES vs bias_schema::TRADE_DOC_TYPES");
 
@@ -96,7 +96,7 @@ fn trade_code_tables_are_consistent() -> anyhow::Result<()> {
 
 #[test]
 fn trade_reference_fields_are_unique_and_anchored() -> anyhow::Result<()> {
-    assert_eq!(TRADE_REFERENCE_FIELDS.len(), 53);
+    assert_eq!(TRADE_REFERENCE_FIELDS.len(), 55);
     let set: BTreeSet<&str> = TRADE_REFERENCE_FIELDS.iter().copied().collect();
     assert_eq!(set.len(), TRADE_REFERENCE_FIELDS.len(), "duplicate reference field");
     for f in TRADE_REFERENCE_FIELDS.iter().copied() {
@@ -104,7 +104,7 @@ fn trade_reference_fields_are_unique_and_anchored() -> anyhow::Result<()> {
         assert_ne!(trade_reference_anchor(f), "referenced document number", "{f} has only the generic anchor");
     }
     let cond = trade_condition_fields("reference");
-    assert_eq!(cond.len(), 53);
+    assert_eq!(cond.len(), 55);
     for (f, desc, anchor) in cond.iter() {
         assert_eq!(*desc, "Referenced document number");
         assert_eq!(*anchor, trade_reference_anchor(f));

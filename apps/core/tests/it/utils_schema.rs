@@ -42,10 +42,10 @@ fn trade_doc_registry_and_type_predicates() {
         assert!(dict.get(key).is_some(), "bias.json missing '{key}'");
     }
 
-    // 55종, 중복 없음, 전부 overlay 를 가짐
-    assert_eq!(bias::TRADE_DOC_TYPES.len(), 55);
+    // 58종, 중복 없음, 전부 overlay 를 가짐
+    assert_eq!(bias::TRADE_DOC_TYPES.len(), 58);
     let uniq: std::collections::HashSet<&&str> = bias::TRADE_DOC_TYPES.iter().collect();
-    assert_eq!(uniq.len(), 55);
+    assert_eq!(uniq.len(), 58);
     for code in bias::TRADE_DOC_TYPES {
         assert!(dict["trade_schema"]["overlay"][*code].is_object(), "overlay missing for {code}");
     }
@@ -102,9 +102,9 @@ fn lang_code_of_handles_traditional_chinese_word_order() {
 #[test]
 fn trade_schema_triples_load_base_plus_overlay() {
     let ci = bias::trade_schema_triples("CI");
-    assert_eq!(ci.len(), 89);
-    assert_eq!(bias::trade_schema_triples("BL").len(), 82);
-    assert_eq!(bias::trade_schema_triples("ZZZ").len(), 81, "unknown code = base only");
+    assert_eq!(ci.len(), 94);
+    assert_eq!(bias::trade_schema_triples("BL").len(), 87);
+    assert_eq!(bias::trade_schema_triples("ZZZ").len(), 86, "unknown code = base only");
     assert_eq!(
         ci[0],
         (
@@ -126,7 +126,7 @@ fn trade_schema_triples_load_base_plus_overlay() {
     // 모든 서식이 문서 기본키(header.doc_number)를 가짐
     for code in bias::TRADE_DOC_TYPES {
         let t = bias::trade_schema_triples(code);
-        assert!(t.len() >= 81, "{code}");
+        assert!(t.len() >= 86, "{code}");
         assert!(t.iter().any(|(c, f, _)| c == "header" && f == "doc_number"), "{code}");
     }
 
@@ -148,8 +148,8 @@ fn lowercase_trade_codes_load_the_same_schema() {
 #[test]
 fn schema_field_counts_per_page_type() {
     let counts = [
-        ("CI", 91),
-        ("BL", 84),
+        ("CI", 96),
+        ("BL", 89),
         ("goods", 46),
         ("order", 22),
         ("tracking", 21),
@@ -495,10 +495,13 @@ fn resolve_trade_doc_identity_accepts_document_number_alias() {
 
 #[test]
 fn trade_hub_key_and_envelope() {
-    // ① 허브 참조 ② 자기 자신이 허브 ③ 아무 참조 ④ fallback id
+    // ① 허브/로트 참조 ② 자기 자신이 허브 ③ Step-3 범용 폴백 제거(콘솔/부킹으로 로트 병합 차단) ④ fallback id
     assert_eq!(parsing::resolve_trade_hub_key("CI", &json!({"reference_po": "PO-1001", "doc_number": "CI-1"}), "fb"), "PO1001");
     assert_eq!(parsing::resolve_trade_hub_key("PO", &json!({"doc_number": "PO-1001"}), "fb"), "PO1001");
-    assert_eq!(parsing::resolve_trade_hub_key("PL", &json!({"booking_number": "BK-5"}), "fb"), "BK5");
+    assert_eq!(parsing::resolve_trade_hub_key("PL", &json!({"booking_number": "BK-5"}), "id-123"), "ID123");
+    let scope = parsing::resolve_trade_scope_bundle("PL", &json!({"booking_number": "BK-5"}), "id-123");
+    assert_eq!(scope.lot_key, "ID123");
+    assert_eq!(scope.consol_key.as_deref(), Some("BK5"));
     assert_eq!(parsing::resolve_trade_hub_key("PL", &json!({"logistics": {"reference_bl": "BL-77001"}}), "fb"), "BL77001");
     assert_eq!(parsing::resolve_trade_hub_key("PL", &json!({}), "id-123"), "ID123");
 
@@ -511,7 +514,6 @@ fn trade_hub_key_and_envelope() {
 }
 
 #[test]
-#[ignore = "BUG(B8): resolve_trade_hub_key accepts placeholder hub references ('N/A' → hub 'NA'), merging unrelated documents"]
 fn resolve_trade_hub_key_skips_placeholder_references() {
     assert_eq!(
         parsing::resolve_trade_hub_key("CI", &json!({"reference_po": "N/A", "doc_number": "CI-9"}), "x"),

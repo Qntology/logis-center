@@ -6185,6 +6185,7 @@ dependencies = [
  "premium-discount-distill",
  "premium-discount-nlp",
  "premium-discount-quant",
+ "premium-discount-relay",
  "rand 0.8.8",
  "rand_chacha 0.3.1",
  "rayon",
@@ -6345,6 +6346,7 @@ version = "0.1.0"
 dependencies = [
  "chrono",
  "logis-schema",
+ "lv-sds",
  "once_cell",
  "premium-discount-sds",
  "serde",

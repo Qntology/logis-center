@@ -117,7 +117,11 @@ pub const RELAY_INDEX_KEYS: &[&str] = &["goods", "order", "tracking", "event"];
 
 pub fn is_relay_index_key(key: &str) -> bool {
     let k = key.trim().to_lowercase();
-    RELAY_INDEX_KEYS.iter().any(|x| *x == k)
+    k.starts_with("rel_")
+        || k.starts_with("rel_contract_")
+        || k.starts_with("rel_lot_")
+        || k.starts_with("rel_consol_")
+        || RELAY_INDEX_KEYS.iter().any(|x| *x == k)
 }
 
 pub fn relay_text_is_content(s: &str) -> bool {

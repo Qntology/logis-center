@@ -583,6 +583,8 @@
         "reference_invoice": "Referenced Commercial Invoice number printed on this document (e.g. CI-2026-08001) {String}",
         "reference_bl": "Referenced Bill of Lading number printed on this document (e.g. BL-55432219) {String}",
         "reference_master_bl": "Referenced Master Bill of Lading number covering this House B/L (e.g. MBL-55432219) {String}",
+        "reference_master_awb": "Referenced Master Air Waybill number covering this House AWB (e.g. MAWB-180-99281014) {String}",
+        "reference_hawb": "Referenced House Air Waybill number (e.g. HAWB-55432219-01) {String}",
         "reference_lc": "Referenced Letter of Credit number printed on this document (e.g. LC-88492011) {String}",
         "reference_booking": "Referenced Booking number printed on this document (e.g. BK-2026-0822) {String}",
         "reference_contract": "Referenced Sales Contract number (e.g. SC-2026-0802) {String}",
@@ -646,9 +648,12 @@
         "package_count": "Total number of packages (NOT money) {Number}",
         "package_unit": "Package unit (CTN, PLT, PKG) {String}",
         "weight_gross": "Total gross weight {Number}",
+        "weight_vgm": "Verified gross mass SOLAS VGM {Number}",
         "weight_net": "Total net weight {Number}",
+        "container_tare_weight": "Tare weight of the container {Number}",
         "volume": "Total volume in CBM {Number}",
         "chargeable_weight": "Chargeable weight for air freight {Number}",
+        "revenue_ton": "Revenue ton or freight ton for LCL sea freight {Number}",
         "marks_numbers": "Marks and numbers {String}"
       },
       "items": {
@@ -830,6 +835,15 @@
         }
       },
 
+      "MBL": {
+        "header": {
+          "doc_number": "The MASTER B/L NUMBER of this ocean carrier master bill of lading {String}"
+        },
+        "conditions": {
+          "freight_term": "Freight term as printed on this Master B/L {String}"
+        }
+      },
+
       "HBL": {
         "header": {
           "doc_number": "The HOUSE B/L NUMBER of this document {String}",
@@ -863,6 +877,31 @@
           "charge_description": "What this charge is for {String}",
           "charge_rate": "Rate applied to this charge {Number}",
           "charge_amount": "Amount of this charge {Number}"
+        }
+      },
+
+      "MAWB": {
+        "header": {
+          "doc_number": "The MASTER AIR WAYBILL NUMBER (IATA 3-digit prefix + 8 digits) of this document {String}"
+        },
+        "logistics": {
+          "airport_of_departure": "Airport of departure {String}",
+          "airport_of_destination": "Airport of destination {String}"
+        },
+        "cargo": {
+          "rate_class": "Rate class code {String}",
+          "number_of_pieces": "Number of pieces {Number}"
+        }
+      },
+
+      "HAWB": {
+        "header": {
+          "doc_number": "The HOUSE AIR WAYBILL NUMBER of this document {String}",
+          "reference_master_awb": "The Master Air Waybill number covering this House AWB {String}"
+        },
+        "logistics": {
+          "airport_of_departure": "Airport of departure {String}",
+          "airport_of_destination": "Airport of destination {String}"
         }
       },
 
@@ -1417,8 +1456,10 @@
       "incoterms": ["incoterms_code", "trade_terms", "price_terms"],
       "container_number": ["container_no", "cntr_no"],
       "seal_number": ["seal_no"],
-      "weight_gross": ["gross_weight", "total_gross_weight", "verified_gross_mass"],
+      "weight_gross": ["gross_weight", "total_gross_weight"],
+      "weight_vgm": ["verified_gross_mass", "vgm"],
       "weight_net": ["net_weight", "total_net_weight"],
+      "revenue_ton": ["freight_ton", "rt"],
       "volume": ["volume_measurement", "measurement", "cbm"],
       "package_count": ["number_of_packages", "total_packages", "number_of_pieces"],
       "sale_price": ["price", "selling_price", "final_price"],

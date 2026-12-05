@@ -10,3 +10,4 @@
 pub mod fusion;
 pub mod relation;
 pub mod sparse;
+pub mod trade_domain;

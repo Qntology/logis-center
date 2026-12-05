@@ -5298,7 +5298,35 @@ pub async fn process_trading_task(
         }
 
         normalize_trading_data(&mut extracted_data, &doc_lang);
-        emit_term("[TRADING STEP C] 🔢 [NORMALIZE] 수치/날짜/통화 축 정규화 완료 (팀 통계 집계 가능 상태)");
+        let track_a_report = crate::model::trade_verify::verify_and_enrich_extracted_trade_doc(
+            &doc_type,
+            &mut extracted_data,
+            "",
+        );
+        if !track_a_report.repaired_codes.is_empty() {
+            emit_term(&format!(
+                "  🔧 [PRE-G3 CODE REPAIR] {:?}",
+                track_a_report.repaired_codes
+            ));
+        }
+        if !track_a_report.rejected_codes.is_empty() {
+            emit_term(&format!(
+                "  🚫 [PRE-G3 CODE REJECTED] {:?}",
+                track_a_report.rejected_codes
+            ));
+        }
+        if !track_a_report.warnings.is_empty() {
+            emit_term(&format!(
+                "  ⚠️ [TRADE AUDIT PRE-CHECK] {:?}",
+                track_a_report.warnings
+            ));
+        }
+        emit_term(&format!(
+            "[TRADING STEP C] 🔢 [NORMALIZE + 3-TIER SCOPE] lot={} contract={:?} consol={:?}",
+            track_a_report.scope.lot_key,
+            track_a_report.scope.contract_key,
+            track_a_report.scope.consol_key
+        ));
 
         let natural_text = parsing::json_to_natural_language(&extracted_data);
         let masked_text = natural_text.clone();
@@ -5366,6 +5394,10 @@ pub async fn process_trading_task(
         &extracted_data,
         &hashed_item_id,
     );
+    let final_scope = crate::parsing::resolve_trade_scope_bundle(&doc_type, &extracted_data, &hashed_item_id);
+    if let Some(obj) = extracted_data.as_object_mut() {
+        obj.insert("lot_ref".to_string(), json!(final_scope.lot_key));
+    }
     emit_term(&format!(
         "  🧭 [TRADING ENVELOPE] cc='{}' | bcc='{}' | ref='{}' (거래 건 축)",
         cc_val, bcc, ref_val

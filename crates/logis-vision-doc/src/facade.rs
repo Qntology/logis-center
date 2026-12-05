@@ -214,6 +214,19 @@ pub fn check_trade_outbound_clean(text: &str, locked_facts: &[&str]) -> anyhow::
 }
 
 /// Repairs OCR confusion in an ISO 6346 container ID and verifies its Mod-11 check digit.
+pub fn repair_and_verify_code(
+    raw: &str,
+    scheme: logis_schema::trade_code::TradeCodeScheme,
+) -> logis_schema::trade_code::CodeRepairOutcome {
+    logis_schema::trade_code::repair_code_strict(raw, scheme)
+}
+
+pub fn verify_trade_lot_physical(
+    docs: &[serde_json::Value],
+) -> logis_schema::lot_materializer::PhysicalConservationReport {
+    logis_schema::lot_materializer::verify_physical_conservation(docs)
+}
+
 pub fn repair_and_verify_container(raw: &str) -> (String, bool) {
     let repaired = repair_code(raw, CodeScheme::Iso6346Container);
     let ok = verify_iso6346_check_digit(&repaired);
@@ -308,5 +321,9 @@ mod tests {
             repair_and_verify_container("MSCU1Z34S6?"),
             ("MSCU1234566".to_string(), true)
         );
+        assert!(matches!(
+            repair_and_verify_code("180-99281011", logis_schema::trade_code::TradeCodeScheme::IataMawb),
+            logis_schema::trade_code::CodeRepairOutcome::Clean(_)
+        ));
     }
 }

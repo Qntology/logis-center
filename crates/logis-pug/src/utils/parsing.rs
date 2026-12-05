@@ -1763,8 +1763,10 @@ pub static TRADE_RELAY_FIELDS: &[(&str, &[&str])] = &[
     // 이 문서 자신을 가리키는 번호. CI 의 INVOICE NUMBER 가 여기 옵니다.
     ("self",      &["doc_number", "reference_number", "reference_invoice"]),
     // 운송증권 번호. CI 에도 AWB / B/L 번호가 인쇄되므로 CI↔BL / CI↔AWB 가 여기서 성립합니다.
-    ("transport", &["reference_bl", "reference_master_bl", "bl_number",
-                    "awb_number", "airway_bill_number", "tracking_number"]),
+    ("transport", &["reference_bl", "reference_master_bl", "reference_hbl",
+                    "reference_awb", "reference_master_awb", "reference_hawb",
+                    "reference_swb", "bl_number", "awb_number",
+                    "airway_bill_number", "tracking_number"]),
     ("booking",   &["reference_booking", "booking_number"]),
     ("order",     &["reference_po", "po_number", "order_number"]),
     ("contract",  &["reference_contract", "reference_sr", "contract_number"]),
@@ -1855,20 +1857,35 @@ pub fn extract_trade_relay_keys_for(data: &Value, doc_lang: &str, doc_type: &str
         }
     }
     // 🌟 [v3] reference_po도 역할로 추가합니다.
-    for ref_field in ["reference_po", "reference_lc", "reference_bl", "reference_booking", "reference_contract"] {
+    for ref_field in [
+        "reference_po",
+        "reference_lc",
+        "reference_bl",
+        "reference_hbl",
+        "reference_awb",
+        "reference_hawb",
+        "reference_swb",
+        "reference_master_bl",
+        "reference_master_awb",
+        "reference_booking",
+        "reference_contract",
+    ] {
         let raw = match find_relay_value(data, ref_field) { Some(r) => r, None => continue };
         if is_printed_label_echo(&raw, doc_lang) { continue; }
         if !crate::utils::hash::is_valid_relay_key(&raw) { continue; }
         let normalized = crate::utils::hash::normalize_identifier(&raw);
         let index = crate::utils::hash::relay_index(&normalized);
         if index == 0 { continue; }
-        // role은 참조 필드명에서 "reference_" 접두를 제거한 것으로 매핑하지 않고,
-        // 참조 필드명을 그대로 역할로 사용합니다.
-        // 이렇게 하면 plan_trade_relays에서 역할별 타겟을 정확히 매핑할 수 있습니다.
         let role = match ref_field {
             "reference_po" => "order",
             "reference_lc" => "credit",
-            "reference_bl" => "transport",
+            "reference_bl"
+            | "reference_hbl"
+            | "reference_awb"
+            | "reference_hawb"
+            | "reference_swb"
+            | "reference_master_bl"
+            | "reference_master_awb" => "transport",
             "reference_booking" => "booking",
             "reference_contract" => "contract",
             _ => continue,
@@ -2079,15 +2096,6 @@ pub fn trading_cc() -> String {
     crate::utils::hash::hash_id(TRADING_HOST)
 }
 
-/// 🌟 허브 우선순위. logic.rs 의 TRADE_HUB_TYPES 와 같은 순서입니다.
-///    PO(거래 시작) → CI(물품 명세) → BL(운송) → LC(결제 보증)
-const TRADE_HUB_FIELDS: &[(&str, &str)] = &[
-    ("PO", "reference_po"),
-    ("CI", "reference_invoice"),
-    ("BL", "reference_bl"),
-    ("LC", "reference_lc"),
-];
-
 /// 🌟 [HUB KEY] 이 문서가 속한 '거래 건' 의 씨앗을 고릅니다.
 ///
 ///  ── 순서와 근거 ──
@@ -2103,35 +2111,16 @@ const TRADE_HUB_FIELDS: &[(&str, &str)] = &[
 ///  ⚠️ 값 탐색은 find_relay_value(루트 → 카테고리 객체 → 배열 원소)를 그대로 씁니다.
 ///     루트만 보면 header/logistics/containers 안의 참조를 통째로 놓칩니다.
 pub fn resolve_trade_hub_key(doc_type: &str, data: &Value, fallback_id: &str) -> String {
-    let norm = |s: &str| crate::utils::hash::normalize_identifier(s);
-    // ① 허브 참조
-    for (_, field) in TRADE_HUB_FIELDS.iter() {
-        if let Some(v) = find_relay_value(data, field) {
-            let n = norm(&v);
-            if !n.is_empty() { return n; }
-        }
-    }
-    // ② 자기 자신이 허브 타입
-    let code = doc_type.trim().to_uppercase();
-    let self_no = find_relay_value(data, "doc_number")
-        .map(|v| norm(&v))
-        .unwrap_or_default();
-    if TRADE_HUB_FIELDS.iter().any(|(c, _)| *c == code) && !self_no.is_empty() {
-        return self_no;
-    }
-    // ③ 아무 참조라도
-    for (_, fields) in TRADE_RELAY_FIELDS.iter() {
-        for f in fields.iter() {
-            if *f == "doc_number" { continue; }
-            if let Some(v) = find_relay_value(data, f) {
-                let n = norm(&v);
-                if !n.is_empty() { return n; }
-            }
-        }
-    }
-    // ④ 최후
-    if !self_no.is_empty() { return self_no; }
-    norm(fallback_id)
+    logis_schema::trade_scope::resolve_lot_key(doc_type, data, fallback_id)
+}
+
+/// Resolves 3-tier scope keys (`lot_key`, `contract_key`, `consol_key`) cleanly.
+pub fn resolve_trade_scope_bundle(
+    doc_type: &str,
+    data: &Value,
+    fallback_id: &str,
+) -> logis_schema::trade_scope::TradeScopeBundle {
+    logis_schema::trade_scope::resolve_scope_bundle(doc_type, data, fallback_id)
 }
 
 /// 🌟 [TRADING REF] commerce 의 hash_id(team + cc + link) 자리에 hub_key 가 들어갑니다.
