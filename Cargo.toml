@@ -114,60 +114,61 @@ candle-flash-attn = { git = "https://github.com/Qntology/candle-rocm-vulkan", re
 # lv-agent = { path = "../louis-vision/crates/lv-agent" }
 
 [profile.dev]
-opt-level = 0      # 기본값 0(최적화 없음). 무거운 crate 만 아래에서 3 으로 올린다.
+opt-level = 0      # 기본값 0(최적화 없음). dev 빌드 속도 우선.
+debug = 0
 incremental = true # 변경된 부분만 빌드해서 시간을 아낍니다.
 
 [profile.dev.package.candle-core]
-opt-level = 3
+opt-level = 1
 [profile.dev.package.candle-nn]
-opt-level = 3
+opt-level = 1
 [profile.dev.package.candle-transformers]
-opt-level = 3
+opt-level = 0
 [profile.dev.package.gemm]
-opt-level = 3
+opt-level = 1
 [profile.dev.package.gemm-common]
-opt-level = 3
+opt-level = 1
 [profile.dev.package.gemm-f16]
-opt-level = 3
+opt-level = 1
 [profile.dev.package.gemm-f32]
-opt-level = 3
+opt-level = 1
 [profile.dev.package.gemm-f64]
-opt-level = 3
+opt-level = 1
 [profile.dev.package.lv-kernels]
-opt-level = 3
+opt-level = 1
 [profile.dev.package.lv-core]
-opt-level = 3
+opt-level = 0
 [profile.dev.package.lv-doc]
-opt-level = 3
+opt-level = 0
 [profile.dev.package.half]
-opt-level = 3
+opt-level = 0
 [profile.dev.package.naga]
-opt-level = 3
+opt-level = 0
 [profile.dev.package.rayon]
-opt-level = 3
+opt-level = 0
 [profile.dev.package.rayon-core]
-opt-level = 3
+opt-level = 0
 # hash_id(secp256k1) 를 시험에서 수천 번 부르면 debug 에서 수십 초가 걸린다.
 [profile.dev.package.k256]
-opt-level = 3
+opt-level = 1
 [profile.dev.package.elliptic-curve]
-opt-level = 3
+opt-level = 1
 [profile.dev.package.crypto-bigint]
-opt-level = 3
+opt-level = 1
 [profile.dev.package.tiny-keccak]
-opt-level = 3
+opt-level = 1
 [profile.dev.package.logis-llm]
-opt-level = 2
+opt-level = 0
 [profile.dev.package.logis-vision-doc]
-opt-level = 2
+opt-level = 0
 [profile.dev.package.tokenizers]
-opt-level = 3
+opt-level = 0
 [profile.dev.package.premium-discount-quant]
-opt-level = 3
+opt-level = 1
 [profile.dev.package.premium-discount-cpu-kernels]
-opt-level = 3
+opt-level = 1
 [profile.dev.package.premium-discount-nlp]
-opt-level = 2
+opt-level = 0
 
 [profile.release]
 opt-level = 3   # 실행 속도 최대
