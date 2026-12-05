@@ -1007,3 +1007,103 @@ input[type="checkbox"]:checked ~ .logis-child {
 #detail-content{overflow-y:auto; flex:1; font-size: 0.85rem; padding:0 1em 1em;}
 .progress-container{display:flex; flex-direction:column; gap:5px;}
 #progress-container:empty{margin-bottom: 14px;}
+
+/* --- TRADING / FORWARDING FLOW ENHANCEMENTS (matches pill-nav & search-chip language) --- */
+#trading-flow-bar {
+    display: none;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 5px;
+    padding: 4px 0.7rem 8px;
+}
+.trading-flow-chip {
+    background: #f1f5f9;
+    color: #334155;
+    border: 1px solid rgba(0, 0, 0, 0.08);
+    border-radius: 12px;
+    padding: 2px 9px;
+    font-size: 0.68rem;
+    font-weight: 600;
+    cursor: pointer;
+    transition: all 0.15s;
+}
+.trading-flow-chip:hover {
+    background: #e2e8f0;
+    color: #000;
+}
+.trading-flow-chip.active {
+    background: #000;
+    color: #fff;
+    border-color: #000;
+}
+
+.trade-badges {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    margin: 2px 0 6px;
+}
+.trade-badge {
+    display: inline-flex;
+    align-items: center;
+    padding: 1px 6px;
+    border-radius: 10px;
+    font-size: 0.64rem;
+    font-weight: 700;
+    letter-spacing: 0.01em;
+    background: #f1f5f9;
+    color: #334155;
+    border: 1px solid rgba(0, 0, 0, 0.08);
+}
+.trade-badge.scope { background: #eff6ff; color: #1d4ed8; cursor: pointer; }
+.trade-badge.consol { background: #f3e8ff; color: #6d28d9; }
+.trade-badge.contract { background: #ecfeff; color: #0e7490; }
+.trade-badge.class-a { background: #dcfce7; color: #15803d; }
+.trade-badge.class-b { background: #fef3c7; color: #b45309; }
+.trade-badge.class-c { background: #fee2e2; color: #b91c1c; }
+.trade-badge.muted { background: #f4f4f5; color: #71717a; text-decoration: line-through; }
+
+.logis-result.superseded {
+    opacity: 0.72;
+    border-left: 3px solid #9ca3af !important;
+}
+
+#trade-lot-panel {
+    background: #f8fafc;
+    border: 1px solid rgba(0, 0, 0, 0.1);
+    border-radius: 8px;
+    padding: 10px;
+    margin-bottom: 12px;
+    color: #1e293b;
+    font-size: 0.78rem;
+}
+#trade-lot-panel .lot-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    align-items: center;
+    margin-bottom: 6px;
+}
+#trade-lot-panel .lot-label {
+    font-size: 0.66rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    color: #64748b;
+    min-width: 64px;
+}
+#trade-lot-panel .lot-docs-grid {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+}
+#trade-lot-panel .lot-action-btn {
+    background: #000;
+    color: #fff;
+    border: none;
+    border-radius: 6px;
+    padding: 3px 8px;
+    font-size: 0.68rem;
+    font-weight: 600;
+    cursor: pointer;
+}
+#trade-lot-panel .lot-action-btn:hover { opacity: 0.85; }

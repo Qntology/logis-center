@@ -1628,3 +1628,159 @@ pub async fn download_model(app_handle: crate::sink::Sink, model_name: String) -
 
     Ok("Started".to_string())
 }
+
+/// Evaluates Track B Lot Materialization (`E \ A`, 8 audit flags, Class A/B/C, 3-tier scope,
+/// physical mass conservation, interlock requirements) for a shipping/trade lot.
+pub async fn get_trade_lot_summary(
+    state: &AppState,
+    lot_ref: Option<String>,
+    doc_id: Option<String>,
+) -> Result<Value, String> {
+    let store_opt = { state.store.lock().await.as_ref().cloned() };
+    let Some(store) = store_opt else {
+        return Err("DB not initialized".to_string());
+    };
+    let rows = store
+        .get_all_items("items", 4000, 0, Some("mode = 'shipping'".to_string()))
+        .await
+        .map_err(|e| e.to_string())?;
+
+    let mut docs: Vec<(String, Value)> = Vec::new();
+    for r in rows {
+        if let Ok(mut v) = serde_json::from_str::<Value>(&r.json_data).map(crate::json_order::sorted) {
+            if let Some(o) = v.as_object_mut() {
+                o.entry("id".to_string()).or_insert_with(|| json!(r.id));
+                if !r.r#type.is_empty() {
+                    o.entry("doc_type".to_string()).or_insert_with(|| json!(r.r#type));
+                }
+            }
+            docs.push((r.id, v));
+        }
+    }
+
+    let resolved_lot = lot_ref
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .or_else(|| {
+            let target_id = doc_id.as_deref()?;
+            docs.iter()
+                .find(|(id, d)| id == target_id || d.get("id").and_then(|v| v.as_str()) == Some(target_id))
+                .map(|(id, d)| {
+                    if let Some(lr) = d.get("lot_ref").and_then(|v| v.as_str()).filter(|s| !s.is_empty()) {
+                        lr.to_string()
+                    } else {
+                        let dt = d
+                            .get("doc_type")
+                            .or_else(|| d.get("type"))
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("");
+                        logis_schema::trade_scope::resolve_lot_key(dt, d, id)
+                    }
+                })
+        })
+        .unwrap_or_default();
+
+    if resolved_lot.is_empty() {
+        return Ok(json!({
+            "lot_ref": "",
+            "materialization": Value::Null,
+            "documents": [],
+            "bonded_interlock": Value::Null,
+            "hazmat_interlock": Value::Null
+        }));
+    }
+
+    let mut lot_docs: Vec<Value> = Vec::new();
+    let mut doc_summaries: Vec<Value> = Vec::new();
+    for (id, d) in &docs {
+        let dt = d
+            .get("doc_type")
+            .or_else(|| d.get("type"))
+            .and_then(|v| v.as_str())
+            .unwrap_or("");
+        let doc_lot = d
+            .get("lot_ref")
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .unwrap_or_else(|| logis_schema::trade_scope::resolve_lot_key(dt, d, id));
+        if doc_lot == resolved_lot {
+            lot_docs.push(d.clone());
+            doc_summaries.push(json!({
+                "id": id,
+                "doc_type": logis_schema::logic::doc_type_to_code(dt),
+                "doc_number": d.get("doc_number").cloned().unwrap_or(Value::Null),
+                "issue_date": d.get("issue_date").cloned().unwrap_or(Value::Null),
+                "superseded_by": d.get("superseded_by").cloned().unwrap_or(Value::Null),
+                "amendment_seq": d.get("amendment_seq").cloned().unwrap_or(Value::Null),
+            }));
+        }
+    }
+
+    let mat = logis_schema::lot_materializer::materialize_trade_lot(&resolved_lot, &lot_docs);
+    let mut bonded_tel = std::collections::BTreeMap::new();
+    bonded_tel.insert(
+        "customs_cleared".to_string(),
+        if mat.customs_check.has_declaration { 1.0 } else { 0.0 },
+    );
+    bonded_tel.insert("financial_covered".to_string(), 1.0);
+    bonded_tel.insert("unpaid_demurrage".to_string(), 0.0);
+    let bonded_interlock = if mat.requires_bonded_interlock {
+        crate::model::trade_verify::evaluate_trade_interlock_profile("bonded_release", &bonded_tel, None).ok()
+    } else {
+        None
+    };
+
+    let mut haz_tel = std::collections::BTreeMap::new();
+    let has_dg_docs = lot_docs.iter().any(|d| {
+        let code = logis_schema::logic::doc_type_to_code(
+            d.get("doc_type").or_else(|| d.get("type")).and_then(|v| v.as_str()).unwrap_or(""),
+        );
+        matches!(code.as_str(), "DGD" | "MSDS")
+    });
+    haz_tel.insert("dg_docs_present".to_string(), if has_dg_docs { 1.0 } else { 0.0 });
+    haz_tel.insert(
+        "un_class_verified".to_string(),
+        if lot_docs.iter().any(|d| d.get("un_number").is_some()) { 1.0 } else { 0.0 },
+    );
+    haz_tel.insert("segregation_conflict".to_string(), 0.0);
+    let hazmat_interlock = if mat.requires_hazmat_interlock {
+        crate::model::trade_verify::evaluate_trade_interlock_profile("hazmat_inbound", &haz_tel, None).ok()
+    } else {
+        None
+    };
+
+    Ok(crate::json_order::sorted(json!({
+        "lot_ref": resolved_lot,
+        "materialization": mat,
+        "documents": doc_summaries,
+        "bonded_interlock": bonded_interlock,
+        "hazmat_interlock": hazmat_interlock,
+    })))
+}
+
+/// Evaluates and optionally records supervisor LOTO signoff for Bonded Release / Hazmat Inbound interlocks.
+pub async fn evaluate_trade_interlock(
+    profile: String,
+    telemetry: Value,
+    supervisor: Option<String>,
+) -> Result<Value, String> {
+    let mut map = std::collections::BTreeMap::new();
+    if let Some(obj) = telemetry.as_object() {
+        for (k, v) in obj {
+            if let Some(f) = v.as_f64() {
+                map.insert(k.clone(), f);
+            } else if let Some(b) = v.as_bool() {
+                map.insert(k.clone(), if b { 1.0 } else { 0.0 });
+            }
+        }
+    }
+    let report = crate::model::trade_verify::evaluate_trade_interlock_profile(
+        &profile,
+        &map,
+        supervisor.as_deref(),
+    )?;
+    Ok(crate::json_order::sorted(json!(report)))
+}

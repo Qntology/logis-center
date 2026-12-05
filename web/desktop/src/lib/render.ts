@@ -1,6 +1,8 @@
 // ==========================================
 // [PARITY] Cloud front.js Renderer Engine
 // ==========================================
+import { TRADING_DOC_CODES } from "../modes/types";
+import { resolveDocScope, summarizeTradeLotLocal } from "./trade_lot";
 
 export const selector = {
     app: "logis-app",
@@ -105,21 +107,16 @@ export function item2html(item: any, checked: boolean = false, currentUrl: strin
     const createdTs = item.created_at ?? item.data?.created_at ?? 0;
     const updatedTs = item.updated_at ?? item.data?.updated_at ?? 0;
     const modeStr = item.mode ?? item.data?.mode ?? 'commerce';
+    const isSuperseded = Boolean(item.data?.superseded_by);
 
     let body = `<input type="checkbox" id="more-${docId}" class="toggle-more" ${checked ? 'disabled checked' : ''} style="display:none;" />`;
-    body += `<div id="${docId}" class="${selector.result}" data-type="${item.type || ''}" data-mode="${modeStr}" data-created-at="${createdTs}" data-updated-at="${updatedTs}">`;
+    body += `<div id="${docId}" class="${selector.result}${isSuperseded ? ' superseded' : ''}" data-type="${item.type || ''}" data-mode="${modeStr}" data-created-at="${createdTs}" data-updated-at="${updatedTs}">`;
 
     let itemType = item.type || "unknown";
 
-    // 🌟 [TRADING FULL SET] app-logis-center 의 get_slice_config 가 다루던 전 서식을 흡수합니다.
-    //  기존 7종만 있어서 통관(ED/ID/CINV)·검사증(IC/WC/CA/PHYTO/HC)·
-    //  위험물(DGD/MSDS)·법무(POA/BIZ_LIC/INS) 문서가 'unknown' 으로 떨어졌고,
-    //  그 결과 status/title/created_at 3줄만 렌더링되어 실무 정보가 전부 소실됐습니다.
+    // 🌟 [TRADING FULL SET] 58종 무역·포워딩 서식 전체를 shipping 카드로 라우팅합니다.
     const tradeDocs = [
-        'BL', 'AWB', 'CI', 'PI', 'PL', 'CO', 'LC', 'PO', 'SC',
-        'SA', 'DO', 'AN', 'BC', 'ED', 'ID', 'CINV',
-        'IC', 'WC', 'CA', 'PHYTO', 'HC', 'BEN_CERT',
-        'DGD', 'MSDS', 'POA', 'BIZ_LIC', 'INS',
+        ...TRADING_DOC_CODES,
         'shipping_doc', 'shipping'
     ];
 
@@ -234,12 +231,39 @@ export function item2html(item: any, checked: boolean = false, currentUrl: strin
             ${Tpl(item, "no")}
             ${Tpl(item, "vessel")}
         `;
+        {
+            const rawD = item.data || {};
+            const hasFlowMeta = Boolean(
+                rawD.lot_ref || rawD.contract_ref || rawD.consol_ref
+                || rawD.superseded_by || rawD.amendment_seq || rawD.switch_bl
+                || rawD.weight_vgm || rawD.audit_class || rawD.missing_docs
+            );
+            if (hasFlowMeta) {
+                const scope = resolveDocScope(item);
+                const lotSummary = summarizeTradeLotLocal(scope.lotRef, [item]);
+                const badges: string[] = [];
+                if (scope.lotRef) badges.push(`<span class="trade-badge scope" data-lot-ref="${scope.lotRef}" title="Lot Scope">LOT:${scope.lotRef}</span>`);
+                if (scope.contractRef) badges.push(`<span class="trade-badge contract" title="Contract Scope">SC:${scope.contractRef}</span>`);
+                if (scope.consolRef) badges.push(`<span class="trade-badge consol" title="Consolidation Scope">CONSOL:${scope.consolRef}</span>`);
+                if (rawD.switch_bl) badges.push(`<span class="trade-badge class-b">SWITCH B/L</span>`);
+                if (rawD.superseded_by) badges.push(`<span class="trade-badge muted">SUPERSEDED</span>`);
+                else if (rawD.amendment_seq) badges.push(`<span class="trade-badge">AMD #${rawD.amendment_seq}</span>`);
+                if (lotSummary.auditClass === "ClassC") badges.push(`<span class="trade-badge class-c">HOLD (C)</span>`);
+                else if (lotSummary.auditClass === "ClassB") badges.push(`<span class="trade-badge class-b">CHECK (B)</span>`);
+                else badges.push(`<span class="trade-badge class-a">CLEAR (A)</span>`);
+                if (badges.length > 0) {
+                    body += `<div class="trade-badges">${badges.join("")}</div>`;
+                }
+            }
+        }
         body += `<div class="${selector.more}">`;
         if (more) {
             body += `
                 ${Tpl(item, "voyage_number")}
                 ${Tpl(item, "pol")}
                 ${Tpl(item, "pod")}
+                ${Tpl(item, "pol_locode")}
+                ${Tpl(item, "pod_locode")}
                 ${Tpl(item, "place_receipt")}
                 ${Tpl(item, "place_delivery")}
                 ${Tpl(item, "etd")}
@@ -254,6 +278,9 @@ export function item2html(item: any, checked: boolean = false, currentUrl: strin
                 ${Tpl(item, "recipient_name")}
                 ${Tpl(item, "recipient_address")}
                 ${Tpl(item, "notify_party_name")}
+                ${Tpl(item, "forwarder_name")}
+                ${Tpl(item, "carrier_name")}
+                ${Tpl(item, "issuing_bank")}
                 ${Tpl(item, "amount", "currency")}
                 ${Tpl(item, "subtotal_amount", "currency")}
                 ${Tpl(item, "tax_amount", "currency")}
@@ -264,14 +291,22 @@ export function item2html(item: any, checked: boolean = false, currentUrl: strin
                 ${Tpl(item, "seal_number")}
                 ${Tpl(item, "package_count", "package_unit")}
                 ${Tpl(item, "weight_gross")}
+                ${Tpl(item, "weight_vgm")}
+                ${Tpl(item, "container_tare_weight")}
                 ${Tpl(item, "weight_net")}
                 ${Tpl(item, "volume")}
+                ${Tpl(item, "chargeable_weight")}
+                ${Tpl(item, "revenue_ton")}
                 ${Tpl(item, "marks_numbers")}
                 ${Tpl(item, "hs_code")}
                 ${Tpl(item, "origin_criterion")}
                 ${Tpl(item, "reference_invoice")}
                 ${Tpl(item, "reference_lc")}
                 ${Tpl(item, "reference_booking")}
+                ${Tpl(item, "reference_master_bl")}
+                ${Tpl(item, "reference_hbl")}
+                ${Tpl(item, "reference_master_awb")}
+                ${Tpl(item, "reference_hawb")}
                 ${Tpl(item, "issue_date")}
                 ${Tpl(item, "expiry_date")}
             `.trim();

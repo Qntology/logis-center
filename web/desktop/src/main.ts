@@ -3,6 +3,8 @@ import { open, ask } from '@tauri-apps/plugin-dialog';
 import { listen, emit } from '@tauri-apps/api/event';
 import { readFile } from '@tauri-apps/plugin-fs';
 import { item2html, selector, isAlmostEqual } from "./lib/render";
+import { TRADING_DOC_TYPE_SET } from "./modes/types";
+import { resolveDocScope, summarizeTradeLotLocal, type TradeFlowFilter } from "./lib/trade_lot";
 import { Select, Upsert } from "./lib/db";
 import { hashId, time2text } from "./lib/utils";
 import {
@@ -405,11 +407,14 @@ const ITEMS_SCHEMA = [
     'data.due_date', 'data.payment_status',
     'data.package_unit', '*data.type_size', '*data.hs_code',
     '*data.item_code', '*data.charge_code',
+    'data.lot_ref', 'data.contract_ref', 'data.consol_ref',
+    'data.reference_master_awb', 'data.reference_hawb',
+    'data.weight_vgm', 'data.superseded_by',
     'data.rel_phyto', 'data.rel_msds', 'data.rel_poa',
     'data.rel_biz_lic', 'data.rel_ben_cert',
     '[type+created_at]'
 ].join(', ');
-appDb.version(15).stores({
+appDb.version(16).stores({
     items: ITEMS_SCHEMA,
     kv_store: 'key',
     ts_queue: 'taskId, type',
@@ -2609,6 +2614,48 @@ async function syncData() {
 
 // --- 기존 State 영역 어딘가에 추가 ---
 let currentSearchMode = "commerce";
+let currentTradingFlowFilter: TradeFlowFilter = "all";
+let activeLotFilter = "";
+
+function ensureTradingFlowBar(): HTMLElement | null {
+    if (!docListContainer || !docListContainer.parentElement) return null;
+    let bar = document.getElementById("trading-flow-bar");
+    if (!bar) {
+        bar = document.createElement("div");
+        bar.id = "trading-flow-bar";
+        docListContainer.parentElement.insertBefore(bar, docListContainer);
+    }
+    const items: Array<{ id: TradeFlowFilter; label: string }> = [
+        { id: "all", label: "All" },
+        { id: "missing", label: "Missing Docs" },
+        { id: "hold", label: "Audit Hold" },
+        { id: "superseded", label: "Superseded" },
+        { id: "switch", label: "Switch B/L" },
+    ];
+    bar.innerHTML = items
+        .map(
+            (it) =>
+                `<button type="button" class="trading-flow-chip${currentTradingFlowFilter === it.id ? " active" : ""}" data-flow="${it.id}">${it.label}</button>`
+        )
+        .join("")
+        + (activeLotFilter
+            ? `<button type="button" class="trading-flow-chip active" data-clear-lot="1">LOT:${activeLotFilter} ×</button>`
+            : "");
+    bar.querySelectorAll<HTMLButtonElement>("[data-flow]").forEach((b) => {
+        b.addEventListener("click", () => {
+            currentTradingFlowFilter = (b.dataset.flow as TradeFlowFilter) || "all";
+            applySearchModeUI();
+            loadMoreDocs(true);
+        });
+    });
+    bar.querySelector<HTMLButtonElement>("[data-clear-lot]")?.addEventListener("click", () => {
+        activeLotFilter = "";
+        applySearchModeUI();
+        loadMoreDocs(true);
+    });
+    bar.style.display = currentSearchMode === "shipping" ? "flex" : "none";
+    return bar;
+}
 
 // 🌟 앱 시작 시 탭 UI 초기화 함수
 function applySearchModeUI() {
@@ -2628,6 +2675,7 @@ function applySearchModeUI() {
     if (searchInput) {
         searchInput.placeholder = `${modeLabel(currentSearchMode)} Search or Ask`;
     }
+    ensureTradingFlowBar();
     // 🌟 [추가] Shipping 모드일 때 Pages 섹션 통째로 숨기기
     const pagesSection = document.getElementById("nav-list-pages")?.closest(".nav-section") as HTMLElement;
     const isSettingsOpen = (document.getElementById("settings-toggle") as HTMLInputElement)?.checked;
@@ -5150,6 +5198,35 @@ async function loadMoreDocs(reset: boolean = false, isSync: boolean = false) {
             if (isSync && latestUpdateTime > 0) {
                 rows = rows.filter((r: any) => (r.updated_at || 0) > latestUpdateTime);
             }
+            if (currentSearchMode === "shipping" && (currentTradingFlowFilter !== "all" || activeLotFilter)) {
+                const byLot = new Map<string, any[]>();
+                for (const r of rows) {
+                    const lr = resolveDocScope(r).lotRef;
+                    if (!byLot.has(lr)) byLot.set(lr, []);
+                    byLot.get(lr)!.push(r);
+                }
+                const lotSummaries = new Map<string, ReturnType<typeof summarizeTradeLotLocal>>();
+                for (const [lr, group] of byLot.entries()) {
+                    lotSummaries.set(lr, summarizeTradeLotLocal(lr, group));
+                }
+                rows = rows.filter((r: any) => {
+                    const lr = resolveDocScope(r).lotRef;
+                    if (activeLotFilter && lr !== activeLotFilter) return false;
+                    const sum = lotSummaries.get(lr);
+                    switch (currentTradingFlowFilter) {
+                        case "missing":
+                            return Boolean(sum && sum.missingDocs.length > 0);
+                        case "hold":
+                            return Boolean(sum && sum.auditClass !== "ClassA");
+                        case "superseded":
+                            return Boolean(r.data?.superseded_by);
+                        case "switch":
+                            return Boolean(r.data?.switch_bl || sum?.switchBlDetected);
+                        default:
+                            return true;
+                    }
+                });
+            }
             rows.sort((a: any, b: any) => (b.created_at || 0) - (a.created_at || 0));
             if (!isSync) totalResultCount = rows.length;
 
@@ -5320,6 +5397,14 @@ function bindCardEvents(el: HTMLElement, doc: any) {
     }
     el.addEventListener("click", (e) => {
         const target = e.target as HTMLElement;
+        const lotBadge = target.closest('.trade-badge.scope[data-lot-ref]') as HTMLElement | null;
+        if (lotBadge && lotBadge.dataset.lotRef) {
+            e.stopPropagation();
+            activeLotFilter = lotBadge.dataset.lotRef;
+            applySearchModeUI();
+            loadMoreDocs(true);
+            return;
+        }
         if (target.closest('.toggle-more') || target.closest('.more-label') || target.closest('.more-content') || target.closest('.logis-relate')) {
             return;
         }
@@ -5450,10 +5535,105 @@ async function showDetail(uuid: string) {
     try {
         const doc = await invoke<any>("get_document", { uuid: uuid });
         if (doc) {
-            detailTitle.innerText = `${doc.doc_type || 'Detail'} ${doc.doc_number || ''}`;
+            let parsedData: any = {};
+            try { parsedData = JSON.parse(doc.json_data || "{}"); } catch (_e) {}
+            const docCode = String(parsedData.doc_type || doc.doc_type || doc.type || "").trim();
+            const docNo = String(parsedData.doc_number || doc.doc_number || "").trim();
+            detailTitle.innerText = `${docCode || 'Detail'} ${docNo}`;
             let prettyJson = doc.json_data;
-            try { prettyJson = JSON.stringify(JSON.parse(doc.json_data), null, 2); } catch(e) {}
-            detailContent.innerHTML = `<div style="margin-bottom:10px;"><strong>Summary:</strong><br>${doc.text}</div><hr style="border-color:#444;"><pre style="white-space: pre-wrap; font-size: 0.8rem; color:#fff; background:#111; padding:10px;">${prettyJson}</pre>`;
+            try { prettyJson = JSON.stringify(parsedData, null, 2); } catch (_e) {}
+
+            let lotPanelHtml = "";
+            if (TRADING_DOC_TYPE_SET.has(docCode) || doc.mode === "shipping") {
+                const scope = resolveDocScope({ id: uuid, type: docCode, data: parsedData });
+                let lotSummary: any = null;
+                try {
+                    const backend = await invoke<any>("get_trade_lot_summary", {
+                        lotRef: scope.lotRef || null,
+                        docId: uuid,
+                    });
+                    if (backend && backend.materialization) {
+                        lotSummary = {
+                            lotRef: backend.lot_ref || scope.lotRef,
+                            contractRef: backend.materialization.contract_ref || scope.contractRef || "",
+                            consolRef: backend.materialization.consol_ref || scope.consolRef || "",
+                            presentCodes: (backend.documents || []).map((x: any) => x.doc_type).filter(Boolean),
+                            missingDocs: backend.materialization.missing_docs || [],
+                            auditFlags: backend.materialization.audit_flags || [],
+                            auditClass: backend.materialization.audit_class || "ClassA",
+                            requiresBondedInterlock: Boolean(backend.materialization.requires_bonded_interlock),
+                            requiresHazmatInterlock: Boolean(backend.materialization.requires_hazmat_interlock),
+                            bondedInterlock: backend.bonded_interlock || null,
+                            hazmatInterlock: backend.hazmat_interlock || null,
+                        };
+                    }
+                } catch (_e) { /* offline / test fallback */ }
+                if (!lotSummary) {
+                    let localRows: any[] = [{ id: uuid, type: docCode, data: parsedData }];
+                    if (appDb && scope.lotRef) {
+                        try {
+                            const allShip = await appDb.table("items").where("mode").equals("shipping").toArray();
+                            const same = allShip.filter((r: any) => resolveDocScope(r).lotRef === scope.lotRef);
+                            if (same.length > 0) localRows = same;
+                        } catch (_e) {}
+                    }
+                    lotSummary = summarizeTradeLotLocal(scope.lotRef, localRows);
+                }
+
+                const auditCls = lotSummary.auditClass === "ClassC" ? "class-c" : lotSummary.auditClass === "ClassB" ? "class-b" : "class-a";
+                const interlockBtn = lotSummary.requiresBondedInterlock
+                    ? `<button type="button" class="lot-action-btn" data-interlock-profile="bonded_release">Approve Bonded Release</button>`
+                    : lotSummary.requiresHazmatInterlock
+                    ? `<button type="button" class="lot-action-btn" data-interlock-profile="hazmat_inbound">Approve Hazmat Inbound</button>`
+                    : "";
+
+                lotPanelHtml = `
+                    <div id="trade-lot-panel">
+                        <div class="lot-row">
+                            <span class="lot-label">Scope</span>
+                            ${lotSummary.lotRef ? `<span class="trade-badge scope" data-filter-lot="${lotSummary.lotRef}">LOT:${lotSummary.lotRef}</span>` : ""}
+                            ${lotSummary.contractRef ? `<span class="trade-badge contract">SC:${lotSummary.contractRef}</span>` : ""}
+                            ${lotSummary.consolRef ? `<span class="trade-badge consol">CONSOL:${lotSummary.consolRef}</span>` : ""}
+                            <span class="trade-badge ${auditCls}">${lotSummary.auditClass}</span>
+                        </div>
+                        <div class="lot-row">
+                            <span class="lot-label">Checklist</span>
+                            <div class="lot-docs-grid">
+                                ${(lotSummary.presentCodes || []).map((c: string) => `<span class="trade-badge class-a">✓ ${c}</span>`).join("")}
+                                ${(lotSummary.missingDocs || []).map((m: string) => `<span class="trade-badge class-c">✗ ${m}</span>`).join("")}
+                            </div>
+                        </div>
+                        ${(lotSummary.auditFlags || []).length > 0 ? `<div class="lot-row"><span class="lot-label">Audit Flags</span><span>${lotSummary.auditFlags.join(", ")}</span></div>` : ""}
+                        ${interlockBtn ? `<div class="lot-row" id="lot-interlock-row"><span class="lot-label">Interlock</span>${interlockBtn}</div>` : ""}
+                    </div>
+                `;
+            }
+
+            detailContent.innerHTML = `${lotPanelHtml}<div style="margin-bottom:10px;"><strong>Summary:</strong><br>${doc.text}</div><hr style="border-color:#444;"><pre style="white-space: pre-wrap; font-size: 0.8rem; color:#fff; background:#111; padding:10px;">${prettyJson}</pre>`;
+            detailContent.querySelector<HTMLElement>("[data-filter-lot]")?.addEventListener("click", (ev) => {
+                const lr = (ev.currentTarget as HTMLElement).dataset.filterLot || "";
+                activeLotFilter = lr;
+                detailView.style.display = "none";
+                listView.style.display = "block";
+                applySearchModeUI();
+                loadMoreDocs(true);
+            });
+            detailContent.querySelector<HTMLButtonElement>("[data-interlock-profile]")?.addEventListener("click", async (ev) => {
+                const btn = ev.currentTarget as HTMLButtonElement;
+                const prof = btn.dataset.interlockProfile || "bonded_release";
+                try {
+                    const res = await invoke<any>("evaluate_trade_interlock", {
+                        profile: prof,
+                        telemetry: prof === "bonded_release"
+                            ? { customs_cleared: 1, financial_covered: 1, unpaid_demurrage: 0 }
+                            : { dg_docs_present: 1, un_class_verified: 1, segregation_conflict: 0 },
+                        supervisor: "desktop-operator",
+                    });
+                    btn.outerHTML = `<span class="trade-badge class-a">INTERLOCK SEALED (${res?.verdict || "G3EligibleNormal"})</span>`;
+                } catch (err) {
+                    btn.outerHTML = `<span class="trade-badge class-c">BLOCKED: ${String(err)}</span>`;
+                }
+            });
         } else {
             detailContent.innerHTML = `<div class="empty">Document not found in database.</div>`;
         }

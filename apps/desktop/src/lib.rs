@@ -588,6 +588,16 @@ async fn get_lang_llm_status(language: Option<String>) -> Result<serde_json::Val
 }
 
 #[tauri::command]
+async fn get_trade_lot_summary(state: State<'_, AppState>, lot_ref: Option<String>, doc_id: Option<String>) -> Result<Value, String> {
+    logis_app::commands::get_trade_lot_summary(&state, lot_ref, doc_id).await
+}
+
+#[tauri::command]
+async fn evaluate_trade_interlock(profile: String, telemetry: Value, supervisor: Option<String>) -> Result<Value, String> {
+    logis_app::commands::evaluate_trade_interlock(profile, telemetry, supervisor).await
+}
+
+#[tauri::command]
 async fn delete_all_models() -> Result<String, String> {
     logis_app::commands::delete_all_models().await
 }
@@ -865,7 +875,7 @@ pub fn run() {
             get_active_task_context, check_model_status, download_model, delete_all_models, reset_lancedb,
             get_query_embedding, reindex_pending_embeddings,
             translit_cache_respond, get_embedding_batch_for_translit,
-            get_lang_llm_status
+            get_lang_llm_status, get_trade_lot_summary, evaluate_trade_interlock
         ])
         .build(app_context())
         .expect("error while building tauri application")
