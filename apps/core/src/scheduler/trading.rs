@@ -3064,9 +3064,11 @@ pub async fn process_trading_task(
                             (var.sqrt() as f32).max(1e-6)
                         }
                     };
-                    // ── ② 극값 기대치 차감 ──
-                    let draws = t_keys.len().saturating_mul(q);
-                    let base = crate::utils::ai_utils::gumbel_expected_z(draws);
+                    // ── ② Spherical-Beta B(K, Q) 극값 기대치 차감 ──
+                    let base = crate::utils::ai_utils::spherical_expected_max(
+                        t_keys.len(),
+                        logis_schema::embed_space::EMBED_DIM,
+                    );
                     let mut best = f32::MIN;
                     for ki in 0..t_keys.len() {
                         for qi in 0..q {
@@ -3078,8 +3080,8 @@ pub async fn process_trading_task(
                     if best != f32::MIN {
                         title_top = best / net_sd - base;
                         emit_term(&format!(
-                            "     📐 [PAGE CONTINUITY / EVT] 표제 후보 {}개 | 키 {}개(draw {} → 기대 최댓값 {:.4}) | net {:+.4} → z {:+.4} → 보정 {:+.4}",
-                            q, t_keys.len(), draws, base, best, best / net_sd, title_top
+                            "     📐 [PAGE CONTINUITY / B(K,Q)] 표제 후보 {}개 | 키 {}개(B({}, {}) 기대 최댓값 {:.4}) | net {:+.4} → z {:+.4} → 보정 {:+.4}",
+                            q, t_keys.len(), t_keys.len(), logis_schema::embed_space::EMBED_DIM, base, best, best / net_sd, title_top
                         ));
                     }
                 }
@@ -5335,6 +5337,22 @@ pub async fn process_trading_task(
             obj.insert("masked_text".to_string(), json!(masked_text));
             obj.insert("mode".to_string(), json!("shipping"));
             obj.insert("type".to_string(), json!(doc_type.clone()));
+            let gv = logis_schema::ingest_gate::gate_ingest_record(
+                obj,
+                &doc_type,
+                "shipping",
+                logis_schema::ingest_gate::ChannelOrigin::UntrustedDocumentText,
+                &[("type", doc_type.as_str())],
+            );
+            if gv.stripped_covert_count > 0
+                || !gv.physical_anomalies.is_empty()
+                || !gv.rejected_codes.is_empty()
+            {
+                emit_term(&format!(
+                    "  🛡️ [INGEST GATE / TRADING] covert_stripped={} anomalies={:?} rejected_codes={:?}",
+                    gv.stripped_covert_count, gv.physical_anomalies, gv.rejected_codes
+                ));
+            }
         }
     }
 

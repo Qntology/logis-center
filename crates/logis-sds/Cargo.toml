@@ -7,10 +7,12 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
+anyhow.workspace = true
 chrono = { version = "0.4", features = ["serde"] }
 logis-schema.workspace = true
 lv-sds.workspace = true
 once_cell.workspace = true
+premium-discount-distill = { git = "https://github.com/Qntology/premium-discount", rev = "1e177dc465b217acc9e186d901e3fef2942358d0", default-features = false }
 premium-discount-sds.workspace = true
 serde.workspace = true
 serde_json.workspace = true

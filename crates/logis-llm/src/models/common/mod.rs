@@ -16,6 +16,7 @@ pub mod accel_check;
 pub mod prejudice;
 pub mod qwen_vl_patchify;
 pub mod reflection_gate;
+pub mod suffix_draft;
 pub mod vision_prune;
 pub mod vocab_trim;
 

@@ -264,6 +264,52 @@ fn has_data_bearing_descendant(node: NodeRef<scraper::Node>) -> bool {
     false
 }
 
+fn collect_inline_ast_text(node: NodeRef<scraper::Node>, out: &mut String) {
+    match node.value() {
+        Node::Text(t) => {
+            let trimmed = t.split_whitespace().collect::<Vec<_>>().join(" ");
+            if !trimmed.is_empty() {
+                if !out.is_empty() && !out.ends_with([' ', '^', '_']) {
+                    out.push(' ');
+                }
+                out.push_str(&trimmed);
+            }
+        }
+        Node::Element(el) => {
+            let tg = el.name().to_ascii_lowercase();
+            if matches!(
+                tg.as_str(),
+                "script" | "style" | "link" | "noscript" | "iframe" | "svg" | "del" | "s" | "strike"
+            ) {
+                return;
+            }
+            if tg == "option" && !el.attrs().any(|(k, _)| k.eq_ignore_ascii_case("selected")) {
+                return;
+            }
+            if tg == "sup" || tg == "sub" {
+                let mut inner = String::new();
+                for ch in node.children() {
+                    collect_inline_ast_text(ch, &mut inner);
+                }
+                let t = inner.trim();
+                if !t.is_empty() {
+                    out.push(if tg == "sup" { '^' } else { '_' });
+                    out.push_str(t);
+                }
+                return;
+            }
+            for ch in node.children() {
+                collect_inline_ast_text(ch, out);
+            }
+        }
+        _ => {
+            for ch in node.children() {
+                collect_inline_ast_text(ch, out);
+            }
+        }
+    }
+}
+
 pub fn generate_pug_lines(node: NodeRef<scraper::Node>, indent_level: usize, output: &mut String, mode: &PugMode, ctx: &mut Option<TableContext>) {
     if indent_level > 50 { return; }
     let indent = "    ".repeat(indent_level);
@@ -290,8 +336,40 @@ pub fn generate_pug_lines(node: NodeRef<scraper::Node>, indent_level: usize, out
                 }
             }
 
-            // 불필요한 태그들을 만나면 건너뛰기 (svg 추가)
-            if ["script", "style", "link", "noscript", "iframe", "svg"].contains(&tag_name.as_str()) {
+            // 불필요한 태그 + 취소선/삭제 태그(`del`/`s`/`strike`) 건너뛰기 (DOM/HTML AST 격리)
+            if ["script", "style", "link", "noscript", "iframe", "svg", "del", "s", "strike"]
+                .contains(&tag_name.as_str())
+            {
+                return;
+            }
+
+            if tag_name == "sup" || tag_name == "sub" {
+                fn collect_script_inner(n: ego_tree::NodeRef<'_, Node>, out: &mut String) {
+                    match n.value() {
+                        Node::Text(t) => out.push_str(t.trim()),
+                        Node::Element(el) => {
+                            let tg = el.name().to_ascii_lowercase();
+                            if matches!(tg.as_str(), "del" | "s" | "strike" | "script" | "style") {
+                                return;
+                            }
+                            for ch in n.children() {
+                                collect_script_inner(ch, out);
+                            }
+                        }
+                        _ => {
+                            for ch in n.children() {
+                                collect_script_inner(ch, out);
+                            }
+                        }
+                    }
+                }
+                let mut inner = String::new();
+                collect_script_inner(node, &mut inner);
+                let clean = inner.split_whitespace().collect::<Vec<_>>().join(" ");
+                if !clean.is_empty() {
+                    let prefix = if tag_name == "sup" { '^' } else { '_' };
+                    output.push_str(&format!("{}| {}{}\n", indent, prefix, clean));
+                }
                 return;
             }
 
@@ -507,8 +585,9 @@ pub fn generate_pug_lines(node: NodeRef<scraper::Node>, indent_level: usize, out
                 } else if !has_data_bearing_descendant(node) {
                     if let Some(el_ref) = scraper::ElementRef::wrap(node) {
                         // 🌟 [요구사항 완벽 반영] 하드코딩된 태그 리스트 검사를 완전히 삭제했습니다!
-                        // 어떤 태그이든 상관없이 모든 하위 텍스트를 긁어와 병합 검사를 무조건 실행합니다.
-                        let text_buf = el_ref.text().collect::<Vec<_>>().join(" ");
+                        // 어떤 태그이든 상관없이 AST 규칙(del/s 제외, sup/sub 보존)을 지켜 하위 텍스트를 병합합니다.
+                        let mut text_buf = String::new();
+                        collect_inline_ast_text(node, &mut text_buf);
                         let clean = text_buf.trim();
                         
                         // 텍스트가 존재하고, 줄바꿈이 없으며, 너무 길지 않은(150자 이내) 경우에만 인라인 압축을 허용합니다.
@@ -2140,4 +2219,25 @@ pub fn trading_envelope(team: &str, doc_type: &str, data: &Value, fallback_id: &
     let hub = resolve_trade_hub_key(doc_type, data, fallback_id);
     let r = trading_ref(team, &cc, &hub);
     (cc, bcc, r)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ast_isolates_strikeout_and_preserves_sup_sub_markers() {
+        let html = Html::parse_document(
+            r#"<div><p>CO<sub>2</sub> 10<sup>4</sup> <del>OLD_9999</del> <s>STRUCK_1111</s> ACTIVE_100</p></div>"#,
+        );
+        let mut pug = String::new();
+        for ch in html.tree.root().children() {
+            generate_pug_lines(ch, 0, &mut pug, &PugMode::FullContent, &mut None);
+        }
+        assert!(pug.contains("_2"));
+        assert!(pug.contains("^4"));
+        assert!(pug.contains("ACTIVE_100"));
+        assert!(!pug.contains("OLD_9999"));
+        assert!(!pug.contains("STRUCK_1111"));
+    }
 }

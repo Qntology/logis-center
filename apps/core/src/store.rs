@@ -1,7 +1,7 @@
 use anyhow::Result;
 use lancedb::{Connection, connect};
 use lancedb::query::{ExecutableQuery, QueryBase};
-use lancedb::arrow::arrow_array::{RecordBatch, StringArray, Int64Array, Float32Array, FixedSizeListArray, Array, Int32Array, BooleanArray};
+use lancedb::arrow::arrow_array::{RecordBatch, StringArray, StringViewArray, Int64Array, Float32Array, FixedSizeListArray, Array, Int32Array, BooleanArray};
 use lancedb::arrow::arrow_schema::{DataType, Field, Schema};
 use std::sync::Arc;
 use serde::{Serialize, Deserialize};
@@ -217,26 +217,68 @@ pub fn resolve_envelope_field(arg: Option<&str>, data: &Value, key: &str) -> Str
 /// 동점의 순서와 `limit` 경계에서 잘리는 행이 실행마다 같다는 보장이 없습니다. 그 순서는 청크 트랙의 속성별 상한에 남는 문서와
 /// 순위 점수(1 − 순위 × 0.001)를 바꾸므로 여기서 정해 둡니다 (실행마다 결과가 달랐던 주원인은 `search_chunks` 의 문서별 묶기였음).
 /// `key` 열이 없는 결과는 `None` (원래 순서를 그대로 둡니다).
-fn stable_rows(batches: &[RecordBatch], key: &str, descending: bool) -> Option<Vec<(usize, usize, f32)>> {
-    let mut rows: Vec<(usize, usize, f32, String)> = Vec::new();
+#[derive(Clone, Copy)]
+enum ArrowStrCol<'a> {
+    Utf8(&'a StringArray),
+    Utf8View(&'a StringViewArray),
+}
+
+impl<'a> ArrowStrCol<'a> {
+    fn from_col(arr: &'a dyn Array) -> Option<Self> {
+        if let Some(s) = arr.as_any().downcast_ref::<StringArray>() {
+            Some(Self::Utf8(s))
+        } else {
+            arr.as_any().downcast_ref::<StringViewArray>().map(Self::Utf8View)
+        }
+    }
+
+    #[inline]
+    fn value(self, idx: usize) -> &'a str {
+        match self {
+            Self::Utf8(a) => a.value(idx),
+            Self::Utf8View(a) => a.value(idx),
+        }
+    }
+}
+
+fn stable_rows_top_k(
+    batches: &[RecordBatch],
+    key: &str,
+    descending: bool,
+    limit: usize,
+) -> Option<(Vec<(usize, usize, f32)>, usize, bool)> {
+    let mut rows: Vec<(usize, usize, f32, &str)> = Vec::new();
     for (bi, b) in batches.iter().enumerate() {
         if b.num_rows() == 0 {
             continue;
         }
         let k = b.column_by_name(key)?.as_any().downcast_ref::<Float32Array>()?;
-        let ids = b.column(0).as_any().downcast_ref::<StringArray>()?;
+        let ids = ArrowStrCol::from_col(b.column(0).as_ref())?;
         for r in 0..b.num_rows() {
             let v = k.value(r);
-            rows.push((bi, r, if descending { -v } else { v }, ids.value(r).to_string()));
+            rows.push((bi, r, if descending { -v } else { v }, ids.value(r)));
         }
     }
-    rows.sort_by(|a, b| a.2.total_cmp(&b.2).then_with(|| a.3.cmp(&b.3)));
-    Some(rows.into_iter().map(|(bi, r, v, _)| (bi, r, v)).collect())
+    let total = rows.len();
+    let cmp_rows = |a: &(usize, usize, f32, &str), b: &(usize, usize, f32, &str)| {
+        a.2.total_cmp(&b.2).then_with(|| a.3.cmp(b.3))
+    };
+    let mut tie_beyond_limit = false;
+    if total > limit && limit > 0 {
+        // Zero-copy partial O(N) partition via select_nth_unstable_by before sorting top-K slice.
+        rows.select_nth_unstable_by(limit - 1, cmp_rows);
+        let pivot_val = rows[limit - 1].2;
+        tie_beyond_limit = rows[limit..].iter().any(|r| !(pivot_val < r.2));
+        rows.truncate(limit);
+    }
+    rows.sort_by(cmp_rows);
+    Some((
+        rows.into_iter().map(|(bi, r, v, _)| (bi, r, v)).collect(),
+        total,
+        tie_beyond_limit,
+    ))
 }
 
-/// `run(창)` 으로 받은 결과에서 [`stable_rows`] 순서의 앞 `limit` 행 (배치, 행). 받은 행이 창을 채웠고 `limit` 번째 행의 값이 마지막 행과
-/// 같으면 동점 묶음이 창 밖으로 이어질 수 있으므로 창을 두 배로 넓혀 다시 받습니다 (`limit` 의 32 배까지). 벡터 색인이 없는 정확 검색이고
-/// 전문 검색 점수도 창과 무관하므로, 넓혀 받은 뒤 자른 앞 `limit` 행은 원래 결과와 동점의 순서만 다릅니다.
 async fn fetch_stable<F, Fut>(limit: usize, key: &str, descending: bool, run: F) -> Result<(Vec<RecordBatch>, Vec<(usize, usize)>)>
 where
     F: Fn(usize) -> Fut,
@@ -249,14 +291,13 @@ where
     let mut window = limit.saturating_mul(2).max(limit + 16);
     loop {
         let batches = run(window).await?;
-        let Some(rows) = stable_rows(&batches, key, descending) else {
+        let Some((rows, n, tie_beyond_limit)) = stable_rows_top_k(&batches, key, descending, limit) else {
             // 정렬 열이 없으면 받은 순서 그대로 (창을 넓히지 않음)
             let batches = run(limit).await?;
             let order = batches.iter().enumerate().flat_map(|(bi, b)| (0..b.num_rows()).map(move |r| (bi, r))).take(limit).collect();
             return Ok((batches, order));
         };
-        let n = rows.len();
-        if n < window || n <= limit || rows[limit - 1].2 < rows[n - 1].2 || window >= cap {
+        if n < window || n <= limit || !tie_beyond_limit || window >= cap {
             let order = rows.into_iter().take(limit).map(|(b, r, _)| (b, r)).collect();
             return Ok((batches, order));
         }
@@ -337,8 +378,8 @@ impl VectorStore {
                 .await
             {
                 while let Ok(Some(batch)) = stream.try_next().await {
-                    let ids = batch.column_by_name("id").and_then(|c| c.as_any().downcast_ref::<StringArray>());
-                    let datas = batch.column_by_name("data").and_then(|c| c.as_any().downcast_ref::<StringArray>());
+                    let ids = batch.column_by_name("id").and_then(|c| ArrowStrCol::from_col(c.as_ref()));
+                    let datas = batch.column_by_name("data").and_then(|c| ArrowStrCol::from_col(c.as_ref()));
                     if let (Some(ids), Some(datas)) = (ids, datas) {
                         for i in 0..batch.num_rows() {
                             payload_map.insert(ids.value(i).to_string(), datas.value(i).to_string());

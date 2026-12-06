@@ -15,6 +15,7 @@ pub mod canonical;
 pub mod embed_space;
 pub mod envelope;
 pub mod hash;
+pub mod ingest_gate;
 pub mod json_order;
 pub mod logic;
 pub mod lot_materializer;

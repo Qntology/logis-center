@@ -6,6 +6,11 @@
 //! 모델 계층을 모르도록, 비전 트랙 키의 정밀도 꼬리표는 앱이 [`set_vision_precision`] 으로 등록합니다.
 
 use once_cell::sync::Lazy;
+use premium_discount_distill::causal_distill::{
+    check_safe_learn_gates, recycle_confusion_to_gdr1, SafeLearnCandidate, SafeLearnConfig,
+    SafeLearnDecision, SafeLearnPromotionState,
+};
+use premium_discount_distill::shards::{Gdr1Record, NegKind};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::sync::RwLock;
@@ -2060,4 +2065,132 @@ mod team_and_run_tests {
         assert!(chain.verify());
         assert_eq!(chain.entries().len(), 2);
     }
+
+    #[test]
+    fn gate_kind_gdr1_safe_learn_bridge_enforces_pii_quorum_and_revocation() {
+        let mut state = SafeLearnPromotionState::default();
+        let cfg = SafeLearnConfig::default();
+        let y = vec![0.1f32; 768];
+
+        // 1. PII / airgap violation (6+ consecutive digits / URL) must be rejected without GDR1 emission.
+        let pii_cand = SafeLearnCandidate {
+            session_id: "s1",
+            raw_text: "contact 12345678 at https://evil.example",
+            score: 0.95,
+            margin: 0.30,
+            benign_mismatch: false,
+            rejected_in_audit: false,
+        };
+        let (d0, r0) = record_gate_confusion_to_gdr1(
+            "invoice_no",
+            GateKind::Prejudice,
+            &pii_cand,
+            &mut state,
+            &cfg,
+            42,
+            &y,
+            10,
+            [11, 12, 13, 14],
+        )
+        .unwrap();
+        assert_eq!(d0, SafeLearnDecision::RejectedPiiOrAirGap);
+        assert!(r0.is_none());
+
+        // 2. Clean candidate promotes only on 3rd independent session and emits GDR1 with NegKind::StalePriorOverride.
+        for (idx, sid) in ["s1", "s2", "s3"].iter().enumerate() {
+            let clean_cand = SafeLearnCandidate {
+                session_id: sid,
+                raw_text: "vessel bill of lading reference key mismatch",
+                score: 0.88,
+                margin: 0.25,
+                benign_mismatch: false,
+                rejected_in_audit: false,
+            };
+            let (dec, rec) = record_gate_confusion_to_gdr1(
+                "doc_type",
+                GateKind::Prejudice,
+                &clean_cand,
+                &mut state,
+                &cfg,
+                99,
+                &y,
+                100,
+                [101, 102, 103, 104],
+            )
+            .unwrap();
+            if idx < 2 {
+                assert_eq!(dec, SafeLearnDecision::StagedForSessionQuorum);
+                assert!(rec.is_none());
+            } else {
+                assert_eq!(dec, SafeLearnDecision::Promoted);
+                let gdr = rec.expect("promoted session must emit GDR1 record");
+                assert_eq!(gdr.crops[0].neg_kinds[0], NegKind::StalePriorOverride as u8);
+            }
+        }
+
+        // 3. Two audit rejections revoke future promotion permanently.
+        for sid in ["s4", "s5"] {
+            let bad_audit = SafeLearnCandidate {
+                session_id: sid,
+                raw_text: "clean trade token",
+                score: 0.90,
+                margin: 0.20,
+                benign_mismatch: false,
+                rejected_in_audit: true,
+            };
+            let _ = record_gate_confusion_to_gdr1(
+                "doc_type",
+                GateKind::SelfId,
+                &bad_audit,
+                &mut state,
+                &cfg,
+                100,
+                &y,
+                10,
+                [1, 2, 3, 4],
+            )
+            .unwrap();
+        }
+        assert!(state.revoked);
+    }
+}
+
+/// Maps `logis-sds` `GateKind` into counterfactual shard `NegKind`.
+pub fn gate_kind_to_neg_kind(kind: GateKind) -> NegKind {
+    match kind {
+        GateKind::Prejudice => NegKind::StalePriorOverride,
+        GateKind::Format => NegKind::ValueCF,
+        GateKind::Enum => NegKind::SiblingField,
+        GateKind::SelfId => NegKind::LabelEcho,
+    }
+}
+
+/// Safe-learn bridge converting verified `GateKind` confusion events into `Gdr1Record` shards
+/// only after passing benign/PII/quality/3-session-quorum & 2-reject revocation gates.
+pub fn record_gate_confusion_to_gdr1(
+    field: &str,
+    kind: GateKind,
+    cand: &SafeLearnCandidate<'_>,
+    state: &mut SafeLearnPromotionState,
+    cfg: &SafeLearnConfig,
+    doc_id_hash: u64,
+    y_crop_768: &[f32],
+    pos_phrase_id: u32,
+    hard_neg_phrase_ids: [u32; 4],
+) -> anyhow::Result<(SafeLearnDecision, Option<Gdr1Record>)> {
+    record_field_reject(field, kind);
+    let decision = check_safe_learn_gates(cand, state, cfg);
+    if decision != SafeLearnDecision::Promoted {
+        return Ok((decision, None));
+    }
+    let nk = gate_kind_to_neg_kind(kind);
+    let rec = recycle_confusion_to_gdr1(
+        doc_id_hash,
+        y_crop_768,
+        pos_phrase_id,
+        hard_neg_phrase_ids,
+        [nk; 4],
+        1,
+    )?;
+    Ok((decision, Some(rec)))
 }

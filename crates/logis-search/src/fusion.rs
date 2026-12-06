@@ -139,6 +139,71 @@ pub fn literal_ranking(terms: &[String], docs: &[(String, String)]) -> Vec<Strin
     scored.into_iter().map(|(_, i)| docs[i].0.clone()).collect()
 }
 
+/// Top-K bounded literal ranking that additionally promotes Tier-0 exact ID token matches
+/// (`>= 6` chars mixing ASCII letters and digits, e.g. `BL-2026-9901`, `MSCU1234566`) to the front.
+pub fn literal_ranking_top_k(terms: &[String], docs: &[(String, String)], top_k: usize) -> Vec<String> {
+    if top_k == 0 || terms.is_empty() || docs.is_empty() {
+        return Vec::new();
+    }
+    let id_terms: Vec<&str> = terms
+        .iter()
+        .map(String::as_str)
+        .filter(|t| {
+            t.len() >= 6
+                && t.chars().any(|c| c.is_ascii_alphabetic())
+                && t.chars().any(|c| c.is_ascii_digit())
+        })
+        .collect();
+    if id_terms.is_empty() {
+        let mut ranked = literal_ranking(terms, docs);
+        ranked.truncate(top_k);
+        return ranked;
+    }
+    let n = docs.len() as f32;
+    let hits: Vec<Vec<bool>> = docs
+        .iter()
+        .map(|(_, text)| terms.iter().map(|t| text.contains(t.as_str())).collect())
+        .collect();
+    let idf: Vec<f32> = (0..terms.len())
+        .map(|t| {
+            let df = hits.iter().filter(|h| h[t]).count() as f32;
+            if df == 0.0 {
+                0.0
+            } else {
+                ((n + 1.0) / (df + 0.5)).ln().max(0.0)
+            }
+        })
+        .collect();
+    let mut scored: Vec<(usize, f32, usize)> = hits
+        .iter()
+        .enumerate()
+        .filter_map(|(i, h)| {
+            let base: f32 = h
+                .iter()
+                .zip(idf.iter())
+                .filter(|(hit, _)| **hit)
+                .map(|(_, w)| *w)
+                .sum();
+            let id_hits = id_terms
+                .iter()
+                .filter(|&&idt| docs[i].1.contains(idt))
+                .count();
+            if base > 0.0 || id_hits > 0 {
+                Some((id_hits, base, i))
+            } else {
+                None
+            }
+        })
+        .collect();
+    scored.sort_by(|a, b| {
+        b.0.cmp(&a.0)
+            .then_with(|| b.1.total_cmp(&a.1))
+            .then_with(|| docs[a.2].0.cmp(&docs[b.2].0))
+    });
+    scored.truncate(top_k);
+    scored.into_iter().map(|(_, _, i)| docs[i].0.clone()).collect()
+}
+
 /// 🌟 [QUERY DOMAIN] 질의가 가리키는 문서 유형. 가리키는 낱말이 없으면 상품입니다.
 ///   주문 · 배송 문서는 상품명을 함께 담아 상품을 찾는 질의에 같이 걸립니다. 합성 평가에서 정답 유형만 놓고 재면 질의 전체 벡터의
 ///   MRR 이 0.47 에서 0.70 으로 오릅니다. 영문 낱말은 앞부분(orders), 한글은 합성어(주문번호) 를 고려해 포함 여부로 봅니다.
@@ -191,7 +256,7 @@ pub fn query_terms_with_nms(query: &str) -> Vec<String> {
     out
 }
 
-/// Fuses NMS-normalized literal track with caller-provided vector/FTS/sparse/vision tracks via 4+ track RRF.
+/// Fuses NMS-normalized literal track with caller-provided vector/FTS/sparse/vision tracks via single-stage RRF.
 pub fn fuse_query_tracks_with_nms(
     query: &str,
     docs: &[(String, String)],
@@ -200,17 +265,30 @@ pub fn fuse_query_tracks_with_nms(
 ) -> Vec<(String, f32)> {
     let nms_terms = query_terms_with_nms(query);
     let nms_literal = literal_ranking(&nms_terms, docs);
-    if tracks.literal.is_empty() && !nms_literal.is_empty() {
-        let filled = FusionTracks { literal: &nms_literal, ..tracks };
+    if nms_literal.is_empty() {
+        return fuse_query_tracks(&tracks, k);
+    }
+    if tracks.literal.is_empty() {
+        let filled = FusionTracks {
+            literal: &nms_literal,
+            ..tracks
+        };
         return fuse_query_tracks(&filled, k);
     }
-    let mut base = fuse_query_tracks(&tracks, k);
-    if nms_literal.is_empty() {
-        return base;
+    // Single-stage RRF: combine caller literal track and NMS literal track before calling fuse_query_tracks
+    // so tracks are never double-fused.
+    let mut merged_literal: Vec<String> = Vec::with_capacity(tracks.literal.len() + nms_literal.len());
+    let mut seen = std::collections::HashSet::with_capacity(tracks.literal.len() + nms_literal.len());
+    for id in tracks.literal.iter().chain(nms_literal.iter()) {
+        if seen.insert(id.clone()) {
+            merged_literal.push(id.clone());
+        }
     }
-    let ranked_base: Vec<String> = base.iter().map(|(id, _)| id.clone()).collect();
-    base = fuse(&[(&ranked_base, 1.0), (&nms_literal, LITERAL_WEIGHT)], k);
-    base
+    let filled = FusionTracks {
+        literal: &merged_literal,
+        ..tracks
+    };
+    fuse_query_tracks(&filled, k)
 }
 
 /// 🌟 [CONDITION GROUNDING] 조건 값이 이 행의 칸에 실제로 있는지 봅니다. 프론트엔드의 contains 와 같이 대소문자를 무시합니다.
@@ -248,5 +326,40 @@ mod tests {
             FUSION_K,
         );
         assert_eq!(fused.first().map(|(id, _)| id.as_str()), Some("doc-2"));
+    }
+
+    #[test]
+    fn single_stage_rrf_avoids_double_rrf_rank_compression_and_top_k_pins_id() {
+        let docs = vec![
+            ("d1".to_string(), "general invoice bl-0001 summary".to_string()),
+            ("d2".to_string(), "contract msck-2026-99100 special item".to_string()),
+            ("d3".to_string(), "general invoice other summary".to_string()),
+        ];
+        let terms = vec!["msck-2026-99100".to_string(), "invoice".to_string()];
+        let top = literal_ranking_top_k(&terms, &docs, 2);
+        assert_eq!(top, vec!["d2".to_string(), "d1".to_string()]);
+
+        // Verify fuse_query_tracks_with_nms produces exact single-stage RRF scores when tracks.literal is populated.
+        let lit = vec!["d2".to_string()];
+        let vec_track = vec!["d1".to_string(), "d2".to_string()];
+        let fused = fuse_query_tracks_with_nms(
+            "msck-2026-99100",
+            &docs,
+            FusionTracks {
+                vector: &vec_track,
+                literal: &lit,
+                ..Default::default()
+            },
+            FUSION_K,
+        );
+        let expected_single = fuse_query_tracks(
+            &FusionTracks {
+                vector: &vec_track,
+                literal: &lit,
+                ..Default::default()
+            },
+            FUSION_K,
+        );
+        assert_eq!(fused, expected_single);
     }
 }

@@ -4,8 +4,10 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
+use std::sync::Mutex;
 
 use anyhow::{bail, Result};
+use premium_discount_nms::abc_index::AbcSparseIndex;
 use serde::{Deserialize, Serialize};
 
 pub const SPARSE_MAGIC: [u8; 4] = *b"LGSP";
@@ -179,13 +181,25 @@ impl Bm25Analyzer {
     }
 }
 
-/// Persistent Q8 sparse inverted index with tombstones and MaxScore upper-bound pruning.
+#[derive(Debug, Default)]
+struct AbcCache(Mutex<Option<AbcSparseIndex>>);
+
+impl Clone for AbcCache {
+    fn clone(&self) -> Self {
+        let guard = self.0.lock().ok().and_then(|g| g.clone());
+        Self(Mutex::new(guard))
+    }
+}
+
+/// Persistent Q8 sparse inverted index backed by blocked `AbcSparseIndex` (`BMW` / `MaxScore` + `u64` filter mask).
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct SparseIndex {
     docs: Vec<DocMeta>,
     ext_to_doc: HashMap<String, u32>,
     postings: BTreeMap<u32, TermList>,
     scale_max: f32,
+    #[serde(skip)]
+    abc_cache: AbcCache,
 }
 
 impl SparseIndex {
@@ -195,7 +209,34 @@ impl SparseIndex {
             ext_to_doc: HashMap::new(),
             postings: BTreeMap::new(),
             scale_max: 8.0,
+            abc_cache: AbcCache::default(),
         }
+    }
+
+    fn invalidate_abc(&self) {
+        if let Ok(mut g) = self.abc_cache.0.lock() {
+            *g = None;
+        }
+    }
+
+    fn build_abc_index(&self) -> AbcSparseIndex {
+        let mut doc_terms: Vec<Vec<(u32, u32)>> = vec![Vec::new(); self.docs.len()];
+        for (&tid, tl) in &self.postings {
+            for p in &tl.postings {
+                let d = p.doc_id as usize;
+                if d < doc_terms.len() && !self.docs[d].tombstone {
+                    doc_terms[d].push((tid, (p.weight_q8 as u32).max(1)));
+                }
+            }
+        }
+        let mut abc = AbcSparseIndex::new();
+        for (doc_idx, meta) in self.docs.iter().enumerate() {
+            if !meta.tombstone {
+                abc.add_document(doc_idx as u32, &doc_terms[doc_idx], meta.doc_len.max(1));
+            }
+        }
+        abc.finalize();
+        abc
     }
 
     pub fn active_doc_count(&self) -> usize {
@@ -220,6 +261,7 @@ impl SparseIndex {
             if let Some(meta) = self.docs.get_mut(old_id as usize) {
                 meta.tombstone = true;
             }
+            self.invalidate_abc();
         }
     }
 
@@ -260,6 +302,7 @@ impl SparseIndex {
             }
             entry.postings.push(QuantizedPosting { doc_id, weight_q8: q });
         }
+        self.invalidate_abc();
     }
 
     pub fn upsert_text(&mut self, ext_id: &str, mode: &str, cc: &str, doc_type: &str, text: &str) {
@@ -267,7 +310,7 @@ impl SparseIndex {
         self.upsert(ext_id, mode, cc, doc_type, len, &vec);
     }
 
-    /// Search with IDF weighting and MaxScore upper-bound pruning.
+    /// Search via `AbcSparseIndex` (`BMW` for `<= 5` terms / `MaxScore` for `>= 6` terms) with 64-doc `u64` filter mask.
     /// Produces exact top-`limit` `(ext_id, score)` sorted descending.
     pub fn search(
         &self,
@@ -277,95 +320,52 @@ impl SparseIndex {
         cc_filter: Option<&str>,
         type_filter: Option<&[String]>,
     ) -> Vec<(String, f32)> {
-        if query_weights.is_empty() || limit == 0 {
+        if query_weights.is_empty() || limit == 0 || self.docs.is_empty() {
             return Vec::new();
         }
-        let n_docs = self.active_doc_count().max(1) as f32;
-
-        // Gather term posting lists with IDF * query_weight and term max contribution.
-        let mut lists: Vec<(&TermList, f32, f32)> = Vec::new();
-        for &(tid, qw) in query_weights {
-            if !qw.is_finite() || qw <= 0.0 {
+        let mask_words = (self.docs.len() + 63) / 64;
+        let mut allow_mask = vec![0u64; mask_words];
+        let mut any_allowed = false;
+        for (idx, meta) in self.docs.iter().enumerate() {
+            if meta.tombstone {
                 continue;
             }
-            if let Some(tl) = self.postings.get(&tid) {
-                let df = tl.postings.len() as f32;
-                let idf = ((n_docs + 1.0) / (df + 0.5)).ln().max(0.1);
-                let eff_q = qw * idf;
-                lists.push((tl, eff_q, eff_q * tl.max_w));
+            if let Some(m) = mode_filter {
+                if !m.is_empty() && meta.mode != m {
+                    continue;
+                }
             }
+            if let Some(c) = cc_filter {
+                if !c.is_empty() && meta.cc != c {
+                    continue;
+                }
+            }
+            if let Some(types) = type_filter {
+                if !types.is_empty() && !types.iter().any(|t| t == &meta.doc_type) {
+                    continue;
+                }
+            }
+            allow_mask[idx >> 6] |= 1u64 << (idx & 63);
+            any_allowed = true;
         }
-        if lists.is_empty() {
+        if !any_allowed {
             return Vec::new();
         }
-        // Sort terms by descending upper-bound contribution (MaxScore ordering).
-        lists.sort_by(|a, b| b.2.total_cmp(&a.2));
 
-        // Suffix sums of upper bounds for early termination.
-        let mut suffix_ub = vec![0.0f32; lists.len() + 1];
-        for i in (0..lists.len()).rev() {
-            suffix_ub[i] = suffix_ub[i + 1] + lists[i].2;
+        let mut guard = self.abc_cache.0.lock().unwrap_or_else(|e| e.into_inner());
+        if guard.is_none() {
+            *guard = Some(self.build_abc_index());
         }
-
-        let mut scores: HashMap<u32, f32> = HashMap::new();
-        let mut threshold = 0.0f32;
-        let mut scored_count = 0usize;
-
-        for (ti, (tl, eff_q, _ub)) in lists.iter().enumerate() {
-            let rem_ub = suffix_ub[ti];
-            let can_prune_new = scores.len() >= limit && threshold > 0.0 && rem_ub <= threshold;
-
-            for p in &tl.postings {
-                let Some(meta) = self.docs.get(p.doc_id as usize) else {
-                    continue;
-                };
-                if meta.tombstone {
-                    continue;
-                }
-                if let Some(m) = mode_filter {
-                    if !m.is_empty() && meta.mode != m {
-                        continue;
-                    }
-                }
-                if let Some(c) = cc_filter {
-                    if !c.is_empty() && meta.cc != c {
-                        continue;
-                    }
-                }
-                if let Some(types) = type_filter {
-                    if !types.is_empty() && !types.iter().any(|t| t == &meta.doc_type) {
-                        continue;
-                    }
-                }
-                if can_prune_new && !scores.contains_key(&p.doc_id) {
-                    continue;
-                }
-                let contrib = eff_q * self.dequantize(p.weight_q8);
-                *scores.entry(p.doc_id).or_insert(0.0) += contrib;
-                scored_count += 1;
-            }
-            // Refresh kth threshold once we have enough candidates.
-            if scores.len() >= limit && scored_count > limit * 2 {
-                let mut vals: Vec<f32> = scores.values().copied().collect();
-                vals.sort_by(|a, b| b.total_cmp(a));
-                if let Some(&kth) = vals.get(limit - 1) {
-                    threshold = kth;
-                }
-            }
-        }
-
-        let mut ranked: Vec<(String, f32)> = scores
+        let abc = guard.as_ref().expect("populated above");
+        abc.search_exact(query_weights, limit, Some(&allow_mask))
             .into_iter()
-            .filter_map(|(did, s)| {
+            .filter_map(|(doc_id, score)| {
                 self.docs
-                    .get(did as usize)
+                    .get(doc_id as usize)
                     .filter(|m| !m.tombstone)
-                    .map(|m| (m.ext_id.clone(), s))
+                    .map(|m| (m.ext_id.clone(), score))
             })
-            .collect();
-        ranked.sort_by(|a, b| b.1.total_cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
-        ranked.truncate(limit);
-        ranked
+            .collect()
     }
 
     pub fn search_text(
