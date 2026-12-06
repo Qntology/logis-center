@@ -4315,6 +4315,24 @@ impl crate::model::LogisModel {
                 );
                 final_data.as_object_mut().unwrap().insert("text".to_string(), json!(nl));
                 final_data.as_object_mut().unwrap().insert("masked_text".to_string(), json!(masked_nl));
+                if let Some(obj) = final_data.as_object_mut() {
+                    let gv = logis_schema::ingest_gate::gate_ingest_record(
+                        obj,
+                        doc_type,
+                        if is_trade_doc { "shipping" } else { "commerce" },
+                        logis_schema::ingest_gate::ChannelOrigin::UntrustedImageOcr,
+                        &[("id", hashed_id.as_str()), ("type", doc_type)],
+                    );
+                    if gv.stripped_covert_count > 0
+                        || !gv.physical_anomalies.is_empty()
+                        || !gv.rejected_codes.is_empty()
+                    {
+                        emit_term(&format!(
+                            "  🛡️ [INGEST GATE / VISION] covert_stripped={} anomalies={:?} rejected_codes={:?}",
+                            gv.stripped_covert_count, gv.physical_anomalies, gv.rejected_codes
+                        ));
+                    }
+                }
 
                 if is_trade_doc {
                     // 잎을 끌어올릴 중첩 그룹. 배열(line_items/containers)은 아래에서 따로 처리합니다.

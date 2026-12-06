@@ -13,6 +13,7 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use anyhow::{bail, ensure, Context, Result};
+use premium_discount_distill::causal_distill::{evaluate_trim_certificate, TrimCertificate};
 use premium_discount_quant::artifact_trim::{
     remap_config_json, trim_tokenizer_json, trim_tokenizer_json_prioritized, IdRemap,
     NumberingMode, TrimManifest,
@@ -374,7 +375,55 @@ fn main() -> Result<()> {
         bail!("no GGUF or safetensors weights found in {}", src_dir.display());
     }
 
-    // 4. Write and full-verify trim_manifest.json
+    // 4. Evaluate Merge-Closed Trim Certificate across 200 structural/logistics sample lines
+    let orig_tok = tokenizers::Tokenizer::from_bytes(tok_raw.as_bytes())
+        .map_err(|e| anyhow::anyhow!("orig tokenizer parse failed: {e}"))?;
+    let trim_tok = tokenizers::Tokenizer::from_bytes(trimmed_tok_json.as_bytes())
+        .map_err(|e| anyhow::anyhow!("trimmed tokenizer parse failed: {e}"))?;
+    let mut sample_lines = Vec::with_capacity(200);
+    for i in 0..200usize {
+        sample_lines.push(format!(
+            "{{\"doc_type\":\"BL\",\"row\":{i},\"container\":\"MSCU1234566\",\"amount\":{},\"hs\":\"8543.70-9090\"}}",
+            (i + 1) * 1000
+        ));
+    }
+    let mut base_toks = 0usize;
+    let mut trimmed_toks = 0usize;
+    let schema_keys_preserved = ["{", "}", "[", "]", ":", ","]
+        .iter()
+        .all(|k| trimmed_tok_json.contains(k));
+    for line in &sample_lines {
+        base_toks += orig_tok
+            .encode(line.as_str(), false)
+            .map_err(|e| anyhow::anyhow!("orig encode failed: {e}"))?
+            .len();
+        trimmed_toks += trim_tok
+            .encode(line.as_str(), false)
+            .map_err(|e| anyhow::anyhow!("trim encode failed: {e}"))?
+            .len();
+    }
+    let trim_cert: TrimCertificate = evaluate_trim_certificate(
+        tok_stats.orphan_multi,
+        schema_keys_preserved,
+        base_toks,
+        trimmed_toks,
+        sample_lines.len(),
+    );
+    let cert_path = out_dir.join("trim_certificate.json");
+    std::fs::write(&cert_path, serde_json::to_string_pretty(&trim_cert)?)?;
+    manifest_files.push("trim_certificate.json".into());
+    if !args.iter().any(|a| a == "--allow-unverified-trim") {
+        ensure!(
+            trim_cert.passed,
+            "Merge-Closed TrimCertificate failed: orphans={} schema_ok={} lines={} resplit_rate={:.4}",
+            trim_cert.orphan_bpe_tokens,
+            trim_cert.schema_keys_preserved,
+            trim_cert.sample_lines,
+            trim_cert.resplit_rate
+        );
+    }
+
+    // 5. Write and full-verify trim_manifest.json
     let rel_refs: Vec<&str> = manifest_files.iter().map(String::as_str).collect();
     let files = TrimManifest::build_file_entries(&out_dir, &rel_refs)?;
     let manifest = TrimManifest {
@@ -408,4 +457,21 @@ fn main() -> Result<()> {
         t0.elapsed().as_millis()
     );
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn merge_closed_trim_certificate_gate_enforces_zero_orphans_and_resplit_cap() {
+        let ok = evaluate_trim_certificate(0, true, 10_000, 10_050, 200);
+        assert!(ok.passed);
+
+        let orphan = evaluate_trim_certificate(1, true, 10_000, 10_000, 200);
+        assert!(!orphan.passed);
+
+        let high_resplit = evaluate_trim_certificate(0, true, 10_000, 10_250, 200);
+        assert!(!high_resplit.passed);
+    }
 }

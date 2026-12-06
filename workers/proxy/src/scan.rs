@@ -301,7 +301,17 @@ async fn body(ctx: &mut Ctx, env: &Env) -> R<Flow> {
         }
     }
 
-    ctx.content = crate::pug::convert_html_to_clean_pug(&task.g("body")?);
+    let raw_pug = crate::pug::convert_html_to_clean_pug(&task.g("body")?);
+    let dm = logis_schema::ingest_gate::sanitize_and_datamark(&raw_pug.to_str(), '^');
+    if dm.stripped_covert_count > 0 || !dm.injection_markers_found.is_empty() {
+        console_log!(
+            "[INGEST-GATE] stripped_covert=",
+            dm.stripped_covert_count,
+            "injections=",
+            dm.injection_markers_found.len()
+        );
+    }
+    ctx.content = V::from(dm.clean_text);
 
     console_log!("content.length", ctx.content.length()?);
 

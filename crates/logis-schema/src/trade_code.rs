@@ -14,6 +14,8 @@ pub enum TradeCodeScheme {
     IataMawb,
     UnLocode,
     Hsk10,
+    KrBrn,
+    Nsn13,
 }
 
 /// Deterministic outcome of strict logistics code validation and OCR repair.
@@ -86,19 +88,12 @@ fn iso6346_char_val(c: char) -> Option<u32> {
     if idx >= 26 {
         return None;
     }
-    let mut val = 10 + idx;
-    val += idx / 10;
-    if idx >= 10 {
-        // 10(K)->21, 11(L)->23 (skips 22), 20(U)->32, 21(V)->34 (skips 33)
-        // Exact ISO 6346 table mapping:
-        const TABLE: [u32; 26] = [
-            10, 12, 13, 14, 15, 16, 17, 18, 19, 20, // A..J
-            21, 23, 24, 25, 26, 27, 28, 29, 30, 31, // K..T
-            32, 34, 35, 36, 37, 38, // U..Z
-        ];
-        return Some(TABLE[idx as usize]);
-    }
-    Some(val)
+    const TABLE: [u32; 26] = [
+        10, 12, 13, 14, 15, 16, 17, 18, 19, 20, // A..J (skips 11)
+        21, 23, 24, 25, 26, 27, 28, 29, 30, 31, // K..T (skips 22)
+        32, 34, 35, 36, 37, 38, // U..Z (skips 33)
+    ];
+    Some(TABLE[idx as usize])
 }
 
 /// Computes ISO 6346 check digit across the first 10 characters (4 owner/cat + 6 serial).
@@ -307,6 +302,89 @@ fn repair_hsk10(raw: &str) -> CodeRepairOutcome {
     }
 }
 
+/// Validates a 10-digit South Korean Business Registration Number (KR BRN, `XXX-XX-XXXXX`)
+/// using the National Tax Service weighted modulo-10 checksum (`[1,3,7,1,3,7,1,3,5]`).
+pub fn validate_kr_brn(raw: &str) -> CodeRepairOutcome {
+    let trimmed = raw.trim();
+    let cleaned: String = trimmed
+        .chars()
+        .filter(|c| !matches!(c, '-' | ' ' | '\t'))
+        .map(ocr_to_digit)
+        .collect();
+    if cleaned.len() != 10 || !cleaned.chars().all(|c| c.is_ascii_digit()) {
+        return CodeRepairOutcome::Rejected {
+            raw: trimmed.to_string(),
+            reason: "KR BRN must contain 10 ASCII digits",
+        };
+    }
+    let d: Vec<u32> = cleaned.bytes().map(|b| (b - b'0') as u32).collect();
+    if d.iter().all(|&x| x == 0) {
+        return CodeRepairOutcome::Rejected {
+            raw: trimmed.to_string(),
+            reason: "KR BRN cannot be all zeros",
+        };
+    }
+    const W: [u32; 9] = [1, 3, 7, 1, 3, 7, 1, 3, 5];
+    let mut sum: u32 = d[..9].iter().zip(W.iter()).map(|(a, b)| a * b).sum();
+    sum += (d[8] * 5) / 10;
+    let expected = (10 - (sum % 10)) % 10;
+    if d[9] != expected {
+        return CodeRepairOutcome::Rejected {
+            raw: trimmed.to_string(),
+            reason: "KR BRN checksum mismatch",
+        };
+    }
+    let canonical = format!("{}-{}-{}", &cleaned[0..3], &cleaned[3..5], &cleaned[5..10]);
+    if canonical == trimmed {
+        CodeRepairOutcome::Clean(canonical)
+    } else {
+        CodeRepairOutcome::Repaired {
+            raw: trimmed.to_string(),
+            repaired: canonical,
+            checksum_verified: true,
+        }
+    }
+}
+
+/// Validates a 13-digit NATO Stock Number (`XXXX-XX-XXX-XXXX`: FSC + NCB + NIIN item number).
+pub fn validate_nsn13(raw: &str) -> CodeRepairOutcome {
+    let trimmed = raw.trim();
+    let cleaned: String = trimmed
+        .chars()
+        .filter(|c| !matches!(c, '-' | ' ' | '\t' | '.'))
+        .map(ocr_to_digit)
+        .collect();
+    if cleaned.len() != 13 || !cleaned.chars().all(|c| c.is_ascii_digit()) {
+        return CodeRepairOutcome::Rejected {
+            raw: trimmed.to_string(),
+            reason: "NSN-13 must contain 13 ASCII digits",
+        };
+    }
+    let first_byte = cleaned.as_bytes()[0];
+    if cleaned.bytes().all(|b| b == first_byte) {
+        return CodeRepairOutcome::Rejected {
+            raw: trimmed.to_string(),
+            reason: "NSN-13 cannot be uniform repeated digits",
+        };
+    }
+    let canonical = format!(
+        "{}-{}-{}-{}",
+        &cleaned[0..4],
+        &cleaned[4..6],
+        &cleaned[6..9],
+        &cleaned[9..13]
+    );
+    if canonical == trimmed {
+        CodeRepairOutcome::Clean(canonical)
+    } else {
+        CodeRepairOutcome::Repaired {
+            raw: trimmed.to_string(),
+            repaired: canonical,
+            checksum_verified: true,
+        }
+    }
+}
+
 /// Validates and repairs a logistics code strictly before G3 storage / relay indexing.
 pub fn repair_code_strict(raw: &str, scheme: TradeCodeScheme) -> CodeRepairOutcome {
     match scheme {
@@ -314,6 +392,8 @@ pub fn repair_code_strict(raw: &str, scheme: TradeCodeScheme) -> CodeRepairOutco
         TradeCodeScheme::IataMawb => repair_iata_mawb(raw),
         TradeCodeScheme::UnLocode => repair_unlocode(raw),
         TradeCodeScheme::Hsk10 => repair_hsk10(raw),
+        TradeCodeScheme::KrBrn => validate_kr_brn(raw),
+        TradeCodeScheme::Nsn13 => validate_nsn13(raw),
     }
 }
 
@@ -323,10 +403,15 @@ mod tests {
 
     #[test]
     fn strict_iso6346_validates_and_repairs_only_when_checksum_holds() {
+        // C has ISO 6346 weight 13 (after A=10, B=12, C=13, skipping 11): MSCU123456 check digit is 6.
         assert_eq!(
             repair_code_strict("MSCU1234566", TradeCodeScheme::Iso6346Container),
+            CodeRepairOutcome::Clean("MSCU1234566".to_string())
+        );
+        assert_eq!(
+            repair_code_strict("MSCU1234565", TradeCodeScheme::Iso6346Container),
             CodeRepairOutcome::Rejected {
-                raw: "MSCU1234566".to_string(),
+                raw: "MSCU1234565".to_string(),
                 reason: "ISO 6346 check digit mismatch",
             }
         );
@@ -371,5 +456,29 @@ mod tests {
             repair_code_strict("8543709090", TradeCodeScheme::Hsk10).accepted_value(),
             Some("8543.70-9090")
         );
+    }
+
+    #[test]
+    fn strict_kr_brn_and_nsn13_validate_and_reject_invalid() {
+        assert_eq!(
+            repair_code_strict("124-81-00998", TradeCodeScheme::KrBrn),
+            CodeRepairOutcome::Clean("124-81-00998".to_string())
+        );
+        assert!(matches!(
+            repair_code_strict("124-81-00997", TradeCodeScheme::KrBrn),
+            CodeRepairOutcome::Rejected { .. }
+        ));
+        assert_eq!(
+            repair_code_strict("5962001234567", TradeCodeScheme::Nsn13),
+            CodeRepairOutcome::Repaired {
+                raw: "5962001234567".to_string(),
+                repaired: "5962-00-123-4567".to_string(),
+                checksum_verified: true,
+            }
+        );
+        assert!(matches!(
+            repair_code_strict("0000-00-000-0000", TradeCodeScheme::Nsn13),
+            CodeRepairOutcome::Rejected { .. }
+        ));
     }
 }

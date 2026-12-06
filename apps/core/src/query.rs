@@ -1534,8 +1534,8 @@ pub async fn fuse_whole_query_for_mode<E: Fn(&str)>(
     let fts: Vec<String> = fts_rows.iter().map(|(id, _)| id.clone()).collect();
     let sparse: Vec<String> = sparse_rows.iter().map(|(id, _, _)| id.clone()).collect();
     let chunks: Vec<String> = chunk_rows.iter().map(|c| c.1.clone()).collect();
-    let terms = sf::query_terms(query);
-    let literal = sf::literal_ranking(&terms, &pool);
+    let terms = sf::query_terms_with_nms(query);
+    let literal = sf::literal_ranking_top_k(&terms, &pool, 200);
     let typed_vector: Vec<String> = typed_rows.iter().map(|(id, _)| id.clone()).collect();
     let typed_chunk_ids: Vec<String> = typed_chunks.iter().map(|c| c.1.clone()).collect();
     let typed_sparse: Vec<String> = typed_sparse_rows.iter().map(|(id, _, _)| id.clone()).collect();

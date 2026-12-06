@@ -314,6 +314,14 @@ pub async fn run(ctx: &mut Ctx, env: &Env) -> R<Flow> {
             let t = if ctx.item.g("recipient_match")?.truthy() { "receiving" } else { "shipping" };
             ctx.item.s_("type", V::from(t))?;
 
+            // Channel Separation & covert Unicode/bidi cleanup prior to serialization/embedding
+            let clean_text = logis_schema::ingest_gate::sanitize_and_datamark(&ctx.item.g("text")?.to_str(), '^').clean_text;
+            ctx.item.s_("text", V::from(clean_text))?;
+            let clean_no = logis_schema::ingest_gate::sanitize_and_datamark(&or(ctx.item.g("no")?, "").to_str(), '^').clean_text;
+            ctx.item.s_("no", V::from(clean_no))?;
+            let eff_mode = logis_schema::ingest_gate::infer_canonical_mode(t, "shipping");
+            ctx.item.s_("mode", V::from(eff_mode))?;
+
             // 추후에 반품인지 아닌지 추가해야함
             ctx.arr = gzip_json(&obj! {
                 "no" => or(ctx.item.g("no")?, ""),

@@ -10,6 +10,7 @@ repository.workspace = true
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
+logis-schema.workspace = true
 logis-worker-common.workspace = true
 scraper.workspace = true
 url = "2"

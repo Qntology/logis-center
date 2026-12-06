@@ -980,6 +980,16 @@ pub fn gumbel_expected_max_keff(k: usize, bank_cohesion: f32) -> f32 {
     ((2.0 * k_eff.ln()).sqrt() - 0.5772 / k_eff.max(2.0)).max(0.0)
 }
 
+/// Finite-DOF Spherical-Beta expected maximum `B(K, Q)` from `premium-discount-sds::stats`.
+pub fn spherical_expected_max(k: usize, q: usize) -> f32 {
+    premium_discount_sds::stats::spherical_beta_expected_max(k, q)
+}
+
+/// Cohesion-adjusted Spherical-Beta expected maximum `B(K_eff, Q)` from `premium-discount-sds::stats`.
+pub fn spherical_expected_max_keff(k: usize, q: usize, bank_cohesion: f32) -> f32 {
+    premium_discount_sds::stats::spherical_beta_expected_max_keff(k, q, bank_cohesion)
+}
+
 pub fn gumbel_max_sd(n: usize) -> f32 {
     let z = gumbel_expected_z(n);
     if z <= 1e-6 { 0.0 } else { std::f32::consts::PI / 6.0f32.sqrt() / z }

@@ -24,7 +24,19 @@ pub use lv_core::gemma_embed::{
     with_prompt_titled, EmbedIntent, EmbedMode, GemmaEmbedder, GemmaLoadOptions, GemmaPart, Role,
     SwitchingPolicy, MAX_INPUT_TOKENS, MRL_256_DIM, TEXT_VOCAB_SIZE, WEIGHTS_FILE,
 };
+pub use premium_discount_distill::mrl::reject_f16_embedding_dtype;
 pub use premium_discount_distill::role::EmbedRoleId;
+
+/// Explicitly rejects `DType::F16` to prevent activation overflow in `google/embeddinggemma-2`
+/// (requires `F32` on CPU or `BF16`/`F32` on GPU).
+pub fn validate_embedding_dtype(dtype: DType) -> Result<()> {
+    match dtype {
+        DType::F16 => reject_f16_embedding_dtype("f16"),
+        DType::BF16 => reject_f16_embedding_dtype("bf16"),
+        DType::F32 => reject_f16_embedding_dtype("f32"),
+        other => reject_f16_embedding_dtype(&format!("{other:?}")),
+    }
+}
 
 static EMBED_BATCHED_ENV: once_cell::sync::Lazy<Option<bool>> = once_cell::sync::Lazy::new(|| {
     let v = std::env::var("LOGIS_EMBED_BATCHED").ok().map(|v| v.trim() != "0");
@@ -103,6 +115,7 @@ impl EmbeddingModel {
         let vram_snap_after = crate::utils::device_utils::device_vram_snapshot(device);
 
         let dtype = if device.is_cpu() { DType::F32 } else { DType::BF16 };
+        validate_embedding_dtype(dtype)?;
         let table_mode = inner.token_table_mode();
         let weights_path = lv_core::gemma_embed::weights_file(&model_dir)
             .unwrap_or_else(|| model_dir.join(WEIGHTS_FILE));
@@ -457,5 +470,12 @@ mod space_tests {
         assert_eq!(batch[0], s);
         assert!(batch[1].iter().all(|&x| x == 0.0));
         assert!((dot_unit_fast(&q, &q) - 1.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn f16_dtype_is_explicitly_rejected_for_embeddinggemma2() {
+        assert!(validate_embedding_dtype(DType::F16).is_err());
+        assert!(validate_embedding_dtype(DType::BF16).is_ok());
+        assert!(validate_embedding_dtype(DType::F32).is_ok());
     }
 }

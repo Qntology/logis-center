@@ -265,6 +265,9 @@ pub fn extract_document_text(file_path: &str) -> anyhow::Result<String> {
                         let mut in_tr = false;
                         let mut in_tc = false;
                         let mut in_t = false;
+                        let mut del_depth: usize = 0;
+                        let mut in_run_strike = false;
+                        let mut run_vert: u8 = 0; // 0=normal, 1=superscript (^), 2=subscript (_)
 
                         loop {
                             match reader.read_event() {
@@ -280,15 +283,72 @@ pub fn extract_document_text(file_path: &str) -> anyhow::Result<String> {
                                     } else if tag_name == b"w:tc" || tag_name == b"hp:tc" {
                                         in_tc = true;
                                         current_cell = String::new();
+                                    } else if tag_name == b"w:del" {
+                                        del_depth += 1;
+                                    } else if tag_name == b"w:r" || tag_name == b"hp:run" {
+                                        in_run_strike = false;
+                                        run_vert = 0;
+                                    } else if tag_name == b"w:strike"
+                                        || tag_name == b"hp:strikeout"
+                                        || tag_name == b"hp:strike"
+                                    {
+                                        in_run_strike = true;
+                                    } else if tag_name == b"hp:supscript" {
+                                        run_vert = 1;
+                                    } else if tag_name == b"hp:subscript" {
+                                        run_vert = 2;
+                                    } else if tag_name == b"w:vertAlign" || tag_name == b"hp:vertAlign" {
+                                        for attr in e.attributes().flatten() {
+                                            if attr.key.local_name().as_ref() == b"val" {
+                                                if let Ok(v) = std::str::from_utf8(&attr.value) {
+                                                    run_vert = match v.trim().to_ascii_lowercase().as_str() {
+                                                        "superscript" => 1,
+                                                        "subscript" => 2,
+                                                        _ => 0,
+                                                    };
+                                                }
+                                            }
+                                        }
                                     } else if tag_name == b"w:t" || tag_name == b"hp:t" {
                                         in_t = true;
                                     }
                                 },
+                                Ok(quick_xml::events::Event::Empty(ref e)) => {
+                                    let name = e.name();
+                                    let tag_name = name.as_ref();
+                                    if tag_name == b"w:strike"
+                                        || tag_name == b"hp:strikeout"
+                                        || tag_name == b"hp:strike"
+                                    {
+                                        in_run_strike = true;
+                                    } else if tag_name == b"hp:supscript" {
+                                        run_vert = 1;
+                                    } else if tag_name == b"hp:subscript" {
+                                        run_vert = 2;
+                                    } else if tag_name == b"w:vertAlign" || tag_name == b"hp:vertAlign" {
+                                        for attr in e.attributes().flatten() {
+                                            if attr.key.local_name().as_ref() == b"val" {
+                                                if let Ok(v) = std::str::from_utf8(&attr.value) {
+                                                    run_vert = match v.trim().to_ascii_lowercase().as_str() {
+                                                        "superscript" => 1,
+                                                        "subscript" => 2,
+                                                        _ => 0,
+                                                    };
+                                                }
+                                            }
+                                        }
+                                    }
+                                },
                                 Ok(quick_xml::events::Event::Text(e)) => {
-                                    if in_t {
+                                    if in_t && del_depth == 0 && !in_run_strike {
                                         // quick-xml API 버전에 의존하지 않고 안전하게 문자열 디코딩 및 특수기호 언이스케이프 처리
                                         let raw_str = String::from_utf8_lossy(&e);
-                                        let text = raw_str.replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&").replace("&quot;", "\"").replace("&apos;", "'");
+                                        let decoded = raw_str.replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&").replace("&quot;", "\"").replace("&apos;", "'");
+                                        let text = match run_vert {
+                                            1 if !decoded.trim().is_empty() => format!("^{}", decoded.trim()),
+                                            2 if !decoded.trim().is_empty() => format!("_{}", decoded.trim()),
+                                            _ => decoded,
+                                        };
                                         
                                         if in_tc {
                                             current_cell.push_str(&text);
@@ -323,6 +383,11 @@ pub fn extract_document_text(file_path: &str) -> anyhow::Result<String> {
                                         current_row.push(current_cell.trim().to_string());
                                     } else if tag_name == b"w:t" || tag_name == b"hp:t" {
                                         in_t = false;
+                                    } else if tag_name == b"w:del" {
+                                        del_depth = del_depth.saturating_sub(1);
+                                    } else if tag_name == b"w:r" || tag_name == b"hp:run" {
+                                        in_run_strike = false;
+                                        run_vert = 0;
                                     } else if tag_name == b"w:p" || tag_name == b"hp:p" {
                                         if in_tc {
                                             current_cell.push(' '); // 셀 내부의 줄바꿈을 공백으로 치환하여 보존
@@ -424,5 +489,42 @@ pub fn extract_document_pages(file_path: &str) -> anyhow::Result<Vec<String>> {
             let whole = extract_document_text(file_path)?;
             Ok(vec![whole])
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+
+    #[test]
+    fn docx_parser_isolates_strike_and_del_and_preserves_superscript_subscript() {
+        let xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:body>
+    <w:p>
+      <w:r><w:t>ACTIVE_900</w:t></w:r>
+      <w:r><w:rPr><w:vertAlign w:val="superscript"/></w:rPr><w:t>4</w:t></w:r>
+      <w:r><w:rPr><w:strike/></w:rPr><w:t>OLD_STRUCK_500</w:t></w:r>
+      <w:del><w:r><w:t>DELETED_200</w:t></w:r></w:del>
+      <w:r><w:rPr><w:vertAlign w:val="subscript"/></w:rPr><w:t>2</w:t></w:r>
+    </w:p>
+  </w:body>
+</w:document>"#;
+        let path = std::env::temp_dir().join(format!("lc-doc-ast-{}.docx", std::process::id()));
+        {
+            let f = std::fs::File::create(&path).unwrap();
+            let mut zw = zip::ZipWriter::new(f);
+            zw.start_file("word/document.xml", zip::write::SimpleFileOptions::default()).unwrap();
+            zw.write_all(xml.as_bytes()).unwrap();
+            zw.finish().unwrap();
+        }
+        let extracted = extract_document_text(path.to_str().unwrap()).unwrap();
+        let _ = std::fs::remove_file(&path);
+        assert!(extracted.contains("ACTIVE_900"));
+        assert!(extracted.contains("^4"));
+        assert!(extracted.contains("_2"));
+        assert!(!extracted.contains("OLD_STRUCK_500"));
+        assert!(!extracted.contains("DELETED_200"));
     }
 }
