@@ -7,5 +7,7 @@
 
 pub mod compression;
 pub mod documents;
+pub mod packet;
 
 pub use documents::*;
+pub use packet::*;

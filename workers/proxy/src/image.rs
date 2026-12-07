@@ -166,6 +166,25 @@ pub async fn run(ctx: &mut Ctx, env: &Env) -> R<Flow> {
     ctx.item.s_("type", ctx.type_.clone())?;
     ctx.item.s_("no", normalize_numeric_homoglyphs(&ctx.item.g("tracking_number")?))?;
     ctx.item.s_("no", clean_number(&ctx.item.g("no")?)?)?;
+    if logis_schema::logistics_domain::is_korean_safe_number(&ctx.item.g("no")?.to_str()) {
+        let mut alt = String::new();
+        if let Ok(barcodes) = ctx.item.g("barcodes") {
+            if barcodes.is_arr() {
+                for b in barcodes.items() {
+                    let cand = clean_number(&normalize_numeric_homoglyphs(&b))?.to_str();
+                    if !cand.is_empty() && !logis_schema::logistics_domain::is_korean_safe_number(&cand) {
+                        alt = cand;
+                        break;
+                    }
+                }
+            }
+        }
+        if alt.is_empty() {
+            ctx.fallback = V::from("ShippingLabel Not Found");
+            return Ok(Flow::Continue);
+        }
+        ctx.item.s_("no", V::from(alt))?;
+    }
 
     let key = add(&add(&ctx.item.g("type")?, &team.g("id")?), &ctx.item.g("no")?);
     ctx.item.s_("index", V::Num(crc32(&hash_id(&key)?)?))?;
@@ -326,6 +345,7 @@ pub async fn run(ctx: &mut Ctx, env: &Env) -> R<Flow> {
             ctx.arr = gzip_json(&obj! {
                 "no" => or(ctx.item.g("no")?, ""),
                 "type" => ctx.item.g("type")?,
+                "mode" => V::from(eff_mode),
                 "text" => ctx.item.g("text")?,
                 "link" => V::Null,
                 "time" => now.clone(),
@@ -336,6 +356,7 @@ pub async fn run(ctx: &mut Ctx, env: &Env) -> R<Flow> {
                 "id" => ctx.item.g("id")?,
                 "no" => or(ctx.item.g("no")?, ""),
                 "type" => ctx.item.g("type")?,
+                "mode" => V::from(eff_mode),
                 "from" => task.g("from")?,
                 "to" => task.g("to")?,
                 "cc" => task.g("cc")?,

@@ -4494,6 +4494,24 @@ impl crate::model::LogisModel {
                     if let Some(o) = final_data.as_object_mut() {
                         o.insert(crate::utils::canonical::LEDGER_KEY.to_string(), json!("count"));
                     }
+                    let extracted_containers = logis_schema::logistics_domain::extract_containers(&final_data);
+                    if !extracted_containers.is_empty() {
+                        if let Some(o) = final_data.as_object_mut() {
+                            o.entry("containers".to_string())
+                                .or_insert_with(|| json!(extracted_containers));
+                        }
+                    }
+                    let relay_key = logis_schema::hash::canonical_relay_key(doc_type, &hashed_cc, raw_no);
+                    if !relay_key.is_empty() {
+                        if let Some(o) = final_data.as_object_mut() {
+                            o.insert("canonical_relay_key".to_string(), json!(relay_key));
+                        }
+                    }
+                    let _vision_verify = crate::model::trade_verify::verify_and_enrich_extracted_trade_doc(
+                        doc_type,
+                        &mut final_data,
+                        &hashed_id,
+                    );
                     crate::scheduler::relay_ledger::add_delta(
                         &mut vision_stats,
                         doc_type,
@@ -4525,6 +4543,17 @@ impl crate::model::LogisModel {
                     Some(&ref_val),
                     Some(&item_digest)
                 ).await;
+                if is_trade_doc {
+                    let _ = db
+                        .apply_and_persist_supersede_chain(
+                            &team_id,
+                            &hashed_cc,
+                            doc_type,
+                            &hashed_id,
+                            &final_data,
+                        )
+                        .await;
+                }
 
                 {
                     let chunk_cancel = cancel_token

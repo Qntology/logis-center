@@ -1702,12 +1702,27 @@ fn phone_skeleton(romanized: &str) -> Vec<PhoneClass> {
     out
 }
 
-fn romanize_for_phonetics(text: &str) -> String {
+pub fn romanize_for_phonetics(text: &str) -> String {
     any_ascii::any_ascii(text)
         .to_lowercase()
         .chars()
         .map(|c| if c.is_ascii_lowercase() { c } else { ' ' })
         .collect()
+}
+
+/// Returns a coarse phonetic class for the first vowel in `text`:
+/// `0` = front (`e`, `i`, `y`), `1` = open/central (`a`), `2` = rounded/back (`o`, `u`).
+pub fn first_vowel_class(text: &str) -> Option<u8> {
+    let rom = romanize_for_phonetics(text);
+    for c in rom.chars() {
+        match c {
+            'e' | 'i' | 'y' => return Some(0),
+            'a' => return Some(1),
+            'o' | 'u' => return Some(2),
+            _ => {}
+        }
+    }
+    None
 }
 
 const LETTER_NAMES: [&str; 26] = [
@@ -2934,4 +2949,98 @@ where
     }
 
     final_chunks
+}
+
+/// Row-scoped chunk preserving item row boundary (`row_index: Some(idx)`) vs document header (`None`)
+/// so multi-item attributes (`origin_country`, `hs_code`, `unit_price`) never cross-contaminate across rows.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RowScopedChunk {
+    pub row_index: Option<usize>,
+    pub property: String,
+    pub value: String,
+    pub chunk_text: String,
+}
+
+/// Extracts header chunks (`row_index: None`) and per-row line-item chunks (`row_index: Some(i)`)
+/// across `items`, `line_items`, `trade_lines`, and `order_lines`.
+pub fn extract_row_scoped_chunks(json_val: &serde_json::Value) -> Vec<RowScopedChunk> {
+    let mut out = Vec::new();
+    let Some(obj) = json_val.as_object() else {
+        return out;
+    };
+    const SKIP_KEYS: &[&str] = &[
+        "items",
+        "line_items",
+        "trade_lines",
+        "order_lines",
+        "vector",
+        "vision_vec",
+        "data",
+        "json_data",
+        "text",
+        "masked_text",
+        "digest",
+    ];
+    for (k, v) in logis_schema::json_order::sorted_iter(obj) {
+        if SKIP_KEYS.contains(&k.as_str()) {
+            continue;
+        }
+        match v {
+            serde_json::Value::String(s) if !s.trim().is_empty() => {
+                let clean = s.trim().to_string();
+                out.push(RowScopedChunk {
+                    row_index: None,
+                    property: k.clone(),
+                    value: clean.clone(),
+                    chunk_text: format!("Its {} is {}.", k.replace('_', " "), clean),
+                });
+            }
+            serde_json::Value::Number(n) => {
+                let clean = n.to_string();
+                out.push(RowScopedChunk {
+                    row_index: None,
+                    property: k.clone(),
+                    value: clean.clone(),
+                    chunk_text: format!("Its {} is {}.", k.replace('_', " "), clean),
+                });
+            }
+            serde_json::Value::Bool(b) => {
+                let clean = b.to_string();
+                out.push(RowScopedChunk {
+                    row_index: None,
+                    property: k.clone(),
+                    value: clean.clone(),
+                    chunk_text: format!("Its {} is {}.", k.replace('_', " "), clean),
+                });
+            }
+            _ => {}
+        }
+    }
+    for arr_key in ["trade_lines", "order_lines", "line_items", "items"] {
+        if let Some(arr) = obj.get(arr_key).and_then(|v| v.as_array()) {
+            if arr.is_empty() {
+                continue;
+            }
+            for (idx, row) in arr.iter().enumerate() {
+                if let Some(ro) = row.as_object() {
+                    for (rk, rv) in logis_schema::json_order::sorted_iter(ro) {
+                        let val_str = match rv {
+                            serde_json::Value::String(s) if !s.trim().is_empty() => s.trim().to_string(),
+                            serde_json::Value::Number(n) => n.to_string(),
+                            serde_json::Value::Bool(b) => b.to_string(),
+                            _ => continue,
+                        };
+                        out.push(RowScopedChunk {
+                            row_index: Some(idx),
+                            property: rk.clone(),
+                            value: val_str.clone(),
+                            chunk_text: format!("[Row {}] Its {} is {}.", idx + 1, rk.replace('_', " "), val_str),
+                        });
+                    }
+                }
+            }
+            break;
+        }
+    }
+    out
 }

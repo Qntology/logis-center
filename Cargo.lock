@@ -6301,6 +6301,7 @@ dependencies = [
  "pdf-extract",
  "quick-xml 0.41.0",
  "regex",
+ "serde",
  "serde_json",
  "zip 8.6.0",
 ]

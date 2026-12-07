@@ -199,15 +199,9 @@ pub async fn start_background_worker(
                 match process_task(task.clone(), &store, &model, &cancellation_token, &app_handle, current_device_pref.clone()).await {
                     Ok(_) => {
                         println!("[Scheduler] Task completed: {}", task.id);
-                        
-                        
-                        if let Ok(mut w) = crate::ACTIVE_TASK_MEM.write() { 
-                            if let Some(task_val) = w.as_mut() {
-                                if let Some(obj) = task_val.as_object_mut() {
-                                    obj.insert("status".to_string(), json!(9));
-                                    obj.insert("updated_at".to_string(), json!(chrono::Utc::now().timestamp_millis()));
-                                }
-                            }
+
+                        if let Ok(mut w) = crate::ACTIVE_TASK_MEM.write() {
+                            *w = None;
                         }
 
                         {
