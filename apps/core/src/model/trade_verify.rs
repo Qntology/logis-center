@@ -168,17 +168,36 @@ pub fn verify_and_enrich_extracted_trade_doc(
                 }
             }
         }
-        if let Some(items) = obj.get_mut("items").and_then(|v| v.as_array_mut()) {
-            for it in items.iter_mut() {
-                if let Some(io) = it.as_object_mut() {
-                    try_repair_field(
-                        io,
-                        "hs_code",
-                        TradeCodeScheme::Hsk10,
-                        &mut repaired_codes,
-                        &mut rejected_codes,
-                    );
+        for arr_key in ["items", "line_items"] {
+            if let Some(items) = obj.get_mut(arr_key).and_then(|v| v.as_array_mut()) {
+                for it in items.iter_mut() {
+                    if let Some(io) = it.as_object_mut() {
+                        try_repair_field(
+                            io,
+                            "hs_code",
+                            TradeCodeScheme::Hsk10,
+                            &mut repaired_codes,
+                            &mut rejected_codes,
+                        );
+                    }
                 }
+            }
+        }
+        let items_non_empty = obj
+            .get("items")
+            .and_then(|v| v.as_array())
+            .map_or(false, |a| !a.is_empty());
+        let line_items_non_empty = obj
+            .get("line_items")
+            .and_then(|v| v.as_array())
+            .map_or(false, |a| !a.is_empty());
+        if items_non_empty && !line_items_non_empty {
+            if let Some(cloned) = obj.get("items").cloned() {
+                obj.insert("line_items".to_string(), cloned);
+            }
+        } else if line_items_non_empty && !items_non_empty {
+            if let Some(cloned) = obj.get("line_items").cloned() {
+                obj.insert("items".to_string(), cloned);
             }
         }
     }

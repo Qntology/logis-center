@@ -18,12 +18,10 @@ fn salvage(content: String) -> V {
         }
     }
     let cleaned = strip_fences(&content);
-    // 원본: content = parseDirtyJson(content); return JSON.parse(content) — 실패하면(객체는 "[object Object]") catch 뒤 content(고친 값).
-    // 그래서 null 은 null, 객체는 그 객체, 수 하나짜리 배열 [5] 는 5 가 된다.
     let fixed = parse_dirty_json(&V::from(cleaned));
-    match parse_str(&fixed.to_str()) {
-        Ok(v) => v,
-        Err(_) => fixed,
+    match fixed {
+        V::Str(ref inner) => parse_str(inner).unwrap_or(fixed),
+        other => other,
     }
 }
 
@@ -166,6 +164,8 @@ mod tests {
         let fenced = "```JSON\n{\"a\": 2}\n```".to_string();
         assert_eq!(salvage(fenced).get("a"), V::Num(2.0));
         assert_eq!(salvage("{a: 'x',}".into()).get("a"), V::from("x"));
+        assert_eq!(salvage("[5,]".into()).gi(0).unwrap(), V::Num(5.0));
+        assert_eq!(salvage("\"{\\\"a\\\": 3}\"".into()).get("a"), V::Num(3.0));
         assert_eq!(salvage("not json".into()), V::Null);
     }
 }

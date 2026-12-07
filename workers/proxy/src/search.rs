@@ -589,8 +589,8 @@ async fn sql_rows(ctx: &mut Ctx, env: &Env, mut params: Vec<V>) -> R<()> {
     let now = ctx.now.clone();
     let team = ctx.team.clone();
 
-    // 고침: 조건 글에서 created_at 변수(수)를 찾아 사실상 붙지 않았다 — 열 이름 "created_at" 을 찾는다
-    if index_of(&ctx.condition.to_str(), "\"created_at\"") > -1 {
+    // 조건 글에 "created_at" 제한이 없을 때만 미래 예약 행을 걸러 냅니다 (기존 > -1 조건은 반대로 동작했습니다).
+    if index_of(&ctx.condition.to_str(), "\"created_at\"") == -1 {
         let p = ph(&mut params, now.clone());
         ctx.condition = add(&ctx.condition, &V::from(format!(" AND \"created_at\" < {p}")));
     }

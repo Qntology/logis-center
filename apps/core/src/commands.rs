@@ -242,7 +242,7 @@ pub async fn reindex_pending_embeddings(state: &AppState, app_handle: crate::sin
     if IS_SEARCHING.load(Ordering::SeqCst) {
         return Ok(json!({ "processed": 0, "vectors": [], "skipped": "searching" }));
     }
-    if crate::ACTIVE_TASK_MEM.read().unwrap().is_some() {
+    if crate::is_background_task_running() {
         return Ok(json!({ "processed": 0, "vectors": [], "skipped": "busy" }));
     }
 
@@ -442,7 +442,7 @@ pub async fn reindex_pending_embeddings(state: &AppState, app_handle: crate::sin
         //   남은 문서는 다음 폴링에서 처리되므로 유실이 없습니다.
         //   반면 태스크는 사용자가 기다리는 전경 작업이라 양보가 옳습니다.
         if IS_SEARCHING.load(Ordering::SeqCst)
-            || crate::ACTIVE_TASK_MEM.read().map(|m| m.is_some()).unwrap_or(false)
+            || crate::is_background_task_running()
         {
             yielded_to_task = true;
             println!(
@@ -621,21 +621,23 @@ pub async fn search_documents(state: &AppState, query: String, limit: usize, off
     
     
     let query_vec = if !query.trim().is_empty() {
-        
-        let is_task_active = crate::ACTIVE_TASK_MEM.read().unwrap().is_some();
+        let is_task_active = crate::is_background_task_running();
         if is_task_active {
             println!("[DB-SEARCH] Background task is active. Skipping embedding model load to prevent VRAM overflow.");
-            vec![0.0; logis_schema::embed_space::EMBED_DIM]
+            Vec::new()
         } else {
-            let model_opt = { state.model.lock().await.as_ref().cloned() }; 
+            let model_opt = { state.model.lock().await.as_ref().cloned() };
             if let Some(model) = model_opt {
-                model.get_query_embedding(query.clone()).await.unwrap_or(vec![0.0; logis_schema::embed_space::EMBED_DIM])
+                match model.get_query_embedding(query.clone()).await {
+                    Ok(v) if v.len() == logis_schema::embed_space::EMBED_DIM && v.iter().any(|x| *x != 0.0) => v,
+                    _ => Vec::new(),
+                }
             } else {
-                vec![0.0; logis_schema::embed_space::EMBED_DIM]
+                Vec::new()
             }
         }
     } else {
-        vec![0.0; logis_schema::embed_space::EMBED_DIM]
+        Vec::new()
     };
 
     if let Some(store) = store_opt {

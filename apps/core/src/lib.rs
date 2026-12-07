@@ -64,6 +64,21 @@ pub static LATEST_PROGRESS_PAYLOAD: Lazy<RwLock<Option<Value>>> = Lazy::new(|| R
 // 🌟 [PUB] AI 검색이 도는 동안 임베딩 재색인 · 스케줄러가 VRAM 을 양보할 수 있도록 공개합니다.
 pub static IS_SEARCHING: AtomicBool = AtomicBool::new(false);
 
+/// Returns `true` only when `ACTIVE_TASK_MEM` holds a live running task (status `None`, `1`, or `10`).
+/// Completed (`status == 9`) or cleared (`None`) states return `false` so dense query embeddings stay active.
+pub fn is_background_task_running() -> bool {
+    let Ok(guard) = ACTIVE_TASK_MEM.read() else {
+        return false;
+    };
+    let Some(val) = guard.as_ref() else {
+        return false;
+    };
+    match val.get("status").and_then(|s| s.as_i64()) {
+        None | Some(1) | Some(10) => true,
+        Some(_) => false,
+    }
+}
+
 pub struct AppState {
     pub model: Arc<TokioMutex<Option<LogisModel>>>,
     pub store: Arc<TokioMutex<Option<VectorStore>>>,

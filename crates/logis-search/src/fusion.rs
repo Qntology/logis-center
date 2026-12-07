@@ -204,25 +204,165 @@ pub fn literal_ranking_top_k(terms: &[String], docs: &[(String, String)], top_k:
     scored.into_iter().map(|(_, _, i)| docs[i].0.clone()).collect()
 }
 
-/// 🌟 [QUERY DOMAIN] 질의가 가리키는 문서 유형. 가리키는 낱말이 없으면 상품입니다.
+/// Matches an ASCII domain token against an alphanumeric-trimmed query word using closed
+/// grammatical stem/plural suffixes (`""`, `"s"`, `"es"`, `"ed"`, `"ing"`) so `"order"` matches
+/// `"orders"`/`"ordered"` without falsely matching `"orderly"`, and `"event"` never matches `"eventually"`.
+fn ascii_stem_word_matches(word: &str, term: &str) -> bool {
+    let w = word.trim_matches(|c: char| !c.is_alphanumeric());
+    if w.is_empty() || term.is_empty() {
+        return false;
+    }
+    if w == term {
+        return true;
+    }
+    if let Some(suffix) = w.strip_prefix(term) {
+        return matches!(suffix, "s" | "es" | "ed" | "ing" | "d" | "er" | "ers");
+    }
+    false
+}
+
+/// 🌟 [QUERY DOMAIN] 질의가 가리키는 문서 유형. 클레임·정산 어휘가 있으면 우선 잡고, 가리키는 낱말이 없으면 상품입니다.
 ///   주문 · 배송 문서는 상품명을 함께 담아 상품을 찾는 질의에 같이 걸립니다. 합성 평가에서 정답 유형만 놓고 재면 질의 전체 벡터의
-///   MRR 이 0.47 에서 0.70 으로 오릅니다. 영문 낱말은 앞부분(orders), 한글은 합성어(주문번호) 를 고려해 포함 여부로 봅니다.
+///   MRR 이 0.47 에서 0.70 으로 오릅니다. 영문 낱말은 어간 경계(orders ✓, orderly ✗), 한글은 합성어(주문번호) 를 고려해 포함 여부로 봅니다.
 pub fn query_domains(query: &str, vocabulary: &[(String, Vec<String>)]) -> Vec<String> {
     let words: Vec<String> = query.split_whitespace().map(|w| w.to_lowercase()).collect();
     let mut out: Vec<String> = Vec::new();
     for (domain, terms) in vocabulary {
         let named = words.iter().any(|w| {
             terms.iter().any(|t| {
-                let t = t.to_lowercase();
-                if t.is_ascii() { w.starts_with(&t) } else { w.contains(&t) }
+                let t = t.trim().to_lowercase();
+                if t.is_empty() {
+                    return false;
+                }
+                if t.is_ascii() {
+                    ascii_stem_word_matches(w, &t)
+                } else {
+                    w.contains(&t)
+                }
             })
         });
-        if named {
+        if named && !out.contains(domain) {
             out.push(domain.clone());
+        }
+    }
+    let low = query.to_lowercase();
+    if out.is_empty() {
+        const CLAIM_TRIGGERS: &[&str] = &[
+            "반품", "교환", "취소", "환불", "클레임", "회수", "부분취소", "부분환불",
+            "return", "refund", "exchange", "claim", "chargeback", "cancel",
+            "返品", "交換", "返金", "退货", "退款", "storno", "retour", "devolución", "reembolso", "vrácen", "مرتجع",
+        ];
+        const SETTLEMENT_TRIGGERS: &[&str] = &[
+            "정산", "수수료", "미지급", "미정산", "대사",
+            "settlement", "payout", "commission", "reconciliation",
+            "精算", "決済", "结算", "abrechnung", "règlement", "liquidación",
+        ];
+        let has_settlement = SETTLEMENT_TRIGGERS.iter().any(|kw| {
+            if kw.is_ascii() {
+                words.iter().any(|w| ascii_stem_word_matches(w, kw))
+            } else {
+                low.contains(kw)
+            }
+        });
+        let has_claim = CLAIM_TRIGGERS.iter().any(|kw| {
+            if kw.is_ascii() {
+                words.iter().any(|w| ascii_stem_word_matches(w, kw))
+            } else {
+                low.contains(kw)
+            }
+        });
+        if has_settlement {
+            out.push("settlement".to_string());
+        }
+        if has_claim {
+            out.push("claim".to_string());
         }
     }
     if out.is_empty() {
         out.push("goods".to_string());
+    }
+    out
+}
+
+/// Lightweight deterministic facet counts returned immediately with search results (`by_type`, `by_status`, `by_mode`, `by_channel_cc`, `by_audit_class`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct FacetCounts {
+    pub total: usize,
+    pub by_type: std::collections::BTreeMap<String, usize>,
+    pub by_status: std::collections::BTreeMap<String, usize>,
+    pub by_mode: std::collections::BTreeMap<String, usize>,
+    pub by_channel_cc: std::collections::BTreeMap<String, usize>,
+    pub by_audit_class: std::collections::BTreeMap<String, usize>,
+}
+
+/// Computes facet counts in O(N) over search hits without invoking any generative model.
+pub fn compute_facet_counts(ranked_results: &[Value]) -> FacetCounts {
+    let mut out = FacetCounts {
+        total: ranked_results.len(),
+        ..Default::default()
+    };
+    for row in ranked_results {
+        let parsed: Option<Value> = row
+            .get("text")
+            .and_then(|v| v.as_str())
+            .and_then(|s| serde_json::from_str::<Value>(s).ok());
+        let doc = parsed.as_ref().unwrap_or(row);
+
+        let ty = row
+            .get("doc_type")
+            .or_else(|| row.get("context_type"))
+            .or_else(|| doc.get("doc_type"))
+            .or_else(|| doc.get("type"))
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        if let Some(t) = ty {
+            *out.by_type.entry(t.to_string()).or_insert(0) += 1;
+        }
+
+        let status = doc.get("status").and_then(|v| match v {
+            Value::String(s) if !s.trim().is_empty() => Some(s.trim().to_string()),
+            Value::Number(n) => Some(
+                n.as_i64()
+                    .and_then(logis_schema::logic::status_name)
+                    .map(str::to_string)
+                    .unwrap_or_else(|| n.to_string()),
+            ),
+            _ => None,
+        });
+        if let Some(st) = status {
+            *out.by_status.entry(st).or_insert(0) += 1;
+        }
+
+        let mode = row
+            .get("mode")
+            .or_else(|| doc.get("mode"))
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        if let Some(m) = mode {
+            *out.by_mode.entry(m.to_string()).or_insert(0) += 1;
+        }
+
+        let cc = row
+            .get("cc")
+            .or_else(|| doc.get("cc"))
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        if let Some(c) = cc {
+            *out.by_channel_cc.entry(c.to_string()).or_insert(0) += 1;
+        }
+
+        let audit_cls = row
+            .get("audit_class")
+            .or_else(|| doc.get("audit_class"))
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        if let Some(ac) = audit_cls {
+            *out.by_audit_class.entry(ac.to_string()).or_insert(0) += 1;
+        }
     }
     out
 }
