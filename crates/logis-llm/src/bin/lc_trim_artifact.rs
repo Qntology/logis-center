@@ -19,8 +19,39 @@ use premium_discount_quant::artifact_trim::{
     NumberingMode, TrimManifest,
 };
 use premium_discount_quant::gguf::{repack_gguf_vocab, GgufFile, GgufVocabOverride};
-use premium_discount_quant::safetensors::{repack_safetensors_vocab, SafeTensors};
+use premium_discount_quant::safetensors::{
+    repack_safetensors_vocab, SafeTensors, StreamingSafetensorsWriter,
+};
 use premium_discount_quant::vocab_plan::{PlanTier, VocabPlan};
+
+fn strip_audio_from_safetensors(src_dir: &Path, dst_file: &Path) -> Result<(u64, u64, usize)> {
+    let st = SafeTensors::open_model_dir(src_dir, &[])?;
+    let mut decls = Vec::with_capacity(st.tensors.len());
+    let mut stripped = 0usize;
+    for (name, info) in &st.tensors {
+        if name.starts_with("audio_tower.") || name.starts_with("embed_audio.") {
+            stripped += 1;
+            continue;
+        }
+        decls.push((name.clone(), info.dtype, info.shape.clone()));
+    }
+    let mut writer = StreamingSafetensorsWriter::create(dst_file, &decls, None)?;
+    for (name, _, _) in &decls {
+        writer.write_bytes(st.bytes(name)?)?;
+    }
+    writer.finish()?;
+    let orig_bytes: u64 = st.paths.iter().filter_map(|p| std::fs::metadata(p).ok().map(|m| m.len())).sum();
+    let new_bytes: u64 = std::fs::metadata(dst_file)?.len();
+    Ok((orig_bytes, new_bytes, stripped))
+}
+
+fn strip_audio_config_json(raw: &str) -> Result<String> {
+    let mut v: serde_json::Value = serde_json::from_str(raw)?;
+    if let Some(obj) = v.as_object_mut() {
+        obj.insert("audio_config".to_string(), serde_json::Value::Null);
+    }
+    Ok(serde_json::to_string_pretty(&logis_schema::json_order::Sorted(&v))?)
+}
 
 fn parse_arg(args: &[String], flag: &str) -> Option<String> {
     args.windows(2)
@@ -115,8 +146,59 @@ fn main() -> Result<()> {
         .and_then(|s| s.parse().ok())
         .unwrap_or(4);
 
+    let strip_audio = args.iter().any(|a| a == "--strip-audio" || a == "--strip-audio-only");
+    let strip_audio_only = args.iter().any(|a| a == "--strip-audio-only")
+        || (strip_audio && parse_arg(&args, "--plan").is_none() && exact_tok.is_none());
+
     let t0 = Instant::now();
     std::fs::create_dir_all(&out_dir)?;
+
+    if strip_audio_only {
+        let mut manifest_files: Vec<String> = Vec::new();
+        for f in ["tokenizer.json", "tokenizer_config.json", "generation_config.json", "preprocessor_config.json"] {
+            let p = src_dir.join(f);
+            if p.is_file() {
+                std::fs::copy(&p, out_dir.join(f))?;
+                manifest_files.push(f.to_string());
+            }
+        }
+        if src_dir.join("config.json").is_file() {
+            let cfg_raw = std::fs::read_to_string(src_dir.join("config.json"))?;
+            let stripped_cfg = strip_audio_config_json(&cfg_raw)?;
+            std::fs::write(out_dir.join("config.json"), stripped_cfg)?;
+            manifest_files.push("config.json".into());
+        }
+        let dst_st = out_dir.join("model.safetensors");
+        let (orig_bytes, new_bytes, stripped_tensors) = strip_audio_from_safetensors(&src_dir, &dst_st)?;
+        manifest_files.push("model.safetensors".into());
+        let rel_refs: Vec<&str> = manifest_files.iter().map(String::as_str).collect();
+        let files = TrimManifest::build_file_entries(&out_dir, &rel_refs)?;
+        let manifest = TrimManifest {
+            schema_version: 1,
+            base_repo,
+            base_revision: base_rev,
+            vocab_plan_sha256: "strip-audio".into(),
+            lang_bundle: "all".into(),
+            numbering_mode: NumberingMode::Contiguous,
+            orig_vocab_size: 262_144,
+            trimmed_vocab_size: 262_144,
+            orphan_multi_count: 0,
+            space_tag,
+            special_tokens: BTreeMap::new(),
+            files,
+        };
+        manifest.save(&out_dir)?;
+        manifest.verify_dir(&out_dir, true)?;
+        println!(
+            "[ARTIFACT-TRIM] strip-audio dir={} stripped_tensors={} bytes={}->{} elapsed_ms={}",
+            out_dir.display(),
+            stripped_tensors,
+            orig_bytes,
+            new_bytes,
+            t0.elapsed().as_millis()
+        );
+        return Ok(());
+    }
 
     let tok_src = src_dir.join("tokenizer.json");
     let tok_raw = std::fs::read_to_string(&tok_src)
@@ -210,7 +292,10 @@ fn main() -> Result<()> {
     let mut manifest_files: Vec<String> = vec!["tokenizer.json".into(), "orig_ids.bin".into()];
     if src_dir.join("config.json").is_file() {
         let cfg_raw = std::fs::read_to_string(src_dir.join("config.json"))?;
-        let remapped = remap_config_json(&cfg_raw, &remap)?;
+        let mut remapped = remap_config_json(&cfg_raw, &remap)?;
+        if strip_audio {
+            remapped = strip_audio_config_json(&remapped)?;
+        }
         std::fs::write(out_dir.join("config.json"), remapped)?;
         manifest_files.push("config.json".into());
     }
@@ -352,7 +437,37 @@ fn main() -> Result<()> {
         .find(|&n| st_open.tensors.contains_key(n))
         .context("could not find embedding tensor in safetensors")?;
         let dst_st = out_dir.join("model.safetensors");
-        repack_safetensors_vocab(&src_dir, &dst_st, &[vocab_tensor], &remap)?;
+        if strip_audio {
+            let (_ob, _nb, stripped_n) = strip_audio_from_safetensors(&src_dir, &dst_st)?;
+            let sub_map = IdRemap {
+                mode: remap.mode,
+                orig_vocab: remap.orig_vocab,
+                new_to_old: remap.new_to_old.clone(),
+                old_to_new: remap.old_to_new.clone(),
+            };
+            let _ = (&sub_map, stripped_n);
+            // When both --strip-audio and vocab trimming are requested, filter audio tensors in a second pass if vocab changed
+            if remap.trimmed_vocab() != remap.orig_vocab {
+                let tmp_vocab = out_dir.join("model.vocab.tmp.safetensors");
+                repack_safetensors_vocab(&src_dir, &tmp_vocab, &[vocab_tensor], &remap)?;
+                let st_v = SafeTensors::open(&[tmp_vocab.clone()])?;
+                let mut decls = Vec::with_capacity(st_v.tensors.len());
+                for (name, info) in &st_v.tensors {
+                    if name.starts_with("audio_tower.") || name.starts_with("embed_audio.") {
+                        continue;
+                    }
+                    decls.push((name.clone(), info.dtype, info.shape.clone()));
+                }
+                let mut w = StreamingSafetensorsWriter::create(&dst_st, &decls, None)?;
+                for (name, _, _) in &decls {
+                    w.write_bytes(st_v.bytes(name)?)?;
+                }
+                w.finish()?;
+                let _ = std::fs::remove_file(tmp_vocab);
+            }
+        } else {
+            repack_safetensors_vocab(&src_dir, &dst_st, &[vocab_tensor], &remap)?;
+        }
         orig_bytes = st_open
             .paths
             .iter()

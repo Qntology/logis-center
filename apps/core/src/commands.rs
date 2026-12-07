@@ -1786,3 +1786,54 @@ pub async fn evaluate_trade_interlock(
     )?;
     Ok(crate::json_order::sorted(json!(report)))
 }
+
+/// Reconciles bidirectional N:N trade relays and consolidation-firewalled retroactive `lot_ref`/`ref`
+/// coalescing for a batch of synced or newly upserted shipping items.
+pub async fn reconcile_trading_relays(
+    state: &AppState,
+    item_ids: Vec<String>,
+) -> Result<Vec<Value>, String> {
+    if item_ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let store_opt = { state.store.lock().await.as_ref().cloned() };
+    let Some(store) = store_opt else {
+        return Err("DB not initialized".to_string());
+    };
+    let incoming = Box::pin(store.fetch_items_by_ids(&item_ids))
+        .await
+        .map_err(|e| e.to_string())?;
+    let mut by_scope: std::collections::BTreeMap<(String, String), Vec<String>> =
+        std::collections::BTreeMap::new();
+    for item in incoming {
+        if !item.mode.is_empty() && item.mode != "shipping" {
+            continue;
+        }
+        by_scope
+            .entry((item.to.clone(), item.cc.clone()))
+            .or_default()
+            .push(item.id);
+    }
+    if by_scope.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut out: Vec<Value> = Vec::new();
+    let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+    for ((team_id, cc_val), ids) in by_scope {
+        let updated = Box::pin(crate::scheduler::trading::reconcile_trade_relays_and_lots(
+            &store,
+            &team_id,
+            &cc_val,
+            &ids,
+        ))
+        .await
+        .map_err(|e| e.to_string())?;
+        for row in updated {
+            let id = row.get("id").and_then(|v| v.as_str()).unwrap_or("").to_string();
+            if id.is_empty() || seen.insert(id) {
+                out.push(row);
+            }
+        }
+    }
+    Ok(out)
+}

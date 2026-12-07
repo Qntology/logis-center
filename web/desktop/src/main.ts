@@ -4,7 +4,7 @@ import { listen, emit } from '@tauri-apps/api/event';
 import { readFile } from '@tauri-apps/plugin-fs';
 import { item2html, selector, isAlmostEqual } from "./lib/render";
 import { TRADING_DOC_TYPE_SET } from "./modes/types";
-import { resolveDocScope, summarizeTradeLotLocal, type TradeFlowFilter } from "./lib/trade_lot";
+import { docCodeOf, resolveDocScope, summarizeTradeLotLocal, type TradeFlowFilter } from "./lib/trade_lot";
 import { Select, Upsert } from "./lib/db";
 import { hashId, time2text } from "./lib/utils";
 import {
@@ -387,7 +387,7 @@ const ITEMS_SCHEMA = [
     '*data.container_number', '*data.seal_number',
     'data.package_count', 'data.weight_gross', 'data.weight_net', 'data.volume',
     'data.reference_invoice', 'data.reference_lc', 'data.reference_booking',
-    'data.rel_bl', 'data.rel_hbl', 'data.rel_swb', 'data.rel_awb',
+    'data.rel_bl', 'data.rel_mbl', 'data.rel_hbl', 'data.rel_swb', 'data.rel_awb', 'data.rel_mawb', 'data.rel_hawb',
     'data.rel_ci', 'data.rel_cinv', 'data.rel_csi', 'data.rel_pi', 'data.rel_pl',
     'data.rel_po', 'data.rel_sc', 'data.rel_lc', 'data.rel_llc', 'data.rel_co',
     'data.rel_bc', 'data.rel_bk', 'data.rel_sr', 'data.rel_do', 'data.rel_an',
@@ -414,7 +414,7 @@ const ITEMS_SCHEMA = [
     'data.rel_biz_lic', 'data.rel_ben_cert',
     '[type+created_at]'
 ].join(', ');
-appDb.version(16).stores({
+appDb.version(17).stores({
     items: ITEMS_SCHEMA,
     kv_store: 'key',
     ts_queue: 'taskId, type',
@@ -591,7 +591,7 @@ const DEXIE_INDEXED_PATHS = new Set<string>([
     'data.container_number', 'data.seal_number',
     'data.package_count', 'data.weight_gross', 'data.weight_net', 'data.volume',
     'data.reference_invoice', 'data.reference_lc', 'data.reference_booking',
-    'data.rel_bl', 'data.rel_hbl', 'data.rel_swb', 'data.rel_awb',
+    'data.rel_bl', 'data.rel_mbl', 'data.rel_hbl', 'data.rel_swb', 'data.rel_awb', 'data.rel_mawb', 'data.rel_hawb',
     'data.rel_ci', 'data.rel_cinv', 'data.rel_csi', 'data.rel_pi', 'data.rel_pl',
     'data.rel_po', 'data.rel_sc', 'data.rel_lc', 'data.rel_llc', 'data.rel_co',
     'data.rel_bc', 'data.rel_bk', 'data.rel_sr', 'data.rel_do', 'data.rel_an',
@@ -612,7 +612,10 @@ const DEXIE_INDEXED_PATHS = new Set<string>([
     'data.transport_mode', 'data.freight_payment_term',
     'data.amount_subtotal', 'data.amount_tax', 'data.freight_amount',
     'data.due_date', 'data.payment_status',
-    'data.package_unit', 'data.type_size', 'data.hs_code'
+    'data.package_unit', 'data.type_size', 'data.hs_code',
+    'data.lot_ref', 'data.contract_ref', 'data.consol_ref',
+    'data.reference_master_awb', 'data.reference_hawb',
+    'data.weight_vgm', 'data.superseded_by'
 ]);
 
 interface DexieCondition {
@@ -738,7 +741,7 @@ function pickDriverCondition(conds: DexieCondition[]): DexieCondition | null {
         'data.barcode', 'data.stock_keeping_unit', 'data.digest',
         'data.doc_number', 'data.container_number', 'data.seal_number',
         'data.reference_invoice', 'data.reference_lc', 'data.reference_booking',
-        'data.rel_bl', 'data.rel_hbl', 'data.rel_swb', 'data.rel_awb',
+        'data.rel_bl', 'data.rel_mbl', 'data.rel_hbl', 'data.rel_swb', 'data.rel_awb', 'data.rel_mawb', 'data.rel_hawb',
         'data.rel_ci', 'data.rel_cinv', 'data.rel_csi', 'data.rel_pi', 'data.rel_pl',
         'data.rel_po', 'data.rel_sc', 'data.rel_lc', 'data.rel_llc', 'data.rel_co',
         'data.rel_bc', 'data.rel_bk', 'data.rel_sr', 'data.rel_do', 'data.rel_an',
@@ -750,7 +753,8 @@ function pickDriverCondition(conds: DexieCondition[]): DexieCondition | null {
         'data.rel_soa', 'data.rel_dn', 'data.rel_cn', 'data.rel_ti', 'data.rel_cp',
         'data.rel_be', 'data.rel_ins', 'data.rel_dgd',
         'data.reference_bl', 'data.reference_po', 'data.reference_contract',
-        'data.reference_master_bl', 'data.reference_sr'
+        'data.reference_master_bl', 'data.reference_sr',
+        'data.lot_ref', 'data.reference_master_awb', 'data.reference_hawb'
     ];
 
     let best: DexieCondition | null = null;
@@ -3497,7 +3501,7 @@ listen("extraction-progress", async (event: any) => {
                         'data.doc_number', 'data.reference_invoice',
                         'data.reference_lc', 'data.reference_booking',
                         'data.container_number', 'data.seal_number',
-                        'data.rel_bl', 'data.rel_hbl', 'data.rel_swb', 'data.rel_awb',
+                        'data.rel_bl', 'data.rel_mbl', 'data.rel_hbl', 'data.rel_swb', 'data.rel_awb', 'data.rel_mawb', 'data.rel_hawb',
                         'data.rel_ci', 'data.rel_cinv', 'data.rel_csi', 'data.rel_pi', 'data.rel_pl',
                         'data.rel_po', 'data.rel_sc', 'data.rel_lc', 'data.rel_llc', 'data.rel_co',
                         'data.rel_bc', 'data.rel_bk', 'data.rel_sr', 'data.rel_do', 'data.rel_an',
@@ -5451,25 +5455,40 @@ async function loadRelatedData(doc: any, container: HTMLElement) {
                 } catch (_e) { /* 인덱스 없으면 무시 */ }
             }
             const myIndex = doc.data?.index;
-            if (myIndex !== undefined && myIndex !== null) {
+            const myCode = docCodeOf(doc).toLowerCase();
+            const myRelKey = myCode && myCode !== "unknown" ? `rel_${myCode}` : "";
+            if (myIndex !== undefined && myIndex !== null && myRelKey) {
                 const myIndexNum = Number(myIndex);
                 if (!isNaN(myIndexNum)) {
-                    // rel_* 컬럼 중 하나로 나를 참조하는 문서들
-                    for (const relKey of relKeys) {
-                        try {
-                            const relRows = await appDb.table('items')
-                                .where(`data.${relKey}`)
-                                .equals(myIndexNum)
-                                .limit(5)
-                                .toArray();
-                            for (const r of relRows) {
-                                if (r.id !== docId && !uniqueDocs.some(d => d.id === r.id)) {
-                                    uniqueDocs.push(r);
-                                }
+                    // rel_<myCode> 컬럼으로 나를 역참조하는 문서들
+                    try {
+                        const relRows = await appDb.table('items')
+                            .where(`data.${myRelKey}`)
+                            .equals(myIndexNum)
+                            .limit(10)
+                            .toArray();
+                        for (const r of relRows) {
+                            if (r.id !== docId && !uniqueDocs.some(d => d.id === r.id)) {
+                                uniqueDocs.push(r);
                             }
-                        } catch (_e) { /* 인덱스 없으면 무시 */ }
-                    }
+                        }
+                    } catch (_e) { /* 인덱스 없으면 무시 */ }
                 }
+            }
+            const myLotRef = doc.data?.lot_ref;
+            if (typeof myLotRef === "string" && myLotRef.trim()) {
+                try {
+                    const lotRows = await appDb.table('items')
+                        .where('data.lot_ref')
+                        .equals(myLotRef.trim())
+                        .limit(20)
+                        .toArray();
+                    for (const r of lotRows) {
+                        if (r.id !== docId && !uniqueDocs.some(d => d.id === r.id)) {
+                            uniqueDocs.push(r);
+                        }
+                    }
+                } catch (_e) { /* 인덱스 없으면 무시 */ }
             }
 
             uniqueDocs = uniqueDocs.slice(0, 10);

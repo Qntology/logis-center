@@ -549,15 +549,17 @@ pub fn materialize_trade_lot(lot_ref: &str, raw_docs: &[Value]) -> LotMaterializ
                 has_non_exw_incoterm = true;
             }
         }
-        if code == "LC" {
+        if matches!(code.as_str(), "LC" | "LLC" | "CP") {
             has_lc = true;
-            for req in extract_lc_46a_required_codes(d) {
-                if !dynamic_required_codes.contains(&req) {
-                    dynamic_required_codes.push(req);
+            if code == "LC" {
+                for req in extract_lc_46a_required_codes(d) {
+                    if !dynamic_required_codes.contains(&req) {
+                        dynamic_required_codes.push(req);
+                    }
                 }
             }
         }
-        if d.get("fta_agreement_code").is_some() || code == "ED" || code == "ID" {
+        if d.get("fta_agreement_code").is_some() || code == "ED" {
             needs_origin = true;
         }
         if let Some(cur) = d.get("currency").and_then(|v| v.as_str()) {
@@ -579,12 +581,21 @@ pub fn materialize_trade_lot(lot_ref: &str, raw_docs: &[Value]) -> LotMaterializ
         }
     }
 
+    let has_shipment_stage = active_docs.iter().any(|d| {
+        let code = doc_type_to_code(
+            d.get("doc_type")
+                .or_else(|| d.get("type"))
+                .and_then(|v| v.as_str())
+                .unwrap_or(""),
+        );
+        !code.is_empty() && !matches!(code.as_str(), "PO" | "PI" | "SC" | "LC" | "LLC")
+    });
     let mut required_slots = vec![
         DocRequirementSlot::CommercialInvoice,
         DocRequirementSlot::PackingList,
         DocRequirementSlot::TransportDoc,
     ];
-    if !(is_exw_only && !has_non_exw_incoterm) {
+    if has_shipment_stage && !(is_exw_only && !has_non_exw_incoterm) {
         required_slots.push(DocRequirementSlot::CustomsDeclaration);
     }
     if needs_insurance {

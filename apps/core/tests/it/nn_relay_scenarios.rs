@@ -900,3 +900,103 @@ async fn layer_c_e2e_4_cross_mode_shipping_commerce_forward_recall_and_reverse_c
     assert!(rev_hits >= 2, "expected upstream shipping trace hits: {rev:?}");
     assert!(rev.iter().any(|r| r["id"] == "xm-hbl"), "missing xm-hbl in reverse claim trace: {rev:?}");
 }
+
+#[test]
+fn layer_c_e2e_5_cdr_supersede_2mb_stack_safe_and_retroactive_coalesce_lcl_firewall() {
+    let handle = std::thread::Builder::new()
+        .name("cdr-2mb-stack-check".to_string())
+        .stack_size(2 * 1024 * 1024)
+        .spawn(|| {
+            let rt = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .expect("tokio current_thread rt");
+            rt.block_on(async {
+                let (_dir, store) = new_store("c-e2e5-2mb").await;
+                let team = "team-cdr";
+                let cc = logis_app::parsing::trading_cc();
+
+                // Out-of-order ingestion: CDR -> BL -> CI -> PO -> DO, plus superseding CDR-02
+                let docs = vec![
+                    ("id-cdr-1", "CDR", "CDR-01", json!({
+                        "id": "id-cdr-1", "type": "CDR", "doc_type": "CDR", "doc_number": "CDR-01",
+                        "reference_bl": "HBL-MAIN-1", "container_number": "MSKU5550001", "mode": "shipping",
+                        "created_at": 1000, "text": "Cargo Damage Survey CDR-01"
+                    })),
+                    ("id-bl-1", "HBL", "HBL-MAIN-1", json!({
+                        "id": "id-bl-1", "type": "HBL", "doc_type": "HBL", "doc_number": "HBL-MAIN-1",
+                        "reference_invoice": "CI-MAIN-1", "reference_master_bl": "MBL-SHARED-9",
+                        "container_number": "MSKU5550001", "booking_number": "BK-SHARED-9", "mode": "shipping",
+                        "created_at": 2000, "text": "House B/L HBL-MAIN-1"
+                    })),
+                    ("id-ci-1", "CI", "CI-MAIN-1", json!({
+                        "id": "id-ci-1", "type": "CI", "doc_type": "CI", "doc_number": "CI-MAIN-1",
+                        "po_number": "PO-MAIN-1", "mode": "shipping", "created_at": 3000,
+                        "text": "Commercial Invoice CI-MAIN-1"
+                    })),
+                    ("id-po-1", "PO", "PO-MAIN-1", json!({
+                        "id": "id-po-1", "type": "PO", "doc_type": "PO", "doc_number": "PO-MAIN-1",
+                        "mode": "shipping", "created_at": 4000, "text": "Purchase Order PO-MAIN-1"
+                    })),
+                    ("id-do-1", "DO", "DO-MAIN-1", json!({
+                        "id": "id-do-1", "type": "DO", "doc_type": "DO", "doc_number": "DO-MAIN-1",
+                        "reference_bl": "HBL-MAIN-1", "mode": "shipping", "created_at": 5000,
+                        "text": "Delivery Order DO-MAIN-1"
+                    })),
+                    ("id-cdr-2", "CDR", "CDR-02", json!({
+                        "id": "id-cdr-2", "type": "CDR", "doc_type": "CDR", "doc_number": "CDR-02",
+                        "supersedes_doc": "CDR-01", "reference_bl": "HBL-MAIN-1", "mode": "shipping",
+                        "created_at": 6000, "text": "Revised Cargo Damage Survey CDR-02"
+                    })),
+                    // Distinct LCL co-loader shipment sharing MBL-SHARED-9, BK-SHARED-9, and MSKU5550001
+                    ("id-lcl-b", "HBL", "HBL-COLOAD-B", json!({
+                        "id": "id-lcl-b", "type": "HBL", "doc_type": "HBL", "doc_number": "HBL-COLOAD-B",
+                        "reference_master_bl": "MBL-SHARED-9", "container_number": "MSKU5550001",
+                        "booking_number": "BK-SHARED-9", "mode": "shipping",
+                        "created_at": 7000, "text": "Separate Co-Loader House B/L HBL-COLOAD-B"
+                    })),
+                ];
+
+                for (id, ty, _, data) in &docs {
+                    store.upsert_item(
+                        "items", id, ty, data.clone(), None, None,
+                        Some("op"), Some(team), Some(&cc), Some(ty), Some("init-ref"), Some(id)
+                    ).await.unwrap();
+                }
+
+                let incoming: Vec<String> = docs.iter().map(|(id, _, _, _)| id.to_string()).collect();
+                let updated = Box::pin(logis_app::scheduler::trading::reconcile_trade_relays_and_lots(
+                    &store, team, &cc, &incoming
+                )).await.expect("reconcile on 2 MiB stack must not overflow");
+                assert!(!updated.is_empty());
+
+                // 1) All MAIN docs retroactively coalesced to rank-0 PO lot_ref = "POMAIN1"
+                for mid in ["id-cdr-1", "id-bl-1", "id-ci-1", "id-po-1", "id-do-1", "id-cdr-2"] {
+                    let item = store.get_item_by_id("items", mid).await.unwrap().expect(mid);
+                    let parsed: Value = serde_json::from_str(&item.json_data).unwrap();
+                    assert_eq!(parsed["lot_ref"], "POMAIN1", "{mid} did not coalesce to POMAIN1: {parsed}");
+                }
+
+                // 2) Bidirectional rel_* between CI <-> PO (via po_number alias) and BL <-> CDR
+                let po_item = store.get_item_by_id("items", "id-po-1").await.unwrap().unwrap();
+                let po_json: Value = serde_json::from_str(&po_item.json_data).unwrap();
+                assert!(po_json.get("rel_ci").and_then(|v| v.as_u64()).unwrap_or(0) > 0, "missing PO.rel_ci: {po_json}");
+                let bl_item = store.get_item_by_id("items", "id-bl-1").await.unwrap().unwrap();
+                let bl_json: Value = serde_json::from_str(&bl_item.json_data).unwrap();
+                assert!(bl_json.get("rel_cdr").and_then(|v| v.as_u64()).unwrap_or(0) > 0, "missing HBL.rel_cdr: {bl_json}");
+
+                // 3) Supersede persisted cleanly on id-cdr-1 -> id-cdr-2
+                let cdr1 = store.get_item_by_id("items", "id-cdr-1").await.unwrap().unwrap();
+                let cdr1_json: Value = serde_json::from_str(&cdr1.json_data).unwrap();
+                assert_eq!(cdr1_json["superseded_by"], "id-cdr-2", "expected supersede persisted: {cdr1_json}");
+
+                // 4) LCL Firewall: HBL-COLOAD-B stays isolated in HBLCOLOADB (never coalesced into POMAIN1)
+                let lcl_b = store.get_item_by_id("items", "id-lcl-b").await.unwrap().unwrap();
+                let lcl_b_json: Value = serde_json::from_str(&lcl_b.json_data).unwrap();
+                assert_eq!(lcl_b_json["lot_ref"], "HBLCOLOADB", "LCL co-loader merged! {lcl_b_json}");
+                assert!(lcl_b_json.get("rel_cdr").is_none(), "LCL co-loader must not link rel_cdr across lots: {lcl_b_json}");
+            });
+        })
+        .expect("spawn 2mb test thread");
+    handle.join().expect("2 MiB stack thread panicked / overflowed");
+}

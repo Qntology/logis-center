@@ -546,36 +546,78 @@ pub fn kv_precision_policy() -> KvPrecisionPolicy {
     })
 }
 
+static COEXIST_EMBED_RESERVE_BYTES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Sets the unresident embedding model VRAM reserve subtracted during KV Auto exact-vs-compressed decisions.
+pub fn set_coexist_embed_reserve_bytes(bytes: u64) {
+    COEXIST_EMBED_RESERVE_BYTES.store(bytes, std::sync::atomic::Ordering::Release);
+}
+
+pub fn coexist_embed_reserve_bytes() -> u64 {
+    COEXIST_EMBED_RESERVE_BYTES.load(std::sync::atomic::Ordering::Acquire)
+}
+
+/// Returns `true` when `CURRENT_UI_CATEGORY` indicates structured extraction/classification/parsing
+/// where FP8/TQ KV matches BF16 extraction output without risking embedding eviction.
+pub fn is_structured_extraction_category() -> bool {
+    let cat = crate::progress::CURRENT_UI_CATEGORY
+        .read()
+        .map(|s| s.clone())
+        .unwrap_or_default();
+    let low = cat.trim().to_ascii_lowercase();
+    matches!(
+        low.as_str(),
+        "classification"
+            | "selector search"
+            | "list processing"
+            | "ai inference"
+            | "vision (step 2)"
+            | "vision analysis"
+            | "document parsing"
+            | "stage 1"
+            | "shipping"
+    )
+}
+
+/// Dynamic offload-attention gather budget scaled to effective free VRAM:
+/// `min(512 MiB, max(64 MiB, effective_free / 4))`.
+pub fn dynamic_offload_attn_gather_budget(device: &Device) -> usize {
+    const MIN_B: u64 = 64 * 1024 * 1024;
+    const MAX_B: u64 = 512 * 1024 * 1024;
+    let free = crate::utils::device_utils::device_vram_snapshot(device)
+        .map(|s| s.effective_free_bytes())
+        .or_else(|| crate::utils::device_mem_info_of(device).map(|(f, _)| f))
+        .unwrap_or(MAX_B);
+    (free / 4).clamp(MIN_B, MAX_B) as usize
+}
+
+/// Dynamic unfused offload-attention score budget:
+/// `min(256 MiB, max(32 MiB, effective_free / 8))`.
+pub fn dynamic_offload_attn_unfused_budget(device: &Device) -> usize {
+    const MIN_B: u64 = 32 * 1024 * 1024;
+    const MAX_B: u64 = 256 * 1024 * 1024;
+    let free = crate::utils::device_utils::device_vram_snapshot(device)
+        .map(|s| s.effective_free_bytes())
+        .or_else(|| crate::utils::device_mem_info_of(device).map(|(f, _)| f))
+        .unwrap_or(MAX_B);
+    (free / 8).clamp(MIN_B, MAX_B) as usize
+}
+
 /// 🌟 [KV-PRECISION] 이번 생성의 KV 를 압축하지 않고 원본 정밀도로 둘 수 있는지. `(원본, 잰 VRAM free)`
 ///
 /// 실측(Qwen3-0.6B 실모델, 같은 토큰 열 강제): 벡터별 FP8 KV 는 JSON 추출·검증 프롬프트에서 다음 토큰이
 /// 원본 KV 와 100% 같았지만, 수천 토큰 뒤의 긴 자유 서술에서는 4% 안팎의 스텝에서 1순위 토큰이 바뀌었습니다.
 /// 압축의 이득(메모리·전송량)은 KV 가 VRAM 에 넉넉히 들어가는 짧은 문맥에서는 거의 없으므로,
-/// `exact_bytes`(원본 KV 예상치) + KV 안전 여유(640MB) + `reserve`(이번 계산의 다른 순간치) 가
-/// VRAM free 안에 들어가면 원본을 씁니다. 들어가지 않으면(긴 문맥·VRAM 부족·오프로딩) 압축합니다.
+/// `exact_bytes`(원본 KV 예상치) + KV 안전 여유(640MB) + `reserve`(이번 계산의 다른 순간치) + 공존 임베딩 예비분이
+/// VRAM free 안에 들어가면 원본을 씁니다. 구조화 추출 카테고리거나 여유가 부족하면 압축합니다.
 /// CPU 는 원래 KV 를 압축하지 않으므로 그대로(원본) 둡니다.
 pub fn exact_kv_affordable(device: &Device, exact_bytes: u64, reserve: u64) -> (bool, Option<u64>) {
-    match kv_precision_policy() {
-        KvPrecisionPolicy::Exact => return (true, None),
-        KvPrecisionPolicy::Compressed => return (false, None),
-        KvPrecisionPolicy::Auto => {}
-    }
-    use crate::utils::GpuDeviceExt;
-    if !(device.is_cuda_or_rocm() || device.is_vulkan()) {
-        return (true, None);
-    }
-    // 메모리 풀이 쥐고 있던 이전 계산의 여분을 돌려준 뒤 잽니다.
-    let _ = device.synchronize();
-    let free_opt = crate::utils::device_utils::device_vram_snapshot(device)
-        .map(|s| s.effective_free_bytes())
-        .or_else(|| crate::utils::device_mem_info_of(device).map(|(f, _)| f));
-    match free_opt {
-        Some(free) => (
-            free >= exact_bytes + crate::utils::resources::KV_VRAM_SAFETY_MARGIN_BYTES + reserve,
-            Some(free),
-        ),
-        None => (false, None),
-    }
+    exact_kv_affordable_with_margin(
+        device,
+        exact_bytes,
+        reserve,
+        crate::utils::resources::KV_VRAM_SAFETY_MARGIN_BYTES,
+    )
 }
 
 /// 🌟 [KV-HALF] F32 로 도는 모델의 원본 KV 를 F16 으로 보관할지 (`LOGIS_KV_PRECISION`).
@@ -618,8 +660,18 @@ pub fn exact_kv_affordable_with_margin(device: &Device, exact_bytes: u64, reserv
     let free_opt = crate::utils::device_utils::device_vram_snapshot(device)
         .map(|s| s.effective_free_bytes())
         .or_else(|| crate::utils::device_mem_info_of(device).map(|(f, _)| f));
+    if is_structured_extraction_category() {
+        return (false, free_opt);
+    }
+    let embed_reserve = coexist_embed_reserve_bytes();
     match free_opt {
-        Some(free) => (free >= exact_bytes + margin + reserve, Some(free)),
+        Some(free) => (
+            free >= exact_bytes
+                .saturating_add(margin)
+                .saturating_add(reserve)
+                .saturating_add(embed_reserve),
+            Some(free),
+        ),
         None => (false, None),
     }
 }
@@ -1122,5 +1174,32 @@ mod protection_policy_tests {
         assert!(p.is_protected_layer(27, 28));
         assert!(!p.is_protected_layer(1, 28));
         assert!(!p.is_protected_layer(14, 28));
+    }
+
+    #[test]
+    fn coexist_embed_reserve_and_dynamic_budgets_respect_bounds() {
+        let prev = super::coexist_embed_reserve_bytes();
+        super::set_coexist_embed_reserve_bytes(768 * 1024 * 1024);
+        assert_eq!(super::coexist_embed_reserve_bytes(), 768 * 1024 * 1024);
+        super::set_coexist_embed_reserve_bytes(prev);
+
+        let dev = candle_core::Device::Cpu;
+        let gather = super::dynamic_offload_attn_gather_budget(&dev);
+        let unfused = super::dynamic_offload_attn_unfused_budget(&dev);
+        assert!((64 * 1024 * 1024..=512 * 1024 * 1024).contains(&gather));
+        assert!((32 * 1024 * 1024..=256 * 1024 * 1024).contains(&unfused));
+
+        let mut prev_cat = String::new();
+        if let Ok(mut w) = crate::progress::CURRENT_UI_CATEGORY.write() {
+            prev_cat = std::mem::replace(&mut *w, "Classification".to_string());
+        }
+        assert!(super::is_structured_extraction_category());
+        let (exact_ok, _) = super::exact_kv_affordable_with_margin(&dev, 1024, 0, 0);
+        // On CPU exact_kv_affordable_with_margin returns true before checking UI category;
+        // structured category is active regardless.
+        assert!(exact_ok);
+        if let Ok(mut w) = crate::progress::CURRENT_UI_CATEGORY.write() {
+            *w = prev_cat;
+        }
     }
 }

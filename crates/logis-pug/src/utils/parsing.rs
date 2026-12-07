@@ -1840,7 +1840,7 @@ pub struct TradeRelayKey {
 /// 앞쪽 필드가 먼저 채택되고, 같은 역할 안에서 중복 index 는 제거됩니다.
 pub static TRADE_RELAY_FIELDS: &[(&str, &[&str])] = &[
     // 이 문서 자신을 가리키는 번호. CI 의 INVOICE NUMBER 가 여기 옵니다.
-    ("self",      &["doc_number", "reference_number", "reference_invoice"]),
+    ("self",      &["doc_number", "invoice_number", "reference_number", "reference_invoice"]),
     // 운송증권 번호. CI 에도 AWB / B/L 번호가 인쇄되므로 CI↔BL / CI↔AWB 가 여기서 성립합니다.
     ("transport", &["reference_bl", "reference_master_bl", "reference_hbl",
                     "reference_awb", "reference_master_awb", "reference_hawb",
@@ -1853,31 +1853,101 @@ pub static TRADE_RELAY_FIELDS: &[(&str, &[&str])] = &[
     ("container", &["container_number"]),
 ];
 
-/// JSON 트리에서 문자열/숫자 값을 얕게 찾아 옵니다.
-/// 루트 → 카테고리 객체(header/logistics/containers …) → 배열 원소 순으로 훑습니다.
-fn find_relay_value(data: &Value, key: &str) -> Option<String> {
-    fn as_text(v: &Value) -> Option<String> {
+const TRADE_ALIAS_TO_CANONICAL: &[(&str, &[&str])] = &[
+    ("po_number",          &["reference_po"]),
+    ("order_number",       &["reference_po"]),
+    ("invoice_number",     &["reference_invoice"]),
+    ("bl_number",          &["reference_bl"]),
+    ("awb_number",         &["reference_awb"]),
+    ("airway_bill_number", &["reference_awb"]),
+    ("booking_number",     &["reference_booking"]),
+    ("contract_number",    &["reference_contract"]),
+    ("lc_number",          &["reference_lc"]),
+    ("tracking_number",    &["reference_awb", "reference_hawb", "reference_bl", "reference_swb"]),
+];
+
+const PRIORITY_CANONICAL_REFS: &[&str] = &[
+    "reference_po",
+    "reference_lc",
+    "reference_bl",
+    "reference_hbl",
+    "reference_awb",
+    "reference_hawb",
+    "reference_swb",
+    "reference_master_bl",
+    "reference_master_awb",
+    "reference_booking",
+    "reference_contract",
+    "reference_sr",
+];
+
+fn canonical_ref_role(ref_field: &'static str) -> &'static str {
+    match ref_field {
+        "reference_po" => "order",
+        "reference_lc" => "credit",
+        "reference_bl"
+        | "reference_hbl"
+        | "reference_awb"
+        | "reference_hawb"
+        | "reference_swb"
+        | "reference_master_bl"
+        | "reference_master_awb" => "transport",
+        "reference_booking" => "booking",
+        "reference_contract" | "reference_sr" => "contract",
+        other => other,
+    }
+}
+
+/// JSON 트리에서 `key` 의 모든 문자열/숫자 값을 순서대로 수집합니다 (배열 및 `containers[]` 전수 포함).
+pub fn find_all_relay_values(data: &Value, key: &str) -> Vec<String> {
+    fn push_scalar_or_array(v: &Value, raw_vals: &mut Vec<String>) {
         match v {
-            Value::String(s) if !s.trim().is_empty() => Some(s.trim().to_string()),
-            Value::Number(n) => Some(n.to_string()),
-            _ => None,
+            Value::String(s) if !s.trim().is_empty() => raw_vals.push(s.trim().to_string()),
+            Value::Number(n) => raw_vals.push(n.to_string()),
+            Value::Array(items) => {
+                for item in items {
+                    match item {
+                        Value::String(s) if !s.trim().is_empty() => raw_vals.push(s.trim().to_string()),
+                        Value::Number(n) => raw_vals.push(n.to_string()),
+                        _ => {}
+                    }
+                }
+            }
+            _ => {}
         }
     }
+    let mut raw_vals: Vec<String> = Vec::new();
     if let Some(v) = data.get(key) {
-        if let Some(t) = as_text(v) { return Some(t); }
+        push_scalar_or_array(v, &mut raw_vals);
+    }
+    if key == "container_number" {
+        if let Some(Value::Array(items)) = data.get("containers") {
+            for it in items {
+                push_scalar_or_array(it, &mut raw_vals);
+            }
+        }
     }
     if let Some(map) = data.as_object() {
-        for (_, sub) in logis_schema::json_order::sorted_iter(map) {
+        for (sub_k, sub) in logis_schema::json_order::sorted_iter(map) {
             match sub {
                 Value::Object(_) => {
                     if let Some(v) = sub.get(key) {
-                        if let Some(t) = as_text(v) { return Some(t); }
+                        push_scalar_or_array(v, &mut raw_vals);
+                    }
+                    if key == "container_number" {
+                        if let Some(Value::Array(items)) = sub.get("containers") {
+                            for it in items {
+                                push_scalar_or_array(it, &mut raw_vals);
+                            }
+                        }
                     }
                 }
                 Value::Array(items) => {
                     for it in items.iter() {
                         if let Some(v) = it.get(key) {
-                            if let Some(t) = as_text(v) { return Some(t); }
+                            push_scalar_or_array(v, &mut raw_vals);
+                        } else if key == "container_number" && sub_k == "containers" {
+                            push_scalar_or_array(it, &mut raw_vals);
                         }
                     }
                 }
@@ -1885,30 +1955,43 @@ fn find_relay_value(data: &Value, key: &str) -> Option<String> {
             }
         }
     }
-    None
+    let mut seen_norm: Vec<String> = Vec::new();
+    let mut out: Vec<String> = Vec::new();
+    for raw in raw_vals {
+        let norm = crate::utils::hash::normalize_identifier(&raw);
+        if norm.is_empty() || seen_norm.iter().any(|x| x == &norm) {
+            continue;
+        }
+        seen_norm.push(norm);
+        out.push(raw);
+    }
+    out
+}
+
+/// JSON 트리에서 문자열/숫자 값을 얕게 찾아 옵니다.
+/// 루트 → 카테고리 객체(header/logistics/containers …) → 배열 원소 순으로 훑습니다.
+fn find_relay_value(data: &Value, key: &str) -> Option<String> {
+    find_all_relay_values(data, key).into_iter().next()
 }
 
 pub fn extract_trade_relay_keys(data: &Value, doc_lang: &str) -> Vec<TradeRelayKey> {
     // 🌟 [BACK-COMPAT] doc_type 을 모르는 레거시 호출부용. 기존 동작을 그대로 유지합니다.
     extract_trade_relay_keys_for(data, doc_lang, "")
 }
-/// 🌟 [REVERSE ROLE v4] 자기 문서번호를 '남이 나를 부르는 이름' 으로 등록합니다.
-///
-///  ── 무엇이 문제였나 ──
-///   기존 v3 는 문서 종류와 무관하게 role/search_field 를 "reference_invoice" 로
-///   고정했습니다. PO 문서가 저장되면
-///     "reference_invoice == PO-99281A 인 문서를 찾아라"
-///   라는 성립 불가능한 릴레이가 나갑니다. 정답은 reference_po 입니다.
-///   실측 데이터셋 45종 중 CI 를 제외한 44종이 전부 이 경로로 빗나갑니다.
-///
-///  ── 수정 근거 ──
-///   '이 서식을 남이 어떤 참조 축으로 부르는가' 는 logic.rs 의
-///   trade_reference_field_of 가 이미 소유한 사실입니다. 코드에 사전을
-///   다시 적지 않고 그 함수 하나에 위임합니다.
+
 pub fn extract_trade_relay_keys_for(data: &Value, doc_lang: &str, doc_type: &str) -> Vec<TradeRelayKey> {
     let mut out: Vec<TradeRelayKey> = Vec::new();
-    let reverse_field: &'static str =
-        crate::logic::trade_reference_field_of(doc_type).unwrap_or("reference_invoice");
+    let norm_code = if doc_type.trim().is_empty() {
+        String::new()
+    } else {
+        crate::logic::doc_type_to_code(doc_type)
+    };
+    let reverse_field: &'static str = if norm_code.is_empty() {
+        "reference_invoice"
+    } else {
+        crate::logic::trade_reference_field_of(&norm_code).unwrap_or("reference_invoice")
+    };
+    let mut self_index = 0u32;
     if let Some(doc_num_raw) = data.get("doc_number")
         .or_else(|| data.get("document_number"))
         .and_then(|v| v.as_str())
@@ -1919,6 +2002,7 @@ pub fn extract_trade_relay_keys_for(data: &Value, doc_lang: &str, doc_type: &str
             let normalized = crate::utils::hash::normalize_identifier(&doc_num_raw);
             let index = crate::utils::hash::relay_index(&normalized);
             if index > 0 {
+                self_index = index;
                 println!(
                     "[RELAY] 🔁 [REVERSE ROLE] doc_type='{}' 의 역방향 참조 축을 '{}' 로 확정했습니다. (값 '{}')",
                     doc_type, reverse_field, doc_num_raw
@@ -1927,7 +2011,7 @@ pub fn extract_trade_relay_keys_for(data: &Value, doc_lang: &str, doc_type: &str
                     role: reverse_field,
                     source_field: "doc_number".to_string(),
                     search_field: reverse_field.to_string(),
-                    raw: doc_num_raw.clone(),
+                    raw: doc_num_raw,
                     normalized: normalized.clone(),
                     index,
                     id: crate::utils::hash::relay_id(&normalized, reverse_field),
@@ -1935,96 +2019,85 @@ pub fn extract_trade_relay_keys_for(data: &Value, doc_lang: &str, doc_type: &str
             }
         }
     }
-    // 🌟 [v3] reference_po도 역할로 추가합니다.
-    for ref_field in [
-        "reference_po",
-        "reference_lc",
-        "reference_bl",
-        "reference_hbl",
-        "reference_awb",
-        "reference_hawb",
-        "reference_swb",
-        "reference_master_bl",
-        "reference_master_awb",
-        "reference_booking",
-        "reference_contract",
-    ] {
-        let raw = match find_relay_value(data, ref_field) { Some(r) => r, None => continue };
-        if is_printed_label_echo(&raw, doc_lang) { continue; }
-        if !crate::utils::hash::is_valid_relay_key(&raw) { continue; }
+
+    let push_forward = |out: &mut Vec<TradeRelayKey>,
+                        role: &'static str,
+                        canon_field: &'static str,
+                        search_field: &str,
+                        raw: String| {
+        if is_printed_label_echo(&raw, doc_lang) {
+            return;
+        }
+        if !crate::utils::hash::is_valid_relay_key(&raw) {
+            return;
+        }
         let normalized = crate::utils::hash::normalize_identifier(&raw);
         let index = crate::utils::hash::relay_index(&normalized);
-        if index == 0 { continue; }
-        let role = match ref_field {
-            "reference_po" => "order",
-            "reference_lc" => "credit",
-            "reference_bl"
-            | "reference_hbl"
-            | "reference_awb"
-            | "reference_hawb"
-            | "reference_swb"
-            | "reference_master_bl"
-            | "reference_master_awb" => "transport",
-            "reference_booking" => "booking",
-            "reference_contract" => "contract",
-            _ => continue,
-        };
-        if out.iter().any(|k| k.role == role && k.index == index) { continue; }
-        // 🌟 [SEARCH FIELD FIX] 역할별 검색 필드 결정:
-        //    - "내가 참조하는 값"을 찾는 역할(transport/booking/order/contract/credit):
-        //      상대 문서의 고유 식별 필드 "doc_number"에서 검색합니다.
-        //    - "나를 참조하는 값"을 찾는 역할은 이 블록에 없습니다.
-        let search_field = match role {
-            "transport" | "booking" | "order" | "contract" | "credit" => "doc_number".to_string(),
-            "container" => "container_number".to_string(),
-            _ => "doc_number".to_string(),
-        };
+        if index == 0 {
+            return;
+        }
+        if role != "container" && self_index > 0 && index == self_index {
+            return;
+        }
+        if out.iter().any(|k| k.source_field == canon_field && k.index == index) {
+            return;
+        }
         out.push(TradeRelayKey {
             role,
-            source_field: ref_field.to_string(),
-            search_field,
-            raw: raw.clone(),
+            source_field: canon_field.to_string(),
+            search_field: search_field.to_string(),
+            raw,
             normalized: normalized.clone(),
             index,
             id: crate::utils::hash::relay_id(&normalized, role),
         });
-    }
-    // 🌟 [v3] 기존 TRADE_RELAY_FIELDS 순회도 유지하되,
-    //    "self" 역할이 이미 제거되었으므로 중복 생성되지 않습니다.
-    //    단, container_number 등 기존 역할은 그대로 유지합니다.
-    for (role, fields) in TRADE_RELAY_FIELDS.iter() {
-        // "self" 역할은 더 이상 사용하지 않습니다 (위에서 "reference_invoice"으로 대체)
-        if *role == "self" { continue; }
-        for f in fields.iter() {
-            let raw = match find_relay_value(data, f) { Some(r) => r, None => continue };
-            if is_printed_label_echo(&raw, doc_lang) { continue; }
-            if !crate::utils::hash::is_valid_relay_key(&raw) { continue; }
-            let normalized = crate::utils::hash::normalize_identifier(&raw);
-            let index = crate::utils::hash::relay_index(&normalized);
-            if index == 0 { continue; }
-            if out.iter().any(|k| k.role == *role && k.index == index) { continue; }
-            // 🌟 [SEARCH FIELD FIX] 역할별 검색 필드 결정:
-            //    - "내가 참조하는 값"을 찾는 역할: 상대 문서의 고유 식별 필드에서 검색
-            //    - "나를 참조하는 값"을 찾는 역할: 상대 문서의 참조 필드에서 검색
-            let search_field = match *role {
-                "transport" | "booking" | "order" | "contract" | "credit" => "doc_number".to_string(),
-                "container" => "container_number".to_string(),
-                "reference_invoice" => "reference_invoice".to_string(),
-                "reference_po" => "reference_po".to_string(),
-                "reference_lc" => "reference_lc".to_string(),
-                _ => "doc_number".to_string(),
-            };
-            out.push(TradeRelayKey {
-                role,
-                source_field: f.to_string(),
-                search_field,
-                raw: raw.clone(),
-                normalized: normalized.clone(),
-                index,
-                id: crate::utils::hash::relay_id(&normalized, role),
-            });
+    };
+
+    // 1. Priority canonical axes (preserves downstream key ordering) + remaining canonical TRADE_REFERENCE_FIELDS
+    for &priority in PRIORITY_CANONICAL_REFS.iter() {
+        if priority == "reference_number" || priority == reverse_field {
+            continue;
+        }
+        let role = canonical_ref_role(priority);
+        for raw in find_all_relay_values(data, priority) {
+            push_forward(&mut out, role, priority, "doc_number", raw);
         }
     }
+    for &canon in crate::logic::TRADE_REFERENCE_FIELDS.iter() {
+        if canon == "reference_number"
+            || canon == reverse_field
+            || PRIORITY_CANONICAL_REFS.contains(&canon)
+        {
+            continue;
+        }
+        let role = canonical_ref_role(canon);
+        for raw in find_all_relay_values(data, canon) {
+            push_forward(&mut out, role, canon, "doc_number", raw);
+        }
+    }
+
+    // 2. Normalize all 10 alias fields into canonical reference_* source_fields
+    for &(alias, targets) in TRADE_ALIAS_TO_CANONICAL.iter() {
+        let vals = find_all_relay_values(data, alias);
+        if vals.is_empty() {
+            continue;
+        }
+        for &canon in targets.iter() {
+            if canon == reverse_field {
+                continue;
+            }
+            let role = canonical_ref_role(canon);
+            for raw in &vals {
+                push_forward(&mut out, role, canon, "doc_number", raw.clone());
+            }
+        }
+    }
+
+    // 3. Collect ALL container numbers across flat fields and containers[] arrays
+    for raw in find_all_relay_values(data, "container_number") {
+        push_forward(&mut out, "container", "container_number", "container_number", raw);
+    }
+
     out
 }
 
@@ -2090,19 +2163,30 @@ pub fn resolve_trade_doc_identity(doc_type: &str, data: &Value, doc_lang: &str) 
     (fingerprint, index, true)
 }
 pub fn plan_trade_relays(doc_type: &str, data: &Value, doc_lang: &str) -> Vec<(&'static str, TradeRelayKey)> {
-    let keys = extract_trade_relay_keys_for(data, doc_lang, doc_type);
+    let norm_code = if doc_type.trim().is_empty() {
+        String::new()
+    } else {
+        crate::logic::doc_type_to_code(doc_type)
+    };
+    let dt = if norm_code.is_empty() { doc_type } else { norm_code.as_str() };
+    let keys = extract_trade_relay_keys_for(data, doc_lang, dt);
     let reverse_field: &'static str =
-        crate::logic::trade_reference_field_of(doc_type).unwrap_or("reference_invoice");
-    let targets: Vec<&'static str> = crate::logic::related_trading(doc_type);
+        crate::logic::trade_reference_field_of(dt).unwrap_or("reference_invoice");
+    let targets: Vec<&'static str> = crate::logic::related_trading(dt);
     let mut plan: Vec<(&'static str, TradeRelayKey)> = Vec::new();
-    let mut forward_targets: Vec<&'static str> = Vec::new();
+
+    const CONTAINER_RELAY_TARGETS: &[&str] = &[
+        "PL", "BL", "MBL", "HBL", "SWB", "DO", "AN", "CM",
+        "BC", "BK", "ED", "ID", "WC", "FCR", "FC", "CDR",
+    ];
 
     let push = |plan: &mut Vec<(&'static str, TradeRelayKey)>,
                 t: &'static str,
                 k: &TradeRelayKey,
                 search: &str| {
-        if t == doc_type { return; }
-        if plan.iter().any(|(tt, kk)| *tt == t && kk.index == k.index) { return; }
+        if t == dt { return; }
+        if crate::logic::trade_reference_field_of(t) == Some(reverse_field) { return; }
+        if plan.iter().any(|(tt, kk)| *tt == t && kk.search_field == search && kk.index == k.index) { return; }
         let mut kk = k.clone();
         kk.search_field = search.to_string();
         plan.push((t, kk));
@@ -2114,20 +2198,18 @@ pub fn plan_trade_relays(doc_type: &str, data: &Value, doc_lang: &str) -> Vec<(&
         // 🌟 [CONTAINER] 컨테이너 번호는 어느 서식의 doc_number 도 아닙니다.
         //    trading_relay_pair 는 reference_* 축만 다루므로 이 역할만 예외로 둡니다.
         if k.role == "container" {
-            for t in ["PL", "BL", "DO", "CM"] {
+            for &t in CONTAINER_RELAY_TARGETS.iter() {
                 push(&mut plan, t, k, "container_number");
-                if !forward_targets.contains(&t) { forward_targets.push(t); }
             }
             continue;
         }
         for t in targets.iter() {
-            let mine = match crate::logic::trading_relay_pair(doc_type, *t) {
+            let mine = match crate::logic::trading_relay_pair(dt, *t) {
                 Some((m, _)) => m,
                 None => continue,
             };
             // 이 상대를 가리키는 내 필드가 바로 이 키의 출처일 때만 성립합니다.
             if mine != k.source_field { continue; }
-            if !forward_targets.contains(t) { forward_targets.push(*t); }
             push(&mut plan, *t, k, "doc_number");
         }
     }
@@ -2136,8 +2218,7 @@ pub fn plan_trade_relays(doc_type: &str, data: &Value, doc_lang: &str) -> Vec<(&
     for k in keys.iter() {
         if k.role != reverse_field { continue; }
         for t in targets.iter() {
-            if forward_targets.contains(t) { continue; }
-            let foreign = match crate::logic::trading_relay_pair(doc_type, *t) {
+            let foreign = match crate::logic::trading_relay_pair(dt, *t) {
                 Some((_, f)) => f,
                 None => continue,
             };
@@ -2239,5 +2320,47 @@ mod tests {
         assert!(pug.contains("ACTIVE_100"));
         assert!(!pug.contains("OLD_9999"));
         assert!(!pug.contains("STRUCK_1111"));
+    }
+
+    #[test]
+    fn relay_extraction_and_plan_handle_all_references_aliases_and_multi_containers() {
+        use serde_json::json;
+        let cdr = json!({
+            "doc_number": "CDR-2026-01",
+            "reference_invoice": "CI-2026-01",
+            "po_number": "PO-2026-01",
+            "reference_bl": "SHBL-777",
+            "reference_master_bl": "SHBL-777",
+            "containers": [
+                {"container_number": "MSKU1111111"},
+                {"container_number": "MSKU2222222"}
+            ]
+        });
+        let keys = extract_trade_relay_keys_for(&cdr, "en", "CDR");
+        assert!(keys.iter().any(|k| k.source_field == "reference_invoice" && k.raw == "CI-2026-01"));
+        assert!(keys.iter().any(|k| k.source_field == "reference_po" && k.raw == "PO-2026-01"));
+        assert!(keys.iter().any(|k| k.source_field == "reference_bl" && k.raw == "SHBL-777"));
+        assert!(keys.iter().any(|k| k.source_field == "reference_master_bl" && k.raw == "SHBL-777"));
+        let cnts: Vec<&str> = keys
+            .iter()
+            .filter(|k| k.role == "container")
+            .map(|k| k.raw.as_str())
+            .collect();
+        assert_eq!(cnts, vec!["MSKU1111111", "MSKU2222222"]);
+
+        let pl = json!({
+            "doc_number": "PL-900",
+            "container_number": "MSKU1111111"
+        });
+        let pl_plan = plan_trade_relays("PL", &pl, "en");
+        assert!(pl_plan.iter().any(|(t, k)| *t == "CDR" && k.search_field == "container_number"));
+        assert!(
+            pl_plan.iter().any(|(t, k)| *t == "BL" && k.search_field == "reference_packing"),
+            "container forward key must not suppress reverse reference_packing links: {pl_plan:?}"
+        );
+        assert!(
+            pl_plan.iter().any(|(t, k)| *t == "CI" && k.search_field == "reference_packing"),
+            "reverse reference_packing to hub CI must remain planned"
+        );
     }
 }

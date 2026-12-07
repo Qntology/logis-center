@@ -49,8 +49,8 @@ pub fn set_vision_prune_override(mode: Option<PruneMode>) {
 
 /// 환경변수 `LOGIS_VISION_PRUNE`:
 /// - `off` / `0` / `false` / `no` -> `PruneMode::Off`
-/// - `drop` -> `PruneMode::Halo1HopDrop`
-/// - 기본값 / `scatter` / `1` / `on` / `halo` -> `PruneMode::Halo1HopScatter`
+/// - `scatter` -> `PruneMode::Halo1HopScatter`
+/// - 기본값 / `drop` / `halo_drop` -> `PruneMode::Halo1HopDrop`
 pub fn vision_prune_mode() -> PruneMode {
     match PRUNE_MODE_OVERRIDE.load(Ordering::Relaxed) {
         1 => return PruneMode::Off,
@@ -66,8 +66,8 @@ pub fn vision_prune_mode() -> PruneMode {
             .to_ascii_lowercase();
         match v.as_str() {
             "0" | "off" | "false" | "no" => PruneMode::Off,
-            "drop" | "halo_drop" => PruneMode::Halo1HopDrop,
-            _ => PruneMode::Halo1HopScatter,
+            "scatter" => PruneMode::Halo1HopScatter,
+            _ => PruneMode::Halo1HopDrop,
         }
     })
 }

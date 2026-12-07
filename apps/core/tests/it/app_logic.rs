@@ -127,8 +127,14 @@ fn trading_relay_pair_and_related_trading() -> anyhow::Result<()> {
     assert_eq!(trading_relay_field("PO", "LC"), Some("reference_lc"));
     assert_eq!(trading_index_column("Bl"), "rel_bl");
 
-    assert_eq!(related_trading("PO"), vec!["PI", "SC", "EL", "CP", "LLC", "SOA", "CI", "BL", "LC"]);
-    assert_eq!(related_trading("LC"), vec!["LLC", "LG", "TR", "SOA", "PO", "CI", "BL"]);
+    let rel_po = related_trading("PO");
+    assert_eq!(&rel_po[..9], &["PI", "SC", "EL", "CP", "LLC", "SOA", "CI", "BL", "LC"]);
+    assert_eq!(rel_po.len(), 57, "hub PO must relate symmetrically to all 57 non-PO types");
+
+    let rel_lc = related_trading("LC");
+    assert_eq!(&rel_lc[..7], &["LLC", "LG", "TR", "SOA", "PO", "CI", "BL"]);
+    assert_eq!(rel_lc.len(), 57, "hub LC must relate symmetrically to all 57 non-LC types");
+
     assert_eq!(related_trading("XYZ"), vec!["PO", "CI", "BL", "LC"]);
     Ok(())
 }
@@ -399,4 +405,29 @@ fn tie_break_needs_a_clear_history_and_no_worse_rejections() {
     assert!(!tie_verdict(Some((true, 0.8)), Some(0.50), Some(0.20)), "승자가 훨씬 자주 거절되는 필드면 보류");
     assert!(tie_verdict(Some((true, 0.8)), Some(0.50), None), "한쪽 특이도를 모르면 승률만");
     assert!(!tie_verdict(Some((true, f32::NAN)), None, None));
+}
+
+#[test]
+fn related_trading_is_symmetric_across_all_58_types_with_no_twin_leaks() {
+    use logis_schema::logic::{ALL_TRADE_DOC_CODES, related_trading, trade_reference_field_of};
+    assert_eq!(ALL_TRADE_DOC_CODES.len(), 58);
+    for &a in ALL_TRADE_DOC_CODES.iter() {
+        let ra = trade_reference_field_of(a).unwrap_or_else(|| panic!("missing ref field for {a}"));
+        let rel_a = related_trading(a);
+        assert!(!rel_a.contains(&a), "{a} relates to self");
+        for &b in ALL_TRADE_DOC_CODES.iter() {
+            let rb = trade_reference_field_of(b).unwrap_or_else(|| panic!("missing ref field for {b}"));
+            let rel_b = related_trading(b);
+            if ra == rb {
+                assert!(!rel_a.contains(&b), "twin leak: {a} -> {b} share {ra}");
+                assert!(!rel_b.contains(&a), "twin leak: {b} -> {a} share {rb}");
+            } else {
+                assert_eq!(
+                    rel_a.contains(&b),
+                    rel_b.contains(&a),
+                    "asymmetric edge between {a} and {b}: rel({a})={rel_a:?}, rel({b})={rel_b:?}"
+                );
+            }
+        }
+    }
 }

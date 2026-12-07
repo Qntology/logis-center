@@ -1,8 +1,8 @@
 //! Neural sparse MLM head + long-document sliding-window pooling (Phase 4 – Part 2 D2).
 //!
-//! Shares the exact `granite-embedding-97m-r2` encoder backbone so dense CLS embeddings
-//! remain bit-identical (`E0`), while optionally producing `log(1 + relu(logits))`
-//! max-pooled sparse token weights (Sparseup-fr / SPLADE style).
+//! Operates alongside the unified `google/embeddinggemma-2` encoder space without loading retired
+//! `97m` encoder checkpoints, producing `log(1 + relu(logits))` max-pooled sparse token weights
+//! or pooling into zero-backbone lexical heads (`q8_sif_segpool`).
 
 use std::collections::HashMap;
 use std::path::Path;

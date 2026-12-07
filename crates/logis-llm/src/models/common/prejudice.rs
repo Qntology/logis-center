@@ -12,7 +12,7 @@ use candle_core::{DType, Device, Tensor, D};
 use once_cell::sync::Lazy;
 
 const LRU_CAP: usize = 16;
-const VOCAB_CHUNK: usize = 16_384;
+const VOCAB_CHUNK: usize = 4_096;
 
 #[derive(Clone)]
 pub struct CachedPrejudice {
@@ -74,6 +74,9 @@ where
         let blk_norm = blk.sqr()?.sum_keepdim(D::Minus1)?.sqrt()?;
         let blk_normalized = blk.broadcast_div(&blk_norm)?;
         sim_parts.push(blk_normalized.matmul(&target_col)?.squeeze(1)?);
+        drop(blk_normalized);
+        drop(blk_norm);
+        drop(blk);
         off += take;
     }
     let sim = Tensor::cat(&sim_parts, 0)?;

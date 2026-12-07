@@ -161,12 +161,7 @@ async fn query_translit_cache(
             return None;
         }
         let hit = (nv, rm);
-        if let Ok(mut map) = TRANSLIT_MEM_CACHE.lock() {
-            map.insert(key.clone(), hit.clone());
-        }
-        if let Ok(mut emap) = crate::scheduler::TRANSLIT_ENGINE_CACHE.lock() {
-            emap.insert(key.clone(), eng.clone());
-        }
+        crate::scheduler::insert_translit_cache_bounded(key.clone(), hit.clone(), eng.clone());
         if li == 0 {
             println!(
                 "  💾 [TRANSLIT CACHE / DEXIE HIT] '{}' (lang='{}' engine='{}') → native='{}' | roman='{}'",
@@ -198,12 +193,11 @@ fn save_translit_cache(
     let key = translit_cache_key(word, lang);
     let canon = translit_lang(lang);
     let eng_tag = crate::model::lang_llm::engine_tag(lang);
-    if let Ok(mut map) = TRANSLIT_MEM_CACHE.lock() {
-        map.insert(key.clone(), (native.to_string(), roman.to_string()));
-    }
-    if let Ok(mut emap) = crate::scheduler::TRANSLIT_ENGINE_CACHE.lock() {
-        emap.insert(key, eng_tag.clone());
-    }
+    crate::scheduler::insert_translit_cache_bounded(
+        key,
+        (native.to_string(), roman.to_string()),
+        eng_tag.clone(),
+    );
 
     if native.trim().is_empty() && roman.trim().is_empty() {
         println!(

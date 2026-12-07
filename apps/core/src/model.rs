@@ -319,6 +319,13 @@ impl LogisModel {
         let generation = self.generation_resident().await;
         let residency = Residency::from_slots(generation, embedding);
         self.costs().observe_residency(residency);
+        let embed_reserve_bytes = if embedding || self.is_cpu_mode {
+            0
+        } else {
+            self.embedding_budget_mb() << 20
+        };
+        crate::models::common::kv_turbo::set_coexist_embed_reserve_bytes(embed_reserve_bytes);
+        crate::utils::set_coexist_pool_active(matches!(residency, Residency::Coexist));
         residency
     }
 

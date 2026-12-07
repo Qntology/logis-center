@@ -81,7 +81,126 @@ const LOT_HUB_FIELDS: &[(&str, &[&str])] = &[
     ("LC", &["reference_lc", "lc_number"]),
 ];
 
-const LOT_SELF_HUB_CODES: &[&str] = &["PO", "CI", "BL", "HBL", "SWB", "AWB", "HAWB", "LC"];
+pub const LOT_SELF_HUB_CODES: &[&str] = &["PO", "CI", "BL", "HBL", "SWB", "AWB", "HAWB", "LC"];
+
+/// Returns `true` when `doc_type` represents a multi-shipper consolidation container/master document.
+pub fn is_consolidation_doc_type(doc_type: &str) -> bool {
+    matches!(
+        doc_type_to_code(doc_type).as_str(),
+        "MBL" | "MAWB" | "BK" | "BC" | "CM"
+    )
+}
+
+/// Extracts pure LOT-level correlation anchors with hub priority rank (`0..=4`).
+/// Strictly excludes consolidation axes (`reference_master_bl`, `reference_master_awb`,
+/// `reference_booking`, `booking_number`, `container_number`, `reference_manifest`, and
+/// `MBL`/`MAWB`/`BK`/`BC`/`CM` self document numbers) so LCL co-loader shipments stay isolated.
+pub fn lot_anchor_keys_with_rank(doc_type: &str, data: &Value) -> Vec<(u8, String)> {
+    let code = doc_type_to_code(doc_type);
+    if is_consolidation_doc_type(&code) {
+        return Vec::new();
+    }
+    let mut best_by_key: std::collections::BTreeMap<String, u8> = std::collections::BTreeMap::new();
+    let mut insert = |rank: u8, norm: String| {
+        if norm.is_empty() || is_placeholder_ref(&norm) {
+            return;
+        }
+        best_by_key
+            .entry(norm)
+            .and_modify(|r| *r = (*r).min(rank))
+            .or_insert(rank);
+    };
+
+    let self_no = find_relay_value_sorted(data, "doc_number")
+        .or_else(|| find_relay_value_sorted(data, "document_number"))
+        .or_else(|| find_relay_value_sorted(data, "no"))
+        .filter(|s| !s.starts_with("AUTO"));
+
+    // Rank 0: PO
+    for f in ["reference_po", "po_number", "order_number"] {
+        if let Some(v) = find_relay_value_sorted(data, f) {
+            insert(0, v);
+        }
+    }
+    if code == "PO" {
+        if let Some(ref s) = self_no {
+            insert(0, s.clone());
+        }
+    }
+
+    // Rank 1: CI
+    for f in ["reference_invoice", "invoice_number"] {
+        if let Some(v) = find_relay_value_sorted(data, f) {
+            insert(1, v);
+        }
+    }
+    if code == "CI" {
+        if let Some(ref s) = self_no {
+            insert(1, s.clone());
+        }
+    }
+
+    // Rank 2: House / Ocean / Air Transport
+    for f in [
+        "reference_bl",
+        "reference_hbl",
+        "reference_hawb",
+        "reference_swb",
+        "reference_awb",
+        "bl_number",
+        "awb_number",
+        "airway_bill_number",
+    ] {
+        if let Some(v) = find_relay_value_sorted(data, f) {
+            insert(2, v);
+        }
+    }
+    if matches!(code.as_str(), "BL" | "HBL" | "HAWB" | "SWB" | "AWB") {
+        if let Some(ref s) = self_no {
+            insert(2, s.clone());
+        }
+    }
+
+    // Rank 3: LC
+    for f in ["reference_lc", "lc_number"] {
+        if let Some(v) = find_relay_value_sorted(data, f) {
+            insert(3, v);
+        }
+    }
+    if code == "LC" {
+        if let Some(ref s) = self_no {
+            insert(3, s.clone());
+        }
+    }
+
+    // Rank 4: 1:1 non-consolidation sub-references
+    for f in [
+        "reference_do",
+        "reference_pod",
+        "reference_survey",
+        "reference_claim",
+        "reference_lg",
+        "reference_tr",
+        "reference_export_decl",
+        "reference_import_decl",
+    ] {
+        if let Some(v) = find_relay_value_sorted(data, f) {
+            insert(4, v);
+        }
+    }
+    if matches!(
+        code.as_str(),
+        "DO" | "POD" | "CDR" | "ICF" | "LG" | "TR" | "ED" | "ID"
+    ) {
+        if let Some(ref s) = self_no {
+            insert(4, s.clone());
+        }
+    }
+
+    let mut out: Vec<(u8, String)> = best_by_key.into_iter().map(|(k, r)| (r, k)).collect();
+    out.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+    out
+}
 
 /// Resolves the strict **Lot Key (`lot_ref`)** for a trade document.
 ///
@@ -418,5 +537,44 @@ mod tests {
         assert_eq!(triad.principals_sender, vec!["KOREA WIDGET CO."]);
         assert_eq!(triad.logistics_agents, vec!["PANTOS LOGISTICS"]);
         assert_eq!(triad.financial_intermediaries, vec!["KEB HANA BANK"]);
+    }
+
+    #[test]
+    fn lot_anchor_keys_isolate_consol_and_assign_hub_ranks() {
+        assert!(is_consolidation_doc_type("MBL"));
+        assert!(is_consolidation_doc_type("MAWB"));
+        assert!(is_consolidation_doc_type("BK"));
+        assert!(is_consolidation_doc_type("BC"));
+        assert!(is_consolidation_doc_type("CM"));
+        assert!(!is_consolidation_doc_type("HBL"));
+        assert!(!is_consolidation_doc_type("CDR"));
+
+        assert!(lot_anchor_keys_with_rank(
+            "MBL",
+            &json!({"doc_number": "MBL-1", "reference_po": "PO-1", "container_number": "MSKU1"})
+        )
+        .is_empty());
+
+        let cdr = json!({
+            "doc_number": "CDR-77",
+            "reference_po": "PO-100",
+            "reference_invoice": "CI-100",
+            "reference_bl": "HBL-100",
+            "reference_lc": "LC-100",
+            "reference_master_bl": "MBL-999",
+            "container_number": "MSKU999",
+            "booking_number": "BK-999"
+        });
+        let anchors = lot_anchor_keys_with_rank("CDR", &cdr);
+        assert_eq!(
+            anchors,
+            vec![
+                (0, "PO100".to_string()),
+                (1, "CI100".to_string()),
+                (2, "HBL100".to_string()),
+                (3, "LC100".to_string()),
+                (4, "CDR77".to_string()),
+            ]
+        );
     }
 }
