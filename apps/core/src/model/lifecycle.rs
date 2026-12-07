@@ -281,6 +281,8 @@ impl LogisModel {
 
     /// 작업 종료 공통 마무리: 장치 동기화 + 작업 버퍼 반환 + 풀 전부 반환, 힙 반환 1회, [VRAM-AUDIT].
     async fn finish_task_release(&self) {
+        self.costs().decay_activation_headroom();
+        crate::stanza::release_if_idle(30_000);
         if !self.is_cpu_mode {
             self.settle_device("task end", 0, true).await;
         }

@@ -1820,9 +1820,11 @@ impl Qwen3_5Attention {
             // 이 dtype·head_dim 의 flash-attn 자가 검증. fused 커널을 못 쓰면 candle 의 비융합 경로가
             // 점수 행렬(q_len × 전체 길이) 전체를 만들므로, 긴 프리필은 블록 순회 경로로 메모리를 묶어 둡니다.
             let fa_fused = accel_check::flash_attn_ok(dev, query_states.dtype(), self.head_dim);
+            let gather_budget = kv_turbo::dynamic_offload_attn_gather_budget(dev);
+            let unfused_budget = kv_turbo::dynamic_offload_attn_unfused_budget(dev);
             let score_bytes = query_states.dim(0)? * self.num_attention_heads * q_len * total_tokens * 4 * 3;
-            let unfused_too_big = !fa_fused && q_len > 1 && score_bytes > OFFLOAD_ATTN_UNFUSED_BUDGET;
-            if dense_bytes <= OFFLOAD_ATTN_GATHER_BUDGET && !unfused_too_big {
+            let unfused_too_big = !fa_fused && q_len > 1 && score_bytes > unfused_budget;
+            if dense_bytes <= gather_budget && !unfused_too_big {
                 let fast = (|| -> Result<Tensor> {
                     if q_len <= 4 {
                         if let Some(o) = kv_turbo::fused_decode_attention(query_states, parts, self.scaling)? {
@@ -2772,6 +2774,11 @@ impl Qwen3_5TextModel {
         let norm_weight = gguf.get_dequantized_f16("output_norm.weight").or_else(|_| gguf.get_dequantized("output_norm.weight"))?.to_dtype(candle_core::DType::F32)?;
         let norm = Qwen3_5RMSNorm::from_weight(norm_weight, rms_norm_eps)?;
         let rotary_emb = Qwen3VLTextRotaryEmbedding::new(rope_dimension_count, rope_freq_base);
+        if let (Some(mmap), Some(ct)) = (mmap_handle.as_ref(), ct_handle.as_ref()) {
+            crate::utils::resources::release_mmap_gguf_tensors(mmap, ct, true, |name| {
+                name == "output_norm.weight"
+            });
+        }
 
         Ok(Self {
             embed_tokens, layers, norm, rotary_emb, mrope_section, dtype,
@@ -3039,7 +3046,7 @@ impl Qwen3_5TextModel {
                     self.reload_layer(l_idx, xs.device())?;
                 }
                 if release_streamed || keep_resident || l_idx < resident_prefix {
-                    self.release_layer_pages(l_idx);
+                    self.release_layer_pages(l_idx, keep_resident || l_idx < resident_prefix);
                 }
             }
             // 🌟 [PREFETCH] 다음 층을 다시 읽어야 하면(스트리밍) 이 층을 계산하는 동안 OS 가 그 파일 페이지를 미리 읽게 합니다.
@@ -3795,11 +3802,15 @@ impl Qwen3_5TextModel {
         let mut half = false;
         if self.dtype == DType::F32 && dev.is_cuda_or_rocm() {
             let half_bytes = exact_bytes / 2;
+            let embed_reserve = kvt::coexist_embed_reserve_bytes();
             let half_fits = || {
+                if kvt::is_structured_extraction_category() {
+                    return None;
+                }
                 crate::utils::device_utils::device_vram_snapshot(dev)
                     .map(|s| {
                         let f = s.effective_free_bytes();
-                        (f >= half_bytes + margin + reserve, f)
+                        (f >= half_bytes.saturating_add(margin).saturating_add(reserve).saturating_add(embed_reserve), f)
                     })
             };
             match kvt::kv_half_mode() {
@@ -3937,27 +3948,13 @@ impl Qwen3_5TextModel {
         }
     }
 
-    fn release_layer_pages(&self, layer_idx: usize) {
+    fn release_layer_pages(&self, layer_idx: usize, one_shot: bool) {
         let mmap = match self.mmap.as_ref() {
             Some(m) => m,
             None => return,
         };
         for (start, len) in self.layer_file_ranges(layer_idx) {
-            if len == 0 || start >= mmap.len() {
-                continue;
-            }
-            let len = len.min(mmap.len() - start);
-            #[cfg(target_os = "windows")]
-            unsafe {
-                let _ = windows_sys::Win32::System::Memory::VirtualUnlock(
-                    mmap.as_ptr().add(start) as *const std::ffi::c_void,
-                    len,
-                );
-            }
-            #[cfg(unix)]
-            unsafe {
-                let _ = mmap.unchecked_advise_range(memmap2::UncheckedAdvice::DontNeed, start, len);
-            }
+            crate::utils::resources::release_mmap_range(mmap, start, len, one_shot);
         }
     }
 
@@ -4828,65 +4825,143 @@ impl Qwen3_5Model {
             inputs_embeds = inputs_embeds.to_dtype(target_dtype)?;
         }
         
+        let mut precomputed_pos_ids: Option<Tensor> = None;
+        let mut compacted_row: Option<Vec<u32>> = None;
         if let Some(pixel_values) = pixel_values {
             if let Some(image_grid_thw) = image_grid_thw {
+                use crate::models::common::vision_prune::{vision_prune_mode, PruneMode};
                 // 외부 유틸리티 대신 CPU에서 직접 마스크를 만들어 CUDA U32/U8 충돌 원천 차단
                 let ids_cpu = input_ids_cpu.as_ref().expect("input_ids_cpu initialized for vision");
                 let img_token_t = Tensor::new(vec![self.image_token_id as f32], &Device::Cpu)?;
                 let mask_cpu = ids_cpu.to_dtype(DType::F32)?.broadcast_eq(&img_token_t)?.to_dtype(DType::U8)?;
-                let vision_mask = mask_cpu.to_device(input_ids.device())?;
+                let mut vision_mask = mask_cpu.to_device(input_ids.device())?;
 
                 // 🌟 [VISION-CACHE] 프롬프트가 요구하는 이미지 토큰 수를 먼저 확정합니다.
-                //    캐시본이 이 수와 다르면 masked_scatter_dim0 이 붕괴하므로 반드시 검증합니다.
                 let expected_tokens = vision_mask
                     .to_dtype(candle_core::DType::F32)?
                     .sum_all()?
                     .to_scalar::<f32>()? as usize;
 
-                // 🌟 [VISION-CACHE] ViT 는 결정론적 feed-forward 이므로
-                //    동일 (pixel_values, grid_thw) 조합의 결과를 디스크에서 그대로 재사용합니다.
-                //    pixel_values 는 이미 리사이즈/정규화가 끝난 상태라
-                //    Part 6 의 적응형 해상도 변화가 해시에 자동 반영됩니다.
+                let prune_mode = vision_prune_mode();
                 let cache_key = crate::models::vision_cache::VisionEmbedCache::compute_key(
                     pixel_values, image_grid_thw
                 ).ok();
 
                 let mut image_embeds: Option<Tensor> = None;
+                let mut keep_indices: Option<Vec<u32>> = None;
 
                 if let Some(key) = cache_key {
-                    if let Some((cached, _cached_ds)) = crate::models::vision_cache::VISION_CACHE
-                        .try_load(key, inputs_embeds.device(), inputs_embeds.dtype())
+                    if let Some((cached, _cached_ds, cached_keep)) = crate::models::vision_cache::VISION_CACHE
+                        .try_load_with_keep_indices(key, inputs_embeds.device(), inputs_embeds.dtype())
                     {
-                        match crate::models::vision_cache::validate_embed_shape(&cached, expected_tokens) {
-                            Ok(_) => { image_embeds = Some(cached); }
-                            Err(e) => {
-                                println!("[VISION-CACHE] Discarding stale cache entry: {}. Falling back to ViT.", e);
-                            }
+                        let shape_ok = crate::models::vision_cache::validate_embed_shape_for_mode(&cached, expected_tokens, prune_mode);
+                        let got_toks = cached.dim(0).unwrap_or(0);
+                        let keep_ok = got_toks == expected_tokens
+                            || cached_keep.as_ref().map_or(false, |ki| ki.len() == got_toks);
+                        if shape_ok.is_ok() && keep_ok {
+                            image_embeds = Some(cached);
+                            keep_indices = cached_keep;
+                        } else {
+                            println!("[VISION-CACHE] Discarding stale/mismatched cache entry. Falling back to ViT.");
                         }
                     }
                 }
 
                 if image_embeds.is_none() {
-                    // 🌟 [VISION-JIT] 캐시 MISS 가 확정된 이 순간에만 mmproj 를 mmap 에서 붙입니다.
-                    //    캐시 히트 경로에서는 600MB 를 아예 올리지 않습니다.
-                    // 🌟 [VISION-STREAM] forward 가 블록을 하나씩 읽고 버리므로 &mut 借用 이 필요합니다.
-                    //    reload 와 forward 를 하나의 as_mut() 借用 으로 묶습니다.
                     if let Some(visual) = self.visual.as_mut() {
                         if !visual.is_weights_loaded && visual.is_jit_capable() {
                             visual.reload_weights()?;
                         }
 
-                        let (computed, deepstacks): (Tensor, Vec<Tensor>) =
-                            visual.forward(pixel_values, image_grid_thw)?;
+                        let (computed, deepstacks, prune_plan) =
+                            visual.forward_with_prune(pixel_values, image_grid_thw, prune_mode)?;
+
+                        let computed_keep = if prune_mode == PruneMode::Halo1HopDrop {
+                            prune_plan
+                                .as_ref()
+                                .map(|p| p.merge_keep_indices.to_vec1::<u32>())
+                                .transpose()?
+                        } else {
+                            None
+                        };
 
                         if let Some(key) = cache_key {
                             if let Err(e) = crate::models::vision_cache::VISION_CACHE
-                                .save(key, &computed, &deepstacks)
+                                .save_with_keep_indices(key, &computed, &deepstacks, computed_keep.as_deref())
                             {
                                 println!("[VISION-CACHE] Save failed (non-fatal): {}", e);
                             }
                         }
                         image_embeds = Some(computed);
+                        keep_indices = computed_keep;
+                    }
+                }
+
+                // Halo1HopDrop: 원본 3D M-RoPE 위치를 먼저 계산한 뒤 공백 병합 토큰을 Prefill 시퀀스에서도 제거합니다.
+                if let (Some(embeds_t), Some(ref ki)) = (&image_embeds, &keep_indices) {
+                    if prune_mode == PruneMode::Halo1HopDrop
+                        && ki.len() < expected_tokens
+                        && embeds_t.dim(0)? == ki.len()
+                        && mask_cpu.dim(0)? == 1
+                        && video_grid_thw.is_none()
+                        && !(cache_position.is_some() && seqlen_offset > 0)
+                    {
+                        let full_pos = self.compute_3d_position_ids(
+                            input_ids,
+                            &inputs_embeds,
+                            Some(image_grid_thw),
+                            None,
+                            seqlen_offset,
+                        )?;
+                        let mut img_kept_flags = vec![false; expected_tokens];
+                        for &idx in ki {
+                            if (idx as usize) < expected_tokens {
+                                img_kept_flags[idx as usize] = true;
+                            }
+                        }
+                        let mask_vec = mask_cpu.flatten_all()?.to_vec1::<u8>()?;
+                        let orig_seq_len = mask_vec.len();
+                        let mut keep_seq: Vec<u32> = Vec::with_capacity(orig_seq_len);
+                        let mut new_mask: Vec<u8> = Vec::with_capacity(orig_seq_len);
+                        let mut img_cursor = 0usize;
+                        for (pos, &is_img) in mask_vec.iter().enumerate() {
+                            if is_img != 0 {
+                                if img_cursor < expected_tokens && img_kept_flags[img_cursor] {
+                                    keep_seq.push(pos as u32);
+                                    new_mask.push(1);
+                                }
+                                img_cursor += 1;
+                            } else {
+                                keep_seq.push(pos as u32);
+                                new_mask.push(0);
+                            }
+                        }
+                        let new_seq_len = keep_seq.len();
+                        let dropped = orig_seq_len.saturating_sub(new_seq_len) as i64;
+                        if dropped > 0 {
+                            if let Some(deltas_cpu) = self.rope_deltas_cpu.as_mut() {
+                                for d in deltas_cpu.iter_mut() {
+                                    *d += dropped;
+                                }
+                            }
+                            if let Some(rope_t) = self.rope_deltas.take() {
+                                self.rope_deltas = Some(rope_t.affine(1.0, dropped as f64)?);
+                            }
+                        }
+                        if let Ok(ids_2d) = ids_cpu.to_vec2::<u32>() {
+                            if let Some(row) = ids_2d.first() {
+                                let filtered: Vec<u32> = keep_seq
+                                    .iter()
+                                    .filter_map(|&p| row.get(p as usize).copied())
+                                    .collect();
+                                compacted_row = Some(filtered);
+                            }
+                        }
+                        let seq_idx_embeds = Tensor::from_vec(keep_seq.clone(), (new_seq_len,), inputs_embeds.device())?;
+                        inputs_embeds = inputs_embeds.index_select(&seq_idx_embeds, 1)?.contiguous()?;
+                        vision_mask = Tensor::from_vec(new_mask, (1, new_seq_len), input_ids.device())?;
+                        let seq_idx_pos = Tensor::from_vec(keep_seq, (new_seq_len,), full_pos.device())?;
+                        precomputed_pos_ids = Some(full_pos.index_select(&seq_idx_pos, 2)?.contiguous()?);
                     }
                 }
 
@@ -4929,7 +5004,9 @@ impl Qwen3_5Model {
         }
 
         let position_ids;
-        if cache_position.is_some() && seqlen_offset > 0 {
+        if let Some(compacted) = precomputed_pos_ids {
+            position_ids = compacted;
+        } else if cache_position.is_some() && seqlen_offset > 0 {
             let (bs, seq_len, _) = inputs_embeds.dims3()?;
             
             
@@ -4959,7 +5036,12 @@ impl Qwen3_5Model {
         //    KV 텐서에는 어떤 손실 변형도 가하지 않는 순수 메타데이터입니다.
         //    (인접 토큰 평균 풀링은 K 의 RoPE 회전 위상을 파괴하므로 채택하지 않았습니다)
         if total_len > 1 && seqlen_offset == 0 {
-            if let Some(ids_cpu) = input_ids_cpu.as_ref() {
+            if let Some(ref c_row) = compacted_row {
+                self.language_model.registry.tag_vision_blocks(
+                    c_row,
+                    &[self.image_token_id, self.video_token_id],
+                );
+            } else if let Some(ids_cpu) = input_ids_cpu.as_ref() {
                 if let Ok(ids_2d) = ids_cpu.to_vec2::<u32>() {
                     if let Some(row) = ids_2d.first() {
                         self.language_model.registry.tag_vision_blocks(

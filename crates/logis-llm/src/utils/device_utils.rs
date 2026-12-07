@@ -507,9 +507,27 @@ pub fn effective_free_vram_bytes(gpu_id: usize) -> Option<u64> {
     gpu_mem_info(gpu_id).map(|(free, _)| free)
 }
 
-/// Default phase hot-pool retention in MiB scaled to total GPU VRAM (`<=6 GiB -> 64`, `<=10 GiB -> 128`, `>10 GiB -> 256`).
+static COEXIST_POOL_ACTIVE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Controls whether GPU idle-pool trimming uses lower coexistence caps (`32/64 MiB`).
+pub fn set_coexist_pool_active(active: bool) {
+    COEXIST_POOL_ACTIVE.store(active, std::sync::atomic::Ordering::Release);
+}
+
+pub fn is_coexist_pool_active() -> bool {
+    COEXIST_POOL_ACTIVE.load(std::sync::atomic::Ordering::Acquire)
+}
+
+/// Default phase hot-pool retention in MiB scaled to total GPU VRAM (`<=6 GiB -> 64`, `<=10 GiB -> 128`, `>10 GiB -> 256`),
+/// or reduced (`32/64 MiB`) when `Residency::Coexist` is active.
 pub fn default_pool_keep_mb_for_total(total_bytes: Option<u64>) -> usize {
     const GIB: u64 = 1024 * 1024 * 1024;
+    if is_coexist_pool_active() {
+        return match total_bytes {
+            Some(t) if t > 10 * GIB => 64,
+            _ => 32,
+        };
+    }
     match total_bytes {
         Some(t) if t <= 6 * GIB => 64,
         Some(t) if t <= 10 * GIB => 128,
@@ -589,9 +607,45 @@ pub fn flush_gpu_memory_pool_keep(gpu_id: usize, keep_bytes: usize) {
     }
 }
 
-/// 🌟 [HEAP-RELEASE] mimalloc 이 쥐고 있는 빈 힙 페이지를 OS 로 돌려줍니다.
+static TARGET_COLLECT_EPOCH: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+thread_local! {
+    static LAST_COLLECT_EPOCH: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// Configures mimalloc v3 at process startup for immediate OS page purging (`purge_delay = 0`, `abandoned_page_purge = 1`).
+pub fn init_mimalloc_options() {
+    extern "C" {
+        fn mi_option_set(option: std::ffi::c_int, value: std::ffi::c_long);
+    }
+    // SAFETY: `mi_option_set` is exported by `libmimalloc-sys` (v3); option IDs 15 (`mi_option_purge_delay`)
+    // and 12 (`mi_option_abandoned_page_purge`) are verified constants in mimalloc.h.
+    unsafe {
+        mi_option_set(15, 0);
+        mi_option_set(12, 1);
+    }
+}
+
+/// Invoked from Tokio's `on_thread_park` hook so every worker thread drains its local heap when `release_heap()` bumps the epoch.
+pub fn maybe_collect_thread_heap() {
+    let target = TARGET_COLLECT_EPOCH.load(std::sync::atomic::Ordering::Acquire);
+    LAST_COLLECT_EPOCH.with(|cell| {
+        if cell.get() < target {
+            cell.set(target);
+            extern "C" {
+                fn mi_collect(force: bool);
+            }
+            unsafe { mi_collect(true) }
+        }
+    });
+}
+
+/// 🌟 [HEAP-RELEASE] mimalloc 이 쥐고 있는 빈 힙 페이지를 OS 로 돌려주고, 워커 스레드 에포크를 올려 유휴 스레드도 회수하게 합니다.
 /// 작업 집합 전체를 내쫓는 SetProcessWorkingSetSizeEx 와 달리 쓰던 페이지(mmap 가중치·토크나이저)는 건드리지 않습니다.
 pub fn release_heap() {
+    let next = TARGET_COLLECT_EPOCH
+        .fetch_add(1, std::sync::atomic::Ordering::AcqRel)
+        .saturating_add(1);
+    LAST_COLLECT_EPOCH.with(|cell| cell.set(next));
     extern "C" {
         fn mi_collect(force: bool);
     }

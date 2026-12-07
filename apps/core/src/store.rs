@@ -307,7 +307,22 @@ where
 
 impl VectorStore {
     pub async fn new(base_path: &str) -> Result<Self> {
-        let conn = connect(base_path).execute().await?;
+        let low_ram = crate::utils::resources::total_ram_bytes() <= 10 * 1024 * 1024 * 1024;
+        let parse_mb = |key: &str, default_mb: usize| -> usize {
+            std::env::var(key)
+                .ok()
+                .and_then(|v| v.trim().parse::<usize>().ok())
+                .filter(|&mb| mb >= 4)
+                .unwrap_or(default_mb)
+        };
+        let index_cache_mb = parse_mb("LOGIS_LANCEDB_INDEX_CACHE_MB", if low_ram { 36 } else { 64 });
+        let meta_cache_mb = parse_mb("LOGIS_LANCEDB_META_CACHE_MB", if low_ram { 12 } else { 16 });
+        let session = std::sync::Arc::new(lancedb::Session::new(
+            index_cache_mb << 20,
+            meta_cache_mb << 20,
+            std::sync::Arc::new(lancedb::ObjectStoreRegistry::default()),
+        ));
+        let conn = connect(base_path).session(session).execute().await?;
         let sparse_dir = std::path::Path::new(base_path).join("sparse_index");
         let idx = logis_search::sparse::SparseIndex::open(&sparse_dir)
             .unwrap_or_else(|_| logis_search::sparse::SparseIndex::new());
@@ -2157,6 +2172,7 @@ impl VectorStore {
         let mut explicit_targets: std::collections::HashSet<String> = std::collections::HashSet::new();
         for k in [
             "supersedes",
+            "supersedes_doc",
             "supersede_target",
             "replaces_doc_id",
             "amendment_of",
@@ -2225,7 +2241,7 @@ impl VectorStore {
         } else {
             format!("`to` = '{}' AND mode = 'shipping'", team_id.replace('\'', "''"))
         };
-        let candidates = self.fetch_all_scoped_items(Some(scope)).await?;
+        let candidates = Box::pin(self.fetch_all_scoped_items(Some(scope))).await?;
         let mut superseded_ids = Vec::new();
         let new_created_at = new_data.get("created_at").and_then(|v| v.as_i64()).unwrap_or(i64::MAX);
 
@@ -2280,7 +2296,7 @@ impl VectorStore {
                 obj.insert("supersede_reason".to_string(), json!(reason));
             }
             let cand_id = cand.id.clone();
-            let _ = self
+            let _ = Box::pin(self
                 .upsert_item(
                     "items",
                     &cand_id,
@@ -2294,7 +2310,7 @@ impl VectorStore {
                     Some(&cand.bcc),
                     Some(&cand.r#ref),
                     None,
-                )
+                ))
                 .await;
             superseded_ids.push(cand_id);
         }

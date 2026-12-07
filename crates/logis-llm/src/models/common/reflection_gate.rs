@@ -171,6 +171,18 @@ pub fn policy_runtime_k(model_hint: Option<&str>, vocab: usize, langs: Langs) ->
     }
 }
 
+/// Resolve static vocabulary promotion ceiling (`static_k`, default `65_536`) from `model_trim_policy.json`.
+pub fn policy_static_k(model_hint: Option<&str>, vocab: usize) -> usize {
+    let key = model_hint
+        .and_then(canonical_policy_key)
+        .or(if vocab <= 160_000 && vocab > 70_000 { Some("Qwen3-0.6B") } else { Some("Qwen3.5-4B") })
+        .unwrap_or("Qwen3.5-4B");
+    cached_model_trim_policy()
+        .get(key)
+        .and_then(|e| e.static_k)
+        .unwrap_or(65_536)
+}
+
 pub fn net_gain_gate_enabled() -> bool {
     match std::env::var("LOGIS_TRIM_NET_GAIN_GATE")
         .unwrap_or_else(|_| "on".into())

@@ -16,6 +16,7 @@
 //! (Windows 의 `System32\onnxruntime.dll` 옛 판을 집지 않음).
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, Mutex, Once};
 
 use anyhow::{anyhow, Context, Result};
@@ -51,15 +52,38 @@ fn use_app_models_root() {
     });
 }
 
+static LAST_STANZA_USED_MS: AtomicI64 = AtomicI64::new(0);
+
+fn touch_stanza_used() {
+    LAST_STANZA_USED_MS.store(chrono::Utc::now().timestamp_millis(), Ordering::Relaxed);
+}
+
+/// Releases cached Stanza pipelines when idle for at least `idle_ms` (default 30s).
+pub fn release_if_idle(idle_ms: i64) -> bool {
+    let last = LAST_STANZA_USED_MS.load(Ordering::Relaxed);
+    if last <= 0 {
+        return false;
+    }
+    let now = chrono::Utc::now().timestamp_millis();
+    if now.saturating_sub(last) >= idle_ms && LAST_STANZA_USED_MS.compare_exchange(last, 0, Ordering::SeqCst, Ordering::Relaxed).is_ok() {
+        release_all();
+        true
+    } else {
+        false
+    }
+}
+
 /// 언어 변환본을 엽니다 (최근 쓴 언어 하나만 메모리에 둠). 폴더가 없으면 Err.
 pub fn pipeline(lang: &str) -> Result<Arc<Mutex<StanzaLang>>> {
     use_app_models_root();
+    touch_stanza_used();
     premium_discount_nlp::stanza::pipeline(lang)
 }
 
 /// 검색 질의를 질의 단위(공백 어절, 일본어 · 중국어는 Stanza 토큰)로 나눠 대표 품사 · 어간 · 관계를 붙입니다.
 pub fn analyze_query(query: &str, lang: &str) -> Result<QueryAnalysis> {
     use_app_models_root();
+    touch_stanza_used();
     premium_discount_nlp::stanza::analyze_query(query, lang)
 }
 
@@ -108,4 +132,17 @@ pub async fn remote_manifest(base_url: &str) -> Result<Vec<String>> {
 fn read_json(path: &Path) -> Result<Value> {
     let raw = std::fs::read_to_string(path).with_context(|| format!("{} 읽기", path.display()))?;
     serde_json::from_str(&raw).map(logis_schema::json_order::sorted).with_context(|| format!("{} 해석", path.display()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stanza_release_if_idle_respects_timestamp_threshold() {
+        touch_stanza_used();
+        assert!(!release_if_idle(60_000));
+        assert!(release_if_idle(0));
+        assert!(!release_if_idle(0));
+    }
 }

@@ -707,3 +707,61 @@ pub fn release_os_working_set() {
         crate::utils::release_heap();
     }
 }
+
+/// Surgically releases read-only mmap weight pages `[start, start + len)` from the process working set
+/// without disturbing hot tokenizer, Slot 0 token table, or ColdGuard pages.
+/// On Windows: `VirtualUnlock` on non-locked view returns `ERROR_NOT_LOCKED` while evicting pages to Standby List.
+/// On Unix: uses `DontNeed` for one-shot resident uploads, or `MADV_COLD` (`20`, fallback `DontNeed`) for streamed ranges.
+pub fn release_mmap_range(mmap: &memmap2::Mmap, start: usize, len: usize, one_shot: bool) {
+    if len == 0 || start >= mmap.len() {
+        return;
+    }
+    let len = len.min(mmap.len() - start);
+    #[cfg(target_os = "windows")]
+    {
+        let _ = one_shot;
+        unsafe {
+            let _ = windows_sys::Win32::System::Memory::VirtualUnlock(
+                mmap.as_ptr().add(start) as *const std::ffi::c_void,
+                len,
+            );
+        }
+    }
+    #[cfg(target_os = "linux")]
+    unsafe {
+        let advice = if one_shot { libc::MADV_DONTNEED } else { 20 /* MADV_COLD */ };
+        let rc = libc::madvise(mmap.as_ptr().add(start) as *mut libc::c_void, len, advice);
+        if rc != 0 && !one_shot {
+            let _ = mmap.unchecked_advise_range(memmap2::UncheckedAdvice::DontNeed, start, len);
+        }
+    }
+    #[cfg(all(unix, not(target_os = "linux")))]
+    unsafe {
+        let _ = one_shot;
+        let _ = mmap.unchecked_advise_range(memmap2::UncheckedAdvice::DontNeed, start, len);
+    }
+}
+
+/// Releases uploaded GGUF tensor byte ranges matching `should_release(name)` from the host working set.
+pub fn release_mmap_gguf_tensors<F>(
+    mmap: &memmap2::Mmap,
+    ct: &candle_core::quantized::gguf_file::Content,
+    one_shot: bool,
+    mut should_release: F,
+) where
+    F: FnMut(&str) -> bool,
+{
+    let base = ct.tensor_data_offset as usize;
+    for (name, info) in ct.tensor_infos.iter() {
+        if !should_release(name) {
+            continue;
+        }
+        let start = base.saturating_add(info.offset as usize);
+        let elems = info.shape.elem_count();
+        let blen = info.ggml_dtype.block_size();
+        let bytes = (elems / blen) * info.ggml_dtype.type_size();
+        if bytes > 0 {
+            release_mmap_range(mmap, start, bytes, one_shot);
+        }
+    }
+}

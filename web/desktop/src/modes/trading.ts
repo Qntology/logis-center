@@ -120,8 +120,14 @@ export async function pullTradingData(): Promise<number> {
     }
     if (items.length > 0) {
         await invoke("upsert_items", { items });
+        const reconciled = await invoke<any[]>("reconcile_trading_relays", {
+            itemIds: items.map((i: any) => i.id),
+        }).catch(() => []);
         if (R.appDb) {
             await R.appDb.table("items").bulkPut(R.normalizeEnvelope(items)).catch(() => null);
+            if (Array.isArray(reconciled) && reconciled.length > 0) {
+                await R.appDb.table("items").bulkPut(R.normalizeEnvelope(reconciled)).catch(() => null);
+            }
         }
         const brief: Record<string, number> = {};
         for (const it of items) brief[it.type] = (brief[it.type] || 0) + 1;

@@ -1137,6 +1137,7 @@ impl Qwen3_5GenerateModel {
             }
             if let Some(flag) = &cancel_flag { if flag.load(Ordering::Relaxed) { break; } }
 
+            let had_prompt_vision = i == 0 && cur_pixel_values.is_some() && seqlen_offset == 0;
             let hidden = if let Some(h0) = initial_hidden.take() {
                 h0
             } else {
@@ -1154,6 +1155,9 @@ impl Qwen3_5GenerateModel {
                     )
                     .await?
             };
+            if had_prompt_vision {
+                seq_len = self.qwen3_5.language_model.current_kv_len;
+            }
 
             let next_token = self.select_token_from_hidden(
                 &hidden,
@@ -1373,6 +1377,9 @@ impl Qwen3_5GenerateModel {
         self.qwen3_5.language_model.persist_kv = prev_persist_kv;
 
         self.qwen3_5.clear_cache();
+        if !self.qwen3_5.language_model.persist_kv {
+            self.snapshot_cache.active_vram_slot = None;
+        }
 
         // 🌟 [종료 직후 메모리 즉각 강제 반환] 
         // 80% -> 65% 지연 반환 현상 해결! OS 레벨 메모리를 즉시 강제 회수하여 65% 상태를 유지시킵니다.
@@ -1525,6 +1532,7 @@ impl Qwen3_5GenerateModel {
 
             crate::models::qwen::generate::wait_for_global_io().await;
 
+            let had_prompt_vision = i == 0 && cur_pixel_values.is_some() && seqlen_offset == 0;
             let hidden = self
                 .qwen3_5
                 .forward_last_hidden(
@@ -1539,6 +1547,9 @@ impl Qwen3_5GenerateModel {
                     kv_name.clone(),
                 )
                 .await?;
+            if had_prompt_vision {
+                seq_len = self.qwen3_5.language_model.current_kv_len;
+            }
 
             let next_token = self.select_token_from_hidden(
                 &hidden,
@@ -1669,6 +1680,11 @@ impl Qwen3_5GenerateModel {
             let _ = self.qwen3_5.language_model.force_flush_all_active_blocks(s_id, kv_name.as_deref()).await;
         }
 
+        if is_finished && !self.qwen3_5.language_model.persist_kv {
+            self.qwen3_5.clear_cache();
+            self.snapshot_cache.active_vram_slot = None;
+        }
+
         // 🌟 [종료 직후 메모리 즉각 강제 반환] 
         if self.device.is_cuda_or_rocm() { let _ = self.device.synchronize(); }
         crate::models::common::legacy_working_set_trim();
@@ -1750,6 +1766,8 @@ impl Qwen3_5GenerateModel {
             println!("[PREFILL-SAVE] Confirm: Qwen 3.5 Base Context prefilled and safely flushed to disk. ({} tokens)", safe_toks);
         }
 
+        self.qwen3_5.clear_cache();
+        self.snapshot_cache.active_vram_slot = None;
         // 🌟 [종료 직후 메모리 즉각 강제 반환]
         if self.device.is_cuda_or_rocm() { let _ = self.device.synchronize(); }
         crate::models::common::legacy_working_set_trim();

@@ -203,88 +203,122 @@ pub fn trade_related(doc_type: &str) -> Vec<&'static str> {
 /// 후보를 넓게 두어도 헛도는 쿼리가 생기지 않습니다.
 pub const TRADE_HUB_TYPES: [&str; 4] = ["PO", "CI", "BL", "LC"];
 
-pub fn related_trading(doc_type: &str) -> Vec<&'static str> {
-    // ── ① 서식별 직속 상대 (허브 이외의 근접 관계) ──
-    // 🌟 [MISSING 10] 사용자 지적 '미포함 서식' 중
-    //    related_trading 에 없던 10종을 추가합니다.
-    //    BE / SR / BK / WR / CSI / SWB / IP / DN / CN / FC
-    let direct: Vec<&'static str> = match doc_type {
-        // 계약 · 결제
-        "PO"      => vec!["PI", "SC", "EL", "CP", "LLC", "SOA"],
-        "PI"      => vec!["SC", "EL"],
-        "SC"      => vec!["PI", "EL"],
-        "LC"      => vec!["LLC", "LG", "TR", "SOA"],
-        "LLC"     => vec!["CP", "TI"],
-        "CP"      => vec!["ED", "TI", "LLC"],
-        "BE"      => vec!["LC", "LLC", "SOA"],
-        // 선적 · 운송
-        "CI"      => vec!["PL", "CINV", "CSI", "CO", "ED", "ID", "FI", "SOA"],
-        "PL"      => vec!["ED", "ID", "WC", "CM"],
-        "BL"      => vec!["MBL", "HBL", "SWB", "PL", "DO", "AN", "BC", "CM", "FI", "LG", "TR", "CCC", "CDR"],
-        "MBL"     => vec!["HBL", "BL", "SWB", "CM", "BC", "BK", "FI", "AN", "DO"],
-        "HBL"     => vec!["MBL", "FCR", "BC"],
-        "SWB"     => vec!["DO", "AN", "CI", "PL"],
-        "AWB"     => vec!["MAWB", "HAWB", "PL", "DGD"],
-        "MAWB"    => vec!["HAWB", "AWB", "CM", "BC", "BK", "FI", "AN", "DO", "DGD"],
-        "HAWB"    => vec!["MAWB", "AWB", "FCR", "BC", "PL", "DGD"],
-        "BC"      => vec!["FI", "HBL", "BK"],
-        "BK"      => vec!["BC", "FI", "BL"],
-        "SR"      => vec!["BK", "BC"],
-        "SA"      => vec!["PL"],
-        "DO"      => vec!["AN", "POD", "LG"],
-        "AN"      => vec!["DO", "FI"],
-        "FCR"     => vec!["HBL"],
-        "POD"     => vec!["DO", "CDR"],
-        "CM"      => vec!["ED"],
-        "FI"      => vec!["BC", "AN"],
-        "WR"      => vec!["DO", "POD"],
-        // 통관 · 신고
-        "ED"      => vec!["PL", "CO", "CP", "CM", "EL"],
-        "ID"      => vec!["PL", "CO", "CCC"],
-        "CINV"    => vec!["CO"],
-        "CO"      => vec!["CNM", "ED", "ID", "CCC"],
-        "EL"      => vec!["SC", "PI", "ED"],
-        "CCC"     => vec!["ID", "CO"],
-        // 검사 · 증명
-        "IC"      => vec!["COA", "WC"],
-        "WC"      => vec!["PL", "IC"],
-        "CA"      => vec!["IC"],
-        "COA"     => vec!["IC"],
-        "PHYTO"   => vec!["FC"],
-        "PC"      => vec!["FC"],
-        "HC"      => vec!["IC"],
-        "BEN_CERT"=> vec![],
-        "FC"      => vec!["PHYTO", "PC"],
-        "CNM"     => vec!["CO"],
-        // 특수 · 법무 · 금융
-        "DGD"     => vec!["MSDS", "AWB"],
-        "MSDS"    => vec!["DGD"],
-        "POA"     => vec!["BIZ_LIC"],
-        "BIZ_LIC" => vec!["POA"],
-        "INS"     => vec!["IP", "CDR", "ICF"],
-        "IP"      => vec!["CDR", "ICF", "SOA"],
-        "LG"      => vec!["TR", "DO"],
-        "TR"      => vec!["LG"],
-        "CDR"     => vec!["IP", "ICF", "SOA"],
-        "ICF"     => vec!["IP", "CDR", "SOA"],
-        "SOA"     => vec!["DN", "CN", "ICF", "FI", "TI"],
-        "DN"      => vec!["SOA"],
-        "CN"      => vec!["SOA"],
-        "TI"      => vec!["CP", "LLC", "SOA"],
-        "CSI"     => vec!["CO"],
-        _         => vec![],
-    };
-    // ...
+pub const ALL_TRADE_DOC_CODES: [&str; 58] = [
+    "PO", "PI", "SC", "LC", "LLC", "CP", "BE", "TR", "LG", "EL",
+    "CI", "CINV", "CSI", "PL", "BL", "MBL", "HBL", "SWB", "AWB", "MAWB", "HAWB",
+    "BC", "BK", "SA", "DO", "AN", "FCR", "POD", "CM", "FI", "WR", "SR",
+    "ED", "ID", "CO", "CCC", "CNM",
+    "IC", "WC", "CA", "COA", "PHYTO", "PC", "HC", "BEN_CERT", "FC", "CDR",
+    "DGD", "MSDS", "POA", "BIZ_LIC", "INS", "IP", "ICF",
+    "SOA", "DN", "CN", "TI",
+];
 
-    // ── ② 허브 4종 병합 (자기 자신은 제외) ──
-    let mut out: Vec<&'static str> = Vec::with_capacity(direct.len() + TRADE_HUB_TYPES.len());
-    for d in direct {
-        if d == doc_type { continue; }
-        if !out.iter().any(|x| *x == d) { out.push(d); }
+fn direct_related_trading(code: &str) -> &'static [&'static str] {
+    match code {
+        // 계약 · 결제
+        "PO"      => &["PI", "SC", "EL", "CP", "LLC", "SOA"],
+        "PI"      => &["SC", "EL"],
+        "SC"      => &["PI", "EL"],
+        "LC"      => &["LLC", "LG", "TR", "SOA"],
+        "LLC"     => &["CP", "TI"],
+        "CP"      => &["ED", "TI", "LLC"],
+        "BE"      => &["LC", "LLC", "SOA"],
+        // 선적 · 운송
+        "CI"      => &["PL", "CINV", "CSI", "CO", "ED", "ID", "FI", "SOA"],
+        "PL"      => &["ED", "ID", "WC", "CM"],
+        "BL"      => &["MBL", "HBL", "SWB", "PL", "DO", "AN", "BC", "CM", "FI", "LG", "TR", "CCC", "CDR"],
+        "MBL"     => &["HBL", "BL", "SWB", "CM", "BC", "BK", "FI", "AN", "DO"],
+        "HBL"     => &["MBL", "FCR", "BC"],
+        "SWB"     => &["DO", "AN", "CI", "PL"],
+        "AWB"     => &["MAWB", "HAWB", "PL", "DGD"],
+        "MAWB"    => &["HAWB", "AWB", "CM", "BC", "BK", "FI", "AN", "DO", "DGD"],
+        "HAWB"    => &["MAWB", "AWB", "FCR", "BC", "PL", "DGD"],
+        "BC"      => &["FI", "HBL"],
+        "BK"      => &["FI", "BL"],
+        "SR"      => &["BK", "BC"],
+        "SA"      => &["PL"],
+        "DO"      => &["AN", "POD", "LG"],
+        "AN"      => &["DO", "FI"],
+        "FCR"     => &["HBL"],
+        "POD"     => &["DO", "CDR"],
+        "CM"      => &["ED"],
+        "FI"      => &["BC", "AN"],
+        "WR"      => &["DO", "POD"],
+        // 통관 · 신고
+        "ED"      => &["PL", "CO", "CP", "CM", "EL"],
+        "ID"      => &["PL", "CO", "CCC"],
+        "CINV"    => &["CO"],
+        "CO"      => &["CNM", "ED", "ID", "CCC"],
+        "EL"      => &["SC", "PI", "ED"],
+        "CCC"     => &["ID", "CO"],
+        // 검사 · 증명
+        "IC"      => &["COA", "WC"],
+        "WC"      => &["PL", "IC"],
+        "CA"      => &["IC"],
+        "COA"     => &["IC"],
+        "PHYTO"   => &["FC"],
+        "PC"      => &["FC"],
+        "HC"      => &["IC"],
+        "BEN_CERT"=> &[],
+        "FC"      => &["PHYTO", "PC"],
+        "CNM"     => &["CO"],
+        // 특수 · 법무 · 금융
+        "DGD"     => &["MSDS", "AWB"],
+        "MSDS"    => &["DGD"],
+        "POA"     => &["BIZ_LIC"],
+        "BIZ_LIC" => &["POA"],
+        "INS"     => &["CDR", "ICF"],
+        "IP"      => &["CDR", "ICF", "SOA"],
+        "LG"      => &["TR", "DO"],
+        "TR"      => &["LG"],
+        "CDR"     => &["IP", "ICF", "SOA"],
+        "ICF"     => &["IP", "CDR", "SOA"],
+        "SOA"     => &["DN", "CN", "ICF", "FI", "TI"],
+        "DN"      => &["SOA"],
+        "CN"      => &["SOA"],
+        "TI"      => &["CP", "LLC", "SOA"],
+        "CSI"     => &["CO"],
+        _         => &[],
     }
-    for h in TRADE_HUB_TYPES.iter() {
-        if *h == doc_type { continue; }
-        if !out.iter().any(|x| x == h) { out.push(*h); }
+}
+
+/// Returns the symmetric non-twin related document types for `doc_type`.
+/// For unknown types, falls back to the 4 hub types (`PO`, `CI`, `BL`, `LC`).
+pub fn related_trading(doc_type: &str) -> Vec<&'static str> {
+    let code = doc_type_to_code(doc_type);
+    let Some(&canon) = ALL_TRADE_DOC_CODES.iter().find(|&&c| c == code) else {
+        return TRADE_HUB_TYPES.to_vec();
+    };
+    let my_ref = trade_reference_field_of(canon);
+    let is_hub = TRADE_HUB_TYPES.contains(&canon);
+    let direct_mine = direct_related_trading(canon);
+    let mut out: Vec<&'static str> = Vec::with_capacity(ALL_TRADE_DOC_CODES.len());
+    let mut push_if_valid = |cand: &'static str| {
+        if cand == canon {
+            return;
+        }
+        if my_ref.is_some() && trade_reference_field_of(cand) == my_ref {
+            return;
+        }
+        if !out.iter().any(|x| *x == cand) {
+            out.push(cand);
+        }
+    };
+
+    for &d in direct_mine {
+        push_if_valid(d);
+    }
+    for &h in TRADE_HUB_TYPES.iter() {
+        push_if_valid(h);
+    }
+    for &b in ALL_TRADE_DOC_CODES.iter() {
+        if is_hub
+            || TRADE_HUB_TYPES.contains(&b)
+            || direct_mine.contains(&b)
+            || direct_related_trading(b).contains(&canon)
+        {
+            push_if_valid(b);
+        }
     }
     out
 }

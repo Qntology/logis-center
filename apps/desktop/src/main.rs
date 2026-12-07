@@ -5,5 +5,6 @@
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 fn main() {
+    tauri_app_lib::utils::init_mimalloc_options();
     tauri_app_lib::run()
 }

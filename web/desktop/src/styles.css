@@ -1004,31 +1004,33 @@ input[type="checkbox"]:checked ~ .logis-child {
 
 #extraction-log{display:flex; flex-direction:column;}
 
-#detail-content{overflow-y:auto; flex:1; font-size: 0.85rem; padding:0 1em 1em;}
+#detail-content{overflow-y:auto; flex:1; font-size: 0.85rem; line-height: 1.4; padding:0.85em 1em 1em;}
 .progress-container{display:flex; flex-direction:column; gap:5px;}
 #progress-container:empty{margin-bottom: 14px;}
 
-/* --- TRADING / FORWARDING FLOW ENHANCEMENTS (matches pill-nav & search-chip language) --- */
+/* --- TRADING / FORWARDING FLOW ENHANCEMENTS (matches pill-nav, card-list & search-chip language) --- */
 #trading-flow-bar {
     display: none;
     flex-wrap: wrap;
     align-items: center;
-    gap: 5px;
-    padding: 4px 0.7rem 8px;
+    gap: 4px;
+    margin: 0 0.7rem 0.6rem;
+    padding: 0.5rem 0 0.2rem;
 }
 .trading-flow-chip {
-    background: #f1f5f9;
-    color: #334155;
-    border: 1px solid rgba(0, 0, 0, 0.08);
+    background: var(--primary);
+    color: #333;
+    border: 1px solid var(--glass-border);
     border-radius: 12px;
-    padding: 2px 9px;
-    font-size: 0.68rem;
-    font-weight: 600;
+    padding: 4px 9px;
+    font-size: 0.7rem;
+    font-weight: 700;
+    line-height: 1.2;
     cursor: pointer;
     transition: all 0.15s;
 }
 .trading-flow-chip:hover {
-    background: #e2e8f0;
+    background: #e5e5e5;
     color: #000;
 }
 .trading-flow-chip.active {
@@ -1041,41 +1043,46 @@ input[type="checkbox"]:checked ~ .logis-child {
     display: flex;
     flex-wrap: wrap;
     gap: 4px;
-    margin: 2px 0 6px;
+    margin: 6px 0 4px;
+    padding-top: 6px;
+    border-top: 1px dashed #eee;
 }
 .trade-badge {
     display: inline-flex;
     align-items: center;
-    padding: 1px 6px;
+    padding: 2px 7px;
     border-radius: 10px;
-    font-size: 0.64rem;
+    font-size: 0.65rem;
     font-weight: 700;
+    line-height: 1.2;
     letter-spacing: 0.01em;
-    background: #f1f5f9;
-    color: #334155;
-    border: 1px solid rgba(0, 0, 0, 0.08);
+    background: var(--primary);
+    color: #333;
+    border: 1px solid rgba(0, 0, 0, 0.1);
 }
-.trade-badge.scope { background: #eff6ff; color: #1d4ed8; cursor: pointer; }
-.trade-badge.consol { background: #f3e8ff; color: #6d28d9; }
-.trade-badge.contract { background: #ecfeff; color: #0e7490; }
-.trade-badge.class-a { background: #dcfce7; color: #15803d; }
-.trade-badge.class-b { background: #fef3c7; color: #b45309; }
-.trade-badge.class-c { background: #fee2e2; color: #b91c1c; }
-.trade-badge.muted { background: #f4f4f5; color: #71717a; text-decoration: line-through; }
+.trade-badge.scope { background: #eee; color: #000; cursor: pointer; }
+.trade-badge.scope:hover { background: #000; color: #fff; }
+.trade-badge.consol { background: #f5f5f5; color: #444; }
+.trade-badge.contract { background: #f5f5f5; color: #444; }
+.trade-badge.class-a { background: #dcfce7; color: #15803d; border-color: rgba(21, 128, 61, 0.18); }
+.trade-badge.class-b { background: #fef3c7; color: #92400e; border-color: rgba(146, 64, 14, 0.18); }
+.trade-badge.class-c { background: #fee2e2; color: #b91c1c; border-color: rgba(185, 28, 28, 0.18); }
+.trade-badge.muted { background: #f4f4f4; color: #666; text-decoration: line-through; }
 
 .logis-result.superseded {
     opacity: 0.72;
-    border-left: 3px solid #9ca3af !important;
+    border-left: 3px solid #999 !important;
 }
 
 #trade-lot-panel {
-    background: #f8fafc;
+    background: #f9f9f9;
     border: 1px solid rgba(0, 0, 0, 0.1);
     border-radius: 8px;
     padding: 10px;
     margin-bottom: 12px;
-    color: #1e293b;
+    color: #000;
     font-size: 0.78rem;
+    line-height: 1.35;
 }
 #trade-lot-panel .lot-row {
     display: flex;
@@ -1084,12 +1091,16 @@ input[type="checkbox"]:checked ~ .logis-child {
     align-items: center;
     margin-bottom: 6px;
 }
+#trade-lot-panel .lot-row:last-child {
+    margin-bottom: 0;
+}
 #trade-lot-panel .lot-label {
-    font-size: 0.66rem;
+    font-size: 0.7rem;
     font-weight: 700;
     text-transform: uppercase;
-    color: #64748b;
-    min-width: 64px;
+    color: #888;
+    min-width: 68px;
+    line-height: 1.2;
 }
 #trade-lot-panel .lot-docs-grid {
     display: flex;
@@ -1100,10 +1111,11 @@ input[type="checkbox"]:checked ~ .logis-child {
     background: #000;
     color: #fff;
     border: none;
-    border-radius: 6px;
-    padding: 3px 8px;
-    font-size: 0.68rem;
-    font-weight: 600;
+    border-radius: 8px;
+    padding: 5px 10px;
+    font-size: 0.7rem;
+    font-weight: 700;
+    line-height: 1.2;
     cursor: pointer;
 }
 #trade-lot-panel .lot-action-btn:hover { opacity: 0.85; }

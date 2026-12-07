@@ -33,8 +33,49 @@ pub fn load_image_from_base64(base64_data: &str) -> Result<DynamicImage> {
 //   크롭을 프로세스 안 보관소에 맡기고 'mem://<번호>' 주소만 넘깁니다. get_image 는 그 주소면 보관소의
 //   이미지를 그대로 꺼냅니다. 같은 DynamicImage(같은 화소 · 같은 색 형식)라 pixel_values 와
 //   VISION-CACHE 키가 예전과 같습니다. 보관 기간은 호출 하나이며, 가드가 사라지면 함께 지웁니다.
-static MEM_IMAGES: once_cell::sync::Lazy<std::sync::Mutex<std::collections::HashMap<u64, DynamicImage>>> =
-    once_cell::sync::Lazy::new(|| std::sync::Mutex::new(std::collections::HashMap::new()));
+const MAX_MEM_IMAGES_BYTES: usize = 64 * 1024 * 1024;
+
+struct MemImageStore {
+    map: std::collections::HashMap<u64, (DynamicImage, usize)>,
+    order: std::collections::VecDeque<u64>,
+    total_bytes: usize,
+}
+
+impl MemImageStore {
+    fn new() -> Self {
+        Self {
+            map: std::collections::HashMap::new(),
+            order: std::collections::VecDeque::new(),
+            total_bytes: 0,
+        }
+    }
+
+    fn insert(&mut self, id: u64, img: DynamicImage) {
+        let approx_bytes = (img.width() as usize)
+            .saturating_mul(img.height() as usize)
+            .saturating_mul(4);
+        while self.total_bytes.saturating_add(approx_bytes) > MAX_MEM_IMAGES_BYTES {
+            let Some(old_id) = self.order.pop_front() else {
+                break;
+            };
+            if let Some((_, b)) = self.map.remove(&old_id) {
+                self.total_bytes = self.total_bytes.saturating_sub(b);
+            }
+        }
+        self.total_bytes = self.total_bytes.saturating_add(approx_bytes);
+        self.order.push_back(id);
+        self.map.insert(id, (img, approx_bytes));
+    }
+
+    fn remove(&mut self, id: u64) {
+        if let Some((_, b)) = self.map.remove(&id) {
+            self.total_bytes = self.total_bytes.saturating_sub(b);
+        }
+    }
+}
+
+static MEM_IMAGES: once_cell::sync::Lazy<std::sync::Mutex<MemImageStore>> =
+    once_cell::sync::Lazy::new(|| std::sync::Mutex::new(MemImageStore::new()));
 static MEM_IMAGE_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 const MEM_IMAGE_SCHEME: &str = "mem://";
 
@@ -45,11 +86,11 @@ pub struct MemImageGuard {
 
 impl Drop for MemImageGuard {
     fn drop(&mut self) {
-        MEM_IMAGES.lock().unwrap_or_else(|e| e.into_inner()).remove(&self.id);
+        MEM_IMAGES.lock().unwrap_or_else(|e| e.into_inner()).remove(self.id);
     }
 }
 
-/// 이미지를 보관소에 맡기고 (get_image 가 읽는 주소, 가드) 를 돌려줍니다.
+/// 이미지를 보관소에 맡기고 (get_image 가 읽는 주소, 가드) 를 돌려줍니다. 64 MiB 상한 초과 시 가장 오래된 항목부터 회수합니다.
 pub fn register_mem_image(img: DynamicImage) -> (String, MemImageGuard) {
     let id = MEM_IMAGE_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     MEM_IMAGES.lock().unwrap_or_else(|e| e.into_inner()).insert(id, img);
@@ -62,8 +103,9 @@ pub fn get_image(file: &str) -> Result<DynamicImage> {
         return MEM_IMAGES
             .lock()
             .unwrap_or_else(|e| e.into_inner())
+            .map
             .get(&id)
-            .cloned()
+            .map(|(img, _)| img.clone())
             .ok_or_else(|| anyhow!(format!("in-process image {} is no longer registered", id)));
     }
     let mut img = None;
@@ -383,6 +425,19 @@ mod png_roundtrip_tests {
         drop(guard);
         assert!(get_image(&url).is_err(), "가드가 사라지면 보관소에서도 지워집니다");
         assert!(get_image("mem://not-a-number").is_err());
+    }
+
+    #[test]
+    fn mem_image_store_evicts_fifo_over_64mib_cap() {
+        let mut store = MemImageStore::new();
+        // Each 2048x2048 RGB image ~ 16 MiB (2048 * 2048 * 4).
+        let mk = |c: u8| DynamicImage::ImageRgb8(RgbImage::from_pixel(2048, 2048, Rgb([c, 0, 0])));
+        for id in 1u64..=6 {
+            store.insert(id, mk(id as u8));
+        }
+        assert!(store.total_bytes <= MAX_MEM_IMAGES_BYTES);
+        assert!(!store.map.contains_key(&1), "oldest entry should have been evicted");
+        assert!(store.map.contains_key(&6), "newest entry should remain");
     }
 
     #[test]

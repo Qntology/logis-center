@@ -1032,6 +1032,9 @@ impl Qwen3VLVisionModel {
         if !self.is_weights_loaded || self.mmproj_path.is_none() {
             return;
         }
+        if let Some(mmap) = self.mmproj_mmap.as_ref() {
+            crate::utils::resources::release_mmap_range(mmap, 0, mmap.len(), false);
+        }
         self.patch_embed.clear_weights();
         let dummy = Tensor::zeros((1, 1), DType::F32, &Device::Cpu).unwrap();
         self.pos_embed = Embedding::new(dummy, 1);
@@ -1450,6 +1453,10 @@ impl Qwen3VLVisionModel {
 
             if streaming {
                 self.blocks[layer_num].clear_weights();
+                if let (Some(mmap), Some(ct)) = (self.mmproj_mmap.as_ref(), self.mmproj_ct.as_ref()) {
+                    let prefix = format!("v.blk.{layer_num}.");
+                    crate::utils::resources::release_mmap_gguf_tensors(mmap, ct, false, |n| n.starts_with(&prefix));
+                }
                 if self.device.is_cuda_or_rocm() {
                     let _ = self.device.synchronize();
                 }

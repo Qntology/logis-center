@@ -33,6 +33,13 @@ where
         return;
     }
     FALLBACK
-        .get_or_init(|| tokio::runtime::Runtime::new().expect("[LOGIS-LLM] tokio 런타임을 만들 수 없습니다"))
+        .get_or_init(|| {
+            tokio::runtime::Builder::new_multi_thread()
+                .enable_all()
+                .thread_stack_size(16 * 1024 * 1024)
+                .on_thread_park(crate::utils::device_utils::maybe_collect_thread_heap)
+                .build()
+                .expect("[LOGIS-LLM] tokio 런타임을 만들 수 없습니다")
+        })
         .spawn(task);
 }

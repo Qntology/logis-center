@@ -273,6 +273,40 @@ impl VisionEmbedCache {
         Ok(())
     }
 
+    /// Saves ViT outputs along with optional pruned `merge_keep_indices` for `Halo1HopDrop` parity.
+    pub fn save_with_keep_indices(
+        &self,
+        key: u64,
+        embeds: &Tensor,
+        deepstacks: &[Tensor],
+        keep_indices: Option<&[u32]>,
+    ) -> Result<()> {
+        self.save(key, embeds, deepstacks)?;
+        let dir = self.cache_dir.join(format!("{:016x}", key));
+        let keep_path = dir.join("keep_indices.json");
+        if let Some(ki) = keep_indices {
+            std::fs::write(&keep_path, serde_json::to_vec(ki)?)?;
+        } else if keep_path.exists() {
+            let _ = std::fs::remove_file(&keep_path);
+        }
+        Ok(())
+    }
+
+    /// Loads cached ViT outputs and optional pruned `merge_keep_indices`.
+    pub fn try_load_with_keep_indices(
+        &self,
+        key: u64,
+        device: &Device,
+        target_dtype: DType,
+    ) -> Option<(Tensor, Vec<Tensor>, Option<Vec<u32>>)> {
+        let (embeds, deepstacks) = self.try_load(key, device, target_dtype)?;
+        let keep_path = self.cache_dir.join(format!("{:016x}", key)).join("keep_indices.json");
+        let keep_indices = std::fs::read(&keep_path)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<Vec<u32>>(&bytes).ok());
+        Some((embeds, deepstacks, keep_indices))
+    }
+
     /// LRU 기반 정리. 총량이 max_bytes 를 넘으면 오래된 것부터 삭제합니다.
     pub fn evict_if_needed(&self) {
         let mut entries: Vec<(u64, CachedVisionEntry)> = {
