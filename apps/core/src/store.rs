@@ -307,7 +307,22 @@ where
 
 impl VectorStore {
     pub async fn new(base_path: &str) -> Result<Self> {
-        let conn = connect(base_path).execute().await?;
+        let low_ram = crate::utils::resources::total_ram_bytes() <= 10 * 1024 * 1024 * 1024;
+        let parse_mb = |key: &str, default_mb: usize| -> usize {
+            std::env::var(key)
+                .ok()
+                .and_then(|v| v.trim().parse::<usize>().ok())
+                .filter(|&mb| mb >= 4)
+                .unwrap_or(default_mb)
+        };
+        let index_cache_mb = parse_mb("LOGIS_LANCEDB_INDEX_CACHE_MB", if low_ram { 36 } else { 64 });
+        let meta_cache_mb = parse_mb("LOGIS_LANCEDB_META_CACHE_MB", if low_ram { 12 } else { 16 });
+        let session = std::sync::Arc::new(lancedb::Session::new(
+            index_cache_mb << 20,
+            meta_cache_mb << 20,
+            std::sync::Arc::new(lancedb::ObjectStoreRegistry::default()),
+        ));
+        let conn = connect(base_path).session(session).execute().await?;
         let sparse_dir = std::path::Path::new(base_path).join("sparse_index");
         let idx = logis_search::sparse::SparseIndex::open(&sparse_dir)
             .unwrap_or_else(|_| logis_search::sparse::SparseIndex::new());
@@ -341,7 +356,7 @@ impl VectorStore {
             .map(|g| g.active_doc_count() == 0)
             .unwrap_or(true);
         if empty {
-            if let Ok(rows) = self.get_all_items("items", 20_000, 0, None).await {
+            if let Ok(rows) = self.fetch_all_scoped_items(None).await {
                 if !rows.is_empty() {
                     if let Ok(mut g) = self.sparse_index.write() {
                         for row in &rows {
@@ -1046,6 +1061,8 @@ impl VectorStore {
             Err(e) => println!("[Store] ⚠️ [EMBED SPACE] 저장 벡터 공간 확인 실패: {}", e),
         }
 
+        self.ensure_scalar_indexes().await?;
+
         Ok(())
     }
 
@@ -1446,20 +1463,69 @@ impl VectorStore {
                             key_repair.push(k.to_string());
                         }
                     }
-                    if !key_repair.is_empty() {
-                        if let Some(mut patched) = old_json.clone() {
-                            if let (Some(dst), Some(src)) = (patched.as_object_mut(), incoming.as_object()) {
-                                for k in key_repair.iter() {
-                                    if let Some(v) = src.get(k.as_str()) {
-                                        dst.insert(k.clone(), v.clone());
+                    let mut rel_repair: Vec<(String, Value)> = Vec::new();
+                    if let Some(obj) = data_val.as_object() {
+                        let mut rel_part = serde_json::Map::new();
+                        for (k, v) in obj.iter() {
+                            let is_lineage_key = k.starts_with("rel_")
+                                || matches!(
+                                    k.as_str(),
+                                    "superseded_by"
+                                        | "supersedes"
+                                        | "supersede_reason"
+                                        | "lot_ref"
+                                        | "contract_ref"
+                                        | "consol_ref"
+                                        | "canonical_relay_key"
+                                        | "order_lines"
+                                        | "trade_lines"
+                                        | "containers"
+                                        | "handling_unit_refs"
+                                        | "logistics_events"
+                                        | "ucp600_audit"
+                                        | "lot_audit"
+                                );
+                            if is_lineage_key {
+                                rel_part.insert(k.clone(), v.clone());
+                            }
+                        }
+                        if !rel_part.is_empty() {
+                            let canon_rel = Self::canonicalize_data(Value::Object(rel_part), false);
+                            if let Some(canon_obj) = canon_rel.as_object() {
+                                for (k, v) in canon_obj.iter() {
+                                    let non_empty = match v {
+                                        Value::Array(a) => !a.is_empty(),
+                                        Value::Object(m) => !m.is_empty(),
+                                        _ => !crate::utils::canonical::relay_key_is_empty(v),
+                                    };
+                                    if non_empty && stored_of(k) != Some(v) {
+                                        rel_repair.push((k.clone(), v.clone()));
                                     }
+                                }
+                            }
+                        }
+                    }
+                    if !key_repair.is_empty() || !rel_repair.is_empty() {
+                        if let Some(mut patched) = old_json.clone() {
+                            if let Some(dst) = patched.as_object_mut() {
+                                if let Some(src) = incoming.as_object() {
+                                    for k in key_repair.iter() {
+                                        if let Some(v) = src.get(k.as_str()) {
+                                            dst.insert(k.clone(), v.clone());
+                                        }
+                                    }
+                                }
+                                for (k, v) in rel_repair.iter() {
+                                    dst.insert(k.clone(), v.clone());
                                 }
                             }
                             data_val = patched;
                         }
                         println!(
-                            "[STORE] 🧭 [KEY REPAIR] id='{}' digest 는 동일하지만 저장본의 식별·연결 키 {:?} 가 비어 있거나(0·빈 값) index 가 id 와 맞지 않고, 이번 호출은 올바른 값을 들고 왔습니다. 저장본(벡터 포함)을 그대로 두고 그 키만 고쳐 다시 기록합니다. index 는 entity_id(팀, index) == id 로 검증된 값만 쓰고, 나머지 키는 저장본이 비어 있을 때만 채웁니다.",
-                            final_id, key_repair
+                            "[STORE] 🧭 [KEY REPAIR] id='{}' digest 동일하지만 식별/릴레이/계보 키 {:?} + rel {:?} 를 갱신 기록합니다.",
+                            final_id,
+                            key_repair,
+                            rel_repair.iter().map(|(k, _)| k.as_str()).collect::<Vec<_>>()
                         );
                     } else if vector_gain || vision_gain {
                         println!(
@@ -1873,6 +1939,385 @@ impl VectorStore {
         out
     }
 
+    /// Creates scalar BTree (`id`, `ref`, `created_at`) and Bitmap (`mode`, `type`, `cc`) indexes on `items`.
+    pub async fn ensure_scalar_indexes(&self) -> Result<()> {
+        let Ok(table) = self.conn.open_table("items").execute().await else {
+            return Ok(());
+        };
+        for col in ["id", "ref", "created_at"] {
+            let _ = table
+                .create_index(
+                    &[col],
+                    lancedb::index::Index::BTree(lancedb::index::scalar::BTreeIndexBuilder::default()),
+                )
+                .replace(true)
+                .execute()
+                .await;
+        }
+        for col in ["mode", "type", "cc"] {
+            let _ = table
+                .create_index(
+                    &[col],
+                    lancedb::index::Index::Bitmap(lancedb::index::scalar::BitmapIndexBuilder::default()),
+                )
+                .replace(true)
+                .execute()
+                .await;
+        }
+        Ok(())
+    }
+
+    /// Streams ALL matching rows from `items` without any fixed cap (no 4,000 / 20,000 truncation),
+    /// sorted deterministically by `created_at DESC, id ASC`.
+    pub async fn fetch_all_scoped_items(&self, filter: Option<String>) -> Result<Vec<TradeDocument>> {
+        let table = self.conn.open_table("items").execute().await?;
+        let mut q = table.query();
+        if let Some(f) = filter {
+            if !f.trim().is_empty() {
+                q = q.only_if(f);
+            }
+        }
+        let results = q.execute().await?.try_collect::<Vec<_>>().await?;
+        let mut docs = Vec::new();
+        for batch in results {
+            docs.extend(Self::batch_to_docs(&batch));
+        }
+        docs.sort_by(|a, b| b.created_at_ts.cmp(&a.created_at_ts).then_with(|| a.id.cmp(&b.id)));
+        Ok(docs)
+    }
+
+    /// Appends a batch of prepared `TradeDocument` items in a single Arrow `RecordBatch` commit
+    /// and syncs `sparse_index` once at the end (avoids N individual table commits).
+    pub async fn bulk_append_items(&self, docs: &[TradeDocument]) -> Result<usize> {
+        if docs.is_empty() {
+            return Ok(0);
+        }
+        let table = self.conn.open_table("items").execute().await?;
+        let schema = table.schema().await?;
+        let n = docs.len();
+        let emb_dim = logis_schema::embed_space::EMBED_DIM;
+        let vis_dim = logis_schema::embed_space::VISION_EMBED_DIM;
+
+        let mut flat_vec = vec![0.0f32; n * emb_dim];
+        let mut flat_vis = vec![0.0f32; n * vis_dim];
+        let mut ids = Vec::with_capacity(n);
+        let mut types = Vec::with_capacity(n);
+        let mut flags = Vec::with_capacity(n);
+        let mut froms = Vec::with_capacity(n);
+        let mut tos = Vec::with_capacity(n);
+        let mut ccs = Vec::with_capacity(n);
+        let mut bccs = Vec::with_capacity(n);
+        let mut refs = Vec::with_capacity(n);
+        let mut modes = Vec::with_capacity(n);
+        let mut jsons = Vec::with_capacity(n);
+        let mut createds = Vec::with_capacity(n);
+        let mut updateds = Vec::with_capacity(n);
+        let mut texts = Vec::with_capacity(n);
+        let mut maskeds = Vec::with_capacity(n);
+        let mut vers = Vec::with_capacity(n);
+
+        for (idx, d) in docs.iter().enumerate() {
+            ids.push(d.id.as_str());
+            types.push(d.r#type.as_str());
+            flags.push(d.flag.as_str());
+            froms.push(d.from.as_str());
+            tos.push(d.to.as_str());
+            ccs.push(d.cc.as_str());
+            bccs.push(d.bcc.as_str());
+            refs.push(d.r#ref.as_str());
+            modes.push(if d.mode.is_empty() { "commerce" } else { d.mode.as_str() });
+            jsons.push(d.json_data.as_str());
+            createds.push(d.created_at_ts);
+            updateds.push(d.updated_at_ts);
+            texts.push(d.text.as_str());
+            maskeds.push(if d.masked_text.is_empty() { d.text.as_str() } else { d.masked_text.as_str() });
+            vers.push(Self::SCHEMA_VERSION);
+            if d.vector.len() == emb_dim {
+                flat_vec[idx * emb_dim..(idx + 1) * emb_dim].copy_from_slice(&d.vector);
+            }
+            if d.vision_vec.len() == vis_dim {
+                flat_vis[idx * vis_dim..(idx + 1) * vis_dim].copy_from_slice(&d.vision_vec);
+            }
+        }
+
+        let vec_arr = FixedSizeListArray::try_new(
+            Arc::new(Field::new("item", DataType::Float32, true)),
+            emb_dim as i32,
+            Arc::new(Float32Array::from(flat_vec)),
+            None,
+        )?;
+        let vis_arr = FixedSizeListArray::try_new(
+            Arc::new(Field::new("item", DataType::Float32, true)),
+            vis_dim as i32,
+            Arc::new(Float32Array::from(flat_vis)),
+            None,
+        )?;
+        let batch = RecordBatch::try_new(
+            schema,
+            vec![
+                Arc::new(StringArray::from(ids)),
+                Arc::new(StringArray::from(types)),
+                Arc::new(StringArray::from(flags)),
+                Arc::new(StringArray::from(froms)),
+                Arc::new(StringArray::from(tos)),
+                Arc::new(StringArray::from(ccs)),
+                Arc::new(StringArray::from(bccs)),
+                Arc::new(StringArray::from(refs)),
+                Arc::new(StringArray::from(modes)),
+                Arc::new(StringArray::from(jsons)),
+                Arc::new(Int64Array::from(createds)),
+                Arc::new(Int64Array::from(updateds)),
+                Arc::new(vec_arr),
+                Arc::new(vis_arr),
+                Arc::new(StringArray::from(texts)),
+                Arc::new(StringArray::from(maskeds)),
+                Arc::new(StringArray::from(vers)),
+            ],
+        )?;
+        table.add(vec![batch]).execute().await?;
+
+        if let Ok(mut g) = self.sparse_index.write() {
+            for d in docs {
+                let m = if d.mode.is_empty() { "commerce" } else { d.mode.as_str() };
+                let val_txt = logis_search::fusion::value_text(&d.json_data);
+                g.upsert_text(&d.id, m, &d.cc, &d.r#type, &val_txt);
+            }
+            let _ = g.save(&self.sparse_dir());
+        }
+        Ok(n)
+    }
+
+    /// Fetches specific items by ID in bounded chunks (200 per IN-clause).
+    pub async fn fetch_items_by_ids(&self, ids: &[String]) -> Result<Vec<TradeDocument>> {
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let table = self.conn.open_table("items").execute().await?;
+        let mut unique: Vec<String> = Vec::with_capacity(ids.len());
+        let mut seen = std::collections::HashSet::new();
+        for id in ids {
+            if !id.trim().is_empty() && seen.insert(id.as_str()) {
+                unique.push(id.clone());
+            }
+        }
+        let mut docs = Vec::new();
+        for chunk in unique.chunks(200) {
+            let id_list = chunk
+                .iter()
+                .map(|id| format!("'{}'", id.replace('\'', "''")))
+                .collect::<Vec<_>>()
+                .join(", ");
+            let results = table
+                .query()
+                .only_if(format!("id IN ({})", id_list))
+                .execute()
+                .await?
+                .try_collect::<Vec<_>>()
+                .await?;
+            for batch in results {
+                docs.extend(Self::batch_to_docs(&batch));
+            }
+        }
+        docs.sort_by(|a, b| b.created_at_ts.cmp(&a.created_at_ts).then_with(|| a.id.cmp(&b.id)));
+        Ok(docs)
+    }
+
+    /// Fetches items sharing an exact `ref` key (with optional limit when `limit > 0`).
+    pub async fn fetch_items_by_ref(&self, ref_val: &str, limit: usize) -> Result<Vec<TradeDocument>> {
+        let trimmed = ref_val.trim();
+        if trimmed.is_empty() {
+            return Ok(Vec::new());
+        }
+        let table = self.conn.open_table("items").execute().await?;
+        let escaped = trimmed.replace('\'', "''");
+        let mut q = table.query().only_if(format!("`ref` = '{}'", escaped));
+        if limit > 0 {
+            q = q.limit(limit);
+        }
+        let results = q.execute().await?.try_collect::<Vec<_>>().await?;
+        let mut docs = Vec::new();
+        for batch in results {
+            docs.extend(Self::batch_to_docs(&batch));
+        }
+        docs.sort_by(|a, b| b.created_at_ts.cmp(&a.created_at_ts).then_with(|| a.id.cmp(&b.id)));
+        Ok(docs)
+    }
+
+    /// Detects superseded prior trade documents (e.g. Switch B/L, MT707 L/C amendments, explicit `supersedes`,
+    /// or revised same-type/same-number revisions) and persists `"superseded_by": new_doc_id` on those records.
+    pub async fn apply_and_persist_supersede_chain(
+        &self,
+        team_id: &str,
+        _cc: &str,
+        doc_type: &str,
+        new_doc_id: &str,
+        new_data: &Value,
+    ) -> Result<Vec<String>> {
+        if new_doc_id.trim().is_empty() {
+            return Ok(Vec::new());
+        }
+        let norm_new_type = logis_schema::logic::doc_type_to_code(doc_type);
+        let new_doc_no = new_data
+            .get("doc_number")
+            .or_else(|| new_data.get("no"))
+            .or_else(|| new_data.get("lc_number"))
+            .and_then(|v| v.as_str())
+            .map(logis_schema::hash::normalize_identifier)
+            .unwrap_or_default();
+        let ref_val = new_data
+            .get("ref")
+            .and_then(|v| v.as_str())
+            .map(|s| s.trim().to_string())
+            .unwrap_or_default();
+        let mut explicit_targets: std::collections::HashSet<String> = std::collections::HashSet::new();
+        for k in [
+            "supersedes",
+            "supersedes_doc",
+            "supersede_target",
+            "replaces_doc_id",
+            "amendment_of",
+            "reference_original_bl",
+            "reference_amended_lc",
+        ] {
+            if let Some(s) = new_data.get(k).and_then(|v| v.as_str()) {
+                let t = s.trim();
+                if !t.is_empty() {
+                    explicit_targets.insert(t.to_string());
+                    let norm = logis_schema::hash::normalize_identifier(t);
+                    if !norm.is_empty() {
+                        explicit_targets.insert(norm);
+                    }
+                }
+            } else if let Some(arr) = new_data.get(k).and_then(|v| v.as_array()) {
+                for v in arr {
+                    if let Some(s) = v.as_str() {
+                        let t = s.trim();
+                        if !t.is_empty() {
+                            explicit_targets.insert(t.to_string());
+                            let norm = logis_schema::hash::normalize_identifier(t);
+                            if !norm.is_empty() {
+                                explicit_targets.insert(norm);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        let is_switch_bl = new_data.get("switch_bl").and_then(|v| v.as_bool()).unwrap_or(false)
+            || new_data.get("is_switch_bl").and_then(|v| v.as_bool()).unwrap_or(false)
+            || new_data
+                .get("supersede_reason")
+                .and_then(|v| v.as_str())
+                .map_or(false, |s| s.to_ascii_lowercase().contains("switch"))
+            || new_data
+                .get("text")
+                .and_then(|v| v.as_str())
+                .map_or(false, |s| s.to_ascii_lowercase().contains("switch b/l"));
+        let is_mt707 = new_data.get("mt707").is_some()
+            || new_data.get("amendment_no").and_then(|v| v.as_u64()).unwrap_or(0) > 0
+            || new_data.get("amendment_number").and_then(|v| v.as_u64()).unwrap_or(0) > 0
+            || norm_new_type == "LLC";
+        let reason = new_data
+            .get("supersede_reason")
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.trim().is_empty())
+            .map(|s| s.to_string())
+            .unwrap_or_else(|| {
+                if is_switch_bl {
+                    "switch_bl".to_string()
+                } else if is_mt707 {
+                    "mt707_amendment".to_string()
+                } else {
+                    "superseded".to_string()
+                }
+            });
+
+        if explicit_targets.is_empty() && !is_switch_bl && !is_mt707 && new_doc_no.is_empty() {
+            return Ok(Vec::new());
+        }
+
+        let scope = if team_id.trim().is_empty() {
+            "mode = 'shipping'".to_string()
+        } else {
+            format!("`to` = '{}' AND mode = 'shipping'", team_id.replace('\'', "''"))
+        };
+        let candidates = Box::pin(self.fetch_all_scoped_items(Some(scope))).await?;
+        let mut superseded_ids = Vec::new();
+        let new_created_at = new_data.get("created_at").and_then(|v| v.as_i64()).unwrap_or(i64::MAX);
+
+        for cand in candidates {
+            if cand.id == new_doc_id {
+                continue;
+            }
+            let Ok(mut c_json) = serde_json::from_str::<Value>(&cand.json_data) else {
+                continue;
+            };
+            if c_json.get("superseded_by").and_then(|v| v.as_str()) == Some(new_doc_id) {
+                continue;
+            }
+            let cand_type_code = logis_schema::logic::doc_type_to_code(
+                c_json
+                    .get("doc_type")
+                    .and_then(|v| v.as_str())
+                    .filter(|s| !s.trim().is_empty())
+                    .unwrap_or(&cand.r#type),
+            );
+            let cand_no_raw = c_json
+                .get("doc_number")
+                .or_else(|| c_json.get("no"))
+                .or_else(|| c_json.get("lc_number"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            let cand_no_norm = logis_schema::hash::normalize_identifier(cand_no_raw);
+            let same_ref = !ref_val.is_empty() && cand.r#ref == ref_val;
+            let explicit_hit = explicit_targets.contains(&cand.id)
+                || (!cand_no_raw.is_empty() && explicit_targets.contains(cand_no_raw))
+                || (!cand_no_norm.is_empty() && explicit_targets.contains(&cand_no_norm));
+            let same_doc_no_rev = !norm_new_type.is_empty()
+                && !new_doc_no.is_empty()
+                && cand_type_code == norm_new_type
+                && cand_no_norm == new_doc_no
+                && cand.created_at_ts <= new_created_at;
+            let switch_bl_hit = is_switch_bl
+                && same_ref
+                && matches!(cand_type_code.as_str(), "BL" | "HBL" | "SWB")
+                && cand.created_at_ts <= new_created_at;
+            let mt707_lc_hit = is_mt707
+                && same_ref
+                && matches!(cand_type_code.as_str(), "LC" | "LLC")
+                && (new_doc_no.is_empty() || cand_no_norm == new_doc_no || c_json.get("reference_lc").and_then(|v| v.as_str()).map(logis_schema::hash::normalize_identifier).as_deref() == Some(new_doc_no.as_str()))
+                && cand.created_at_ts <= new_created_at;
+
+            if !(explicit_hit || same_doc_no_rev || switch_bl_hit || mt707_lc_hit) {
+                continue;
+            }
+            if let Some(obj) = c_json.as_object_mut() {
+                obj.insert("superseded_by".to_string(), json!(new_doc_id));
+                obj.insert("supersede_reason".to_string(), json!(reason));
+            }
+            let cand_id = cand.id.clone();
+            let _ = Box::pin(self
+                .upsert_item(
+                    "items",
+                    &cand_id,
+                    &cand.r#type,
+                    c_json,
+                    None,
+                    None,
+                    Some(&cand.from),
+                    Some(&cand.to),
+                    Some(&cand.cc),
+                    Some(&cand.bcc),
+                    Some(&cand.r#ref),
+                    None,
+                ))
+                .await;
+            superseded_ids.push(cand_id);
+        }
+
+        Ok(superseded_ids)
+    }
+
     pub async fn get_all_items(&self, table_name: &str, limit: usize, offset: usize, filter: Option<String>) -> Result<Vec<TradeDocument>> {
         let target = Self::resolve_table(table_name);
         let table = self.conn.open_table(target).execute().await?;
@@ -1905,6 +2350,7 @@ impl VectorStore {
     }
 
     pub async fn search_items(&self, table_name: &str, query_text: &str, query_vec: Vec<f32>, vision_query_vec: Option<Vec<f32>>, limit: usize, offset: usize, filter: Option<String>, use_fts: bool) -> Result<Vec<(String, String, f32)>> {
+         const FUSION_K: f32 = 20.0;
          let target = Self::resolve_table(if table_name.is_empty() { "items" } else { table_name });
          let table = self.conn.open_table(target).execute().await?;
 
@@ -1914,6 +2360,7 @@ impl VectorStore {
              let t = f.trim();
              if t.is_empty() { None } else { Some(t.to_string()) }
          });
+         let include_superseded = logis_search::relation::wants_superseded_history(query_text);
          if !query_text.trim().is_empty() {
              let has_fts_index = target == "items"; // FTS 인덱스는 items 에만 존재
 
@@ -1954,20 +2401,58 @@ impl VectorStore {
                      Err(_) => None,
                  }
              };
-             for (id, tx) in text_rows.unwrap_or_default() {
-                 if let Some((_, s)) = combined.get_mut(&id) { *s += 2.0; }
-                 else { combined.insert(id, (tx, 2.0)); }
+             for (rank, (id, tx)) in text_rows.unwrap_or_default().into_iter().enumerate() {
+                 let score = 1.2 / (FUSION_K + (rank as f32) + 1.0);
+                 if let Some((_, s)) = combined.get_mut(&id) { *s += score; }
+                 else { combined.insert(id, (tx, score)); }
+             }
+
+             if has_fts_index {
+                 if let Ok(mut sparse_rows) = self.rank_items_sparse(query_text, fetch_limit, None, None, None).await {
+                     if let (Some(ref f), false) = (&scope, sparse_rows.is_empty()) {
+                         let mut allowed_ids = std::collections::HashSet::new();
+                         for chunk in sparse_rows.chunks(200) {
+                             let id_list = chunk
+                                 .iter()
+                                 .map(|(id, _, _)| format!("'{}'", id.replace('\'', "''")))
+                                 .collect::<Vec<_>>()
+                                 .join(", ");
+                             if let Ok(stream) = table
+                                 .query()
+                                 .only_if(format!("({}) AND id IN ({})", f, id_list))
+                                 .execute()
+                                 .await
+                             {
+                                 if let Ok(batches) = stream.try_collect::<Vec<_>>().await {
+                                     for b in batches {
+                                         if let Some(ids) = ArrowStrCol::from_col(b.column(0).as_ref()) {
+                                             for i in 0..b.num_rows() {
+                                                 allowed_ids.insert(ids.value(i).to_string());
+                                             }
+                                         }
+                                     }
+                                 }
+                             }
+                         }
+                         sparse_rows.retain(|(id, _, _)| allowed_ids.contains(id));
+                     }
+                     for (rank, (id, tx, _raw_sparse)) in sparse_rows.into_iter().enumerate() {
+                         let score = 1.4 / (FUSION_K + (rank as f32) + 1.0);
+                         if let Some((_, s)) = combined.get_mut(&id) { *s += score; }
+                         else { combined.insert(id, (tx, score)); }
+                     }
+                 }
              }
          }
 
-         let is_empty_vec = query_vec.iter().all(|&x| x == 0.0);
+         let is_empty_vec = query_vec.is_empty() || query_vec.iter().all(|&x| x == 0.0);
 
          if !is_empty_vec {
              let embed_scope = match &scope {
                  Some(f) => format!("({}) AND data LIKE '%\"embed\":1%'", f),
                  None => "data LIKE '%\"embed\":1%'".to_string(),
              };
-             // 🌟 [STABLE RANK] 순위 점수(1 − 순위 × 0.001)는 거리 → id 순서로 매깁니다 (fetch_stable).
+             // 🌟 [STABLE RANK] RRF 단단계 퓨전 점수 (1.0 / (K + rank + 1)) — 거리 → id 순서로 매깁니다 (fetch_stable).
              let run = |w: usize| {
                  let q = table.query().only_if(embed_scope.clone()).limit(w).nearest_to(query_vec.clone());
                  async move { Ok(q?.column("vector").execute().await?.try_collect::<Vec<_>>().await?) }
@@ -1975,7 +2460,7 @@ impl VectorStore {
              match fetch_stable(fetch_limit, "_distance", false, run).await {
                  Ok((batches, order)) => {
                      for (rank, (id, tx)) in Self::ordered_id_data(&batches, &order).into_iter().enumerate() {
-                         let vec_score = 1.0 - (rank as f32 * 0.001);
+                         let vec_score = 1.0 / (FUSION_K + (rank as f32) + 1.0);
                          if let Some((_, s)) = combined.get_mut(&id) { *s += vec_score; }
                          else { combined.insert(id, (tx, vec_score)); }
                      }
@@ -2007,7 +2492,7 @@ impl VectorStore {
                         let rows = Self::ordered_id_data(&vbatches, &order);
                         let vrank = rows.len();
                         for (r, (id, tx)) in rows.into_iter().enumerate() {
-                            let v_score = 1.0 - (r as f32 * 0.001);
+                            let v_score = 1.1 / (FUSION_K + (r as f32) + 1.0);
                             if let Some((_, s)) = combined.get_mut(&id) { *s += v_score; }
                             else { combined.insert(id, (tx, v_score)); }
                         }
@@ -2022,6 +2507,14 @@ impl VectorStore {
             }
         }
         let mut drafts_dropped = drop_unnamed_drafts(&mut combined, query_text);
+        if !include_superseded {
+            combined.retain(|_, (json_str, _)| {
+                serde_json::from_str::<Value>(json_str)
+                    .ok()
+                    .and_then(|v| v.get("superseded_by").and_then(|s| s.as_str()).map(|s| !s.trim().is_empty()))
+                    != Some(true)
+            });
+        }
         if combined.is_empty() {
              let mut q = table.query();
              if let Some(ref f) = scope { q = q.only_if(f.clone()); }
@@ -2041,6 +2534,14 @@ impl VectorStore {
          }
 
          drafts_dropped += drop_unnamed_drafts(&mut combined, query_text);
+         if !include_superseded {
+             combined.retain(|_, (json_str, _)| {
+                 serde_json::from_str::<Value>(json_str)
+                     .ok()
+                     .and_then(|v| v.get("superseded_by").and_then(|s| s.as_str()).map(|s| !s.trim().is_empty()))
+                     != Some(true)
+             });
+         }
          if drafts_dropped > 0 {
              println!(
                  "[STORE] 🧾 [RECALL DRAFT DROP] 릴레이가 만든 빈 초안 {}건을 리콜에서 뺍니다. 초안은 벡터도 digest 도 없는 껍데기라 n-gram FTS 의 우연 일치와 0 벡터의 L2 거리(1.0)로 실문서보다 앞에 섭니다. 질의가 초안의 번호를 직접 적은 경우만 남깁니다.",
@@ -2232,6 +2733,10 @@ impl VectorStore {
             let _ = self.conn.drop_table(name, &[]).await;
             let _ = std::fs::remove_dir_all(format!("{}/{}.lance", self.base_path, name));
         }
+        if let Ok(mut g) = self.sparse_index.write() {
+            *g = logis_search::sparse::SparseIndex::new();
+        }
+        let _ = std::fs::remove_dir_all(self.sparse_dir());
         println!("[Store] LanceDB all tables dropped for factory reset.");
         self.init_task_table().await?;
         self.init_all_tables().await?;

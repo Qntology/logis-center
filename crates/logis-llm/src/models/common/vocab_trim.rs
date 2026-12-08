@@ -249,7 +249,7 @@ pub fn guard_clusters_from_env() -> usize {
         .ok()
         .and_then(|s| s.trim().parse::<usize>().ok())
         .map(|c| c.clamp(4, 256))
-        .unwrap_or(64)
+        .unwrap_or(256)
 }
 
 /// Model-aware Track M active head row target (`K = 10,240` for `en`/Latin, `12,288` for `ko`/`ja`/`zh`/`ar`).
@@ -1517,9 +1517,21 @@ impl RestRescueGuard {
         }
         let cols = src.cols;
 
-        // Pass 1: mu_rest [cols] (f64 누산 → f32)
+        let clusters = guard_clusters_from_env().min((rest_ids.len() / 2).max(4)).clamp(4, 256);
+        let cache_path = if guard_mode == GuardMode::Clustered && rest_ids.len() >= 64 {
+            Self::cold_guard_cache_path(src, kept, clusters)
+        } else {
+            None
+        };
+        let preloaded_cg = cache_path
+            .as_ref()
+            .and_then(|p| premium_discount_quant::lmhead::ColdGuard::load_from_file(p).ok())
+            .filter(|cg| cg.dim == cols && cg.members.len() == rest_ids.len());
+        let need_all_vals = guard_mode == GuardMode::Clustered && rest_ids.len() >= 64 && preloaded_cg.is_none();
+
+        // Pass 1: mu_rest [cols] (f64 누산 → f32). 캐시 히트 시 거대 all_rest_vals 할당(최대 2.3 GiB)을 건너뜁니다.
         let mut sum_f64 = vec![0.0f64; cols];
-        let mut all_rest_vals: Vec<f32> = if guard_mode == GuardMode::Clustered && rest_ids.len() >= 64 {
+        let mut all_rest_vals: Vec<f32> = if need_all_vals {
             Vec::with_capacity(rest_ids.len() * cols)
         } else {
             Vec::new()
@@ -1532,7 +1544,7 @@ impl RestRescueGuard {
                     sum_f64[c] += row[c] as f64;
                 }
             }
-            if guard_mode == GuardMode::Clustered && rest_ids.len() >= 64 {
+            if need_all_vals {
                 all_rest_vals.extend_from_slice(&vals);
             }
         }
@@ -1580,29 +1592,21 @@ impl RestRescueGuard {
         };
 
         let mut cache_hit = false;
-        let clustered = if guard_mode == GuardMode::Clustered && rest_ids.len() >= 64 {
-            let clusters = guard_clusters_from_env();
-            let cache_path = Self::cold_guard_cache_path(src, kept, clusters);
-            if let Some(cg) = cache_path
-                .as_ref()
-                .and_then(|p| premium_discount_quant::lmhead::ColdGuard::load_from_file(p).ok())
-                .filter(|cg| cg.dim == cols && cg.members.len() == rest_ids.len())
-            {
-                cache_hit = true;
-                Some(Arc::new(cg))
-            } else {
-                let cg = premium_discount_quant::lmhead::build_cold_guard(
-                    &all_rest_vals,
-                    &rest_ids,
-                    cols,
-                    clusters,
-                    4,
-                );
-                if let Some(p) = &cache_path {
-                    let _ = cg.save_to_file(p);
-                }
-                Some(Arc::new(cg))
+        let clustered = if let Some(cg) = preloaded_cg {
+            cache_hit = true;
+            Some(Arc::new(cg))
+        } else if guard_mode == GuardMode::Clustered && rest_ids.len() >= 64 {
+            let cg = premium_discount_quant::lmhead::build_cold_guard(
+                &all_rest_vals,
+                &rest_ids,
+                cols,
+                clusters,
+                4,
+            );
+            if let Some(p) = &cache_path {
+                let _ = cg.save_to_file(p);
             }
+            Some(Arc::new(cg))
         } else {
             None
         };
@@ -2914,15 +2918,29 @@ pub fn all_rows(src: &TableSource, device: &Device) -> Result<TrimmedHead> {
     TrimmedHead::build(src, Arc::new((0..src.rows as u32).collect()), all_rows_label(), device)
 }
 
-/// strict_e1 승격으로 전체 행으로 전환된 출력 투영
+/// strict_e1 승격 시 전체 어휘 전량 승격(682 MiB+)을 막고 `static_k` 상한(기본 65,536행)으로 캡핑합니다.
+pub fn promoted_static_k_cap(model_hint: Option<&str>, vocab: usize) -> usize {
+    if std::env::var("LOGIS_ALLOW_UNBOUNDED_PROMOTE")
+        .map(|v| matches!(v.trim(), "1" | "true" | "yes"))
+        .unwrap_or(false)
+    {
+        return vocab;
+    }
+    crate::models::common::reflection_gate::policy_static_k(model_hint, vocab).min(vocab)
+}
+
+/// strict_e1 승격으로 확장된 출력 투영 (`static_k` 상한 캡핑 적용).
 pub fn all_rows_promoted(src: &TableSource, device: &Device) -> Result<TrimmedHead> {
     let mut policy = GuardPolicyConfig::from_env();
     policy.promoted_from_e1 = true;
-    policy.guard_mode = GuardMode::Off;
+    let cap_k = promoted_static_k_cap(None, src.rows).min(src.rows);
+    if cap_k >= src.rows {
+        policy.guard_mode = GuardMode::Off;
+    }
     TrimmedHead::build_with_policy(
         src,
-        Arc::new((0..src.rows as u32).collect()),
-        format!("{}:promoted_all_rows", rule_from_env().label()),
+        Arc::new((0..cap_k as u32).collect()),
+        format!("{}:promoted_k{cap_k}", rule_from_env().label()),
         device,
         policy,
     )
@@ -2969,12 +2987,15 @@ pub fn refresh_for_ids(
     let fixed = std::env::var(LANGS_ENV).is_ok_and(|v| !v.trim().is_empty() && !v.trim().eq_ignore_ascii_case("auto"));
     let langs = if fixed { current_langs() } else { current_langs().union(Langs::present(prompt_text)) };
     let compact_k = compact_active_k_for_model(model_hint, src.rows, langs);
+    let unbounded_promote = std::env::var("LOGIS_ALLOW_UNBOUNDED_PROMOTE")
+        .map(|v| matches!(v.trim(), "1" | "true" | "yes"))
+        .unwrap_or(false);
+    let static_cap = promoted_static_k_cap(model_hint, src.rows);
 
-    let force_all = promoted
-        || (sampling && sample_full_vocab_env())
-        || exec_mode_override() == Some(VocabExecMode::ArtifactDirect)
+    let force_all = exec_mode_override() == Some(VocabExecMode::ArtifactDirect)
         || exec_mode_override() == Some(VocabExecMode::FullUntrimmed)
-        || (src.rows <= 16_384 && compact_k.is_none());
+        || (src.rows <= 16_384 && compact_k.is_none())
+        || ((promoted || (sampling && sample_full_vocab_env())) && (unbounded_promote || src.rows <= static_cap));
     if force_all {
         if slot.as_ref().is_some_and(|h| h.kept.len() == src.rows && (!promoted || h.policy.promoted_from_e1)) {
             return Ok(());
@@ -2985,6 +3006,53 @@ pub fn refresh_for_ids(
         } else {
             all_rows(src, device)?
         });
+        return Ok(());
+    }
+    // 단계적 승격 사다리(12,288 -> 24,576 -> static_k=65,536): 248k 전량 승격 OOM 차단
+    if (promoted || (sampling && sample_full_vocab_env())) && src.rows > static_cap {
+        let cur_k = slot.as_ref().map(|h| h.kept.len()).unwrap_or(0);
+        let ladder_k = if promoted && cur_k < 24_576 && static_cap > 24_576 {
+            24_576
+        } else {
+            static_cap
+        };
+        if slot.as_ref().is_some_and(|h| h.kept.len() >= ladder_k && (!promoted || h.policy.promoted_from_e1)) {
+            return Ok(());
+        }
+        let mut wide_ids = ids_for_with_prompt_ids(
+            tok,
+            src.rows,
+            rule,
+            Langs::all(),
+            prompt_text,
+            prompt_ids,
+            model_hint,
+            current_doc_lang_hint().as_deref(),
+        )?;
+        if wide_ids.len() > ladder_k {
+            let mut trimmed = (*wide_ids).clone();
+            trimmed.truncate(ladder_k);
+            wide_ids = Arc::new(trimmed);
+        } else if wide_ids.len() < ladder_k {
+            let mut set: std::collections::BTreeSet<u32> = wide_ids.iter().copied().collect();
+            for id in 0..src.rows as u32 {
+                if set.len() >= ladder_k {
+                    break;
+                }
+                set.insert(id);
+            }
+            wide_ids = Arc::new(set.into_iter().collect());
+        }
+        let mut policy = GuardPolicyConfig::from_env();
+        policy.promoted_from_e1 = promoted;
+        *slot = None;
+        *slot = Some(TrimmedHead::build_with_policy(
+            src,
+            wide_ids,
+            format!("{}:ladder_k{ladder_k}", rule.label()),
+            device,
+            policy,
+        )?);
         return Ok(());
     }
 
@@ -3488,5 +3556,17 @@ mod tests {
         drop(full);
         let _ = std::fs::remove_file(&dir);
         Ok(())
+    }
+
+    #[test]
+    fn guard_clusters_and_promoted_static_k_are_bounded() {
+        if std::env::var_os("LOGIS_GUARD_CLUSTERS").is_none() {
+            assert_eq!(guard_clusters_from_env(), 256);
+        }
+        if std::env::var_os("LOGIS_ALLOW_UNBOUNDED_PROMOTE").is_none() {
+            let cap = promoted_static_k_cap(Some("Qwen3.5-4B"), 248_320);
+            assert!(cap <= 65_536, "cap={cap} must prevent 248k full-row OOM");
+            assert!(cap >= 32_768);
+        }
     }
 }

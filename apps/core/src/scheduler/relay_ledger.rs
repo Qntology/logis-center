@@ -928,7 +928,7 @@ pub async fn relay_join(
             if !cc.trim().is_empty() && search_mode != "shipping" {
                 filter.push_str(&format!(" AND `cc` = '{}'", cc.replace('\'', "''")));
             }
-            if let Ok(extra_docs) = store.get_all_items("items", 1000, 0, Some(filter)).await {
+            if let Ok(extra_docs) = store.fetch_all_scoped_items(Some(filter)).await {
                 for d in extra_docs.into_iter() {
                     if partners.iter().any(|(id, _)| *id == d.id) {
                         continue;

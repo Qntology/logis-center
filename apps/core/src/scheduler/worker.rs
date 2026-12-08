@@ -152,6 +152,9 @@ pub async fn start_background_worker(
                 // 🌟 [IDLE COUNTER] 위 POLL HEARTBEAT 의 게이팅 축입니다.
                 //    처리할 태스크가 생기면 아래 else 에서 0 으로 되돌립니다.
                 idle_cycles = idle_cycles.saturating_add(1);
+                if idle_cycles % 3 == 0 {
+                    let _ = crate::stanza::release_if_idle(30_000);
+                }
                 tokio::select! {
                     _ = sleep(Duration::from_secs(delay_secs)) => {
                         delay_secs = (delay_secs + 1).min(10);
@@ -196,18 +199,12 @@ pub async fn start_background_worker(
                     }
                 }
 
-                match process_task(task.clone(), &store, &model, &cancellation_token, &app_handle, current_device_pref.clone()).await {
+                match Box::pin(process_task(task.clone(), &store, &model, &cancellation_token, &app_handle, current_device_pref.clone())).await {
                     Ok(_) => {
                         println!("[Scheduler] Task completed: {}", task.id);
-                        
-                        
-                        if let Ok(mut w) = crate::ACTIVE_TASK_MEM.write() { 
-                            if let Some(task_val) = w.as_mut() {
-                                if let Some(obj) = task_val.as_object_mut() {
-                                    obj.insert("status".to_string(), json!(9));
-                                    obj.insert("updated_at".to_string(), json!(chrono::Utc::now().timestamp_millis()));
-                                }
-                            }
+
+                        if let Ok(mut w) = crate::ACTIVE_TASK_MEM.write() {
+                            *w = None;
                         }
 
                         {

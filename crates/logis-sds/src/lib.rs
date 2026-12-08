@@ -2194,3 +2194,94 @@ pub fn record_gate_confusion_to_gdr1(
     )?;
     Ok((decision, Some(rec)))
 }
+
+/// Configuration for PD-Verdict v2 time-decay & drift-contracted half-life evaluation (`LC-PD-03`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct VerdictV2DecayConfig {
+    pub base_half_life_ms: f64,
+    pub drift_z_trigger: f64,
+    pub drift_gamma: f64,
+    pub min_drift_half_life_ms: f64,
+}
+
+impl Default for VerdictV2DecayConfig {
+    fn default() -> Self {
+        Self {
+            base_half_life_ms: 14.0 * 86_400_000.0,
+            drift_z_trigger: 1.5,
+            drift_gamma: 1.2,
+            min_drift_half_life_ms: 2.0 * 86_400_000.0,
+        }
+    }
+}
+
+/// Evaluates time-decayed PD-Verdict v2 tier with drift-contracted half-life (`LC-PD-03`):
+/// rapid recent downvotes contract half-life so stale +20 votes from 45 days ago flip promptly to `Discount`.
+pub fn evaluate_verdict_v2_decay(
+    obs: &[premium_discount_verdict::Obs],
+    now_ms: i64,
+    drift_z: f64,
+) -> premium_discount_verdict::Tier {
+    let cfg = VerdictV2DecayConfig::default();
+    let half_cfg = premium_discount_verdict::AdaptiveHalfLifeCfg {
+        drift_z_trigger: cfg.drift_z_trigger,
+        drift_gamma: cfg.drift_gamma,
+        min_drift_half_life_ms: cfg.min_drift_half_life_ms,
+        max_dormant_half_life_ms: 45.0 * 86_400_000.0,
+    };
+    let eff_hl = premium_discount_verdict::effective_half_life_ms(
+        cfg.base_half_life_ms,
+        Some(drift_z),
+        1.0,
+        &half_cfg,
+    )
+    .max(1.0);
+    let mut params = premium_discount_verdict::Params::v2();
+    let mut track = *params.track("web").expect("v2 web track");
+    track.half_life_ms = eff_hl;
+    let (e, v) = premium_discount_verdict::evidence(obs, now_ms, &track, &params);
+    if e < params.min_evidence {
+        return premium_discount_verdict::Tier::Unrated;
+    }
+    if v >= params.floor {
+        premium_discount_verdict::Tier::Premium
+    } else if v <= -params.floor {
+        premium_discount_verdict::Tier::Discount
+    } else {
+        premium_discount_verdict::Tier::Neutral
+    }
+}
+
+#[cfg(test)]
+mod verdict_v2_decay_tests {
+    use super::*;
+
+    #[test]
+    fn stale_positive_votes_flip_to_discount_under_recent_drift() {
+        const DAY_MS: i64 = 86_400_000;
+        let now_ms = 60 * DAY_MS;
+        let mut obs = Vec::new();
+        for i in 0..20 {
+            obs.push(premium_discount_verdict::Obs {
+                kind: "vote".into(),
+                sign: 1,
+                weight: 1.0,
+                credit: 1.0,
+                at_ms: now_ms - 45 * DAY_MS + i * 1_000,
+            });
+        }
+        for i in 0..8 {
+            obs.push(premium_discount_verdict::Obs {
+                kind: "vote".into(),
+                sign: -1,
+                weight: 1.0,
+                credit: 1.0,
+                at_ms: now_ms - 2 * DAY_MS + i * 1_000,
+            });
+        }
+        assert_eq!(
+            evaluate_verdict_v2_decay(&obs, now_ms, -3.5),
+            premium_discount_verdict::Tier::Discount
+        );
+    }
+}

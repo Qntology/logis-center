@@ -1332,17 +1332,22 @@ impl QwenVLGenerateModel {
         let qwen = if !gguf_f.is_empty() {
             let kv_res = hard_token_limit.unwrap_or(4096) as u64 * 40000;
             if mmproj_p.is_some() && !force_text_only {
-                let m_mmap = unsafe { memmap2::MmapOptions::new().map(&std::fs::File::open(m_p.as_ref().unwrap())?)? };
-                let mm_mmap = unsafe { memmap2::MmapOptions::new().map(&std::fs::File::open(&mmproj_p.unwrap())?)? };
+                let m_mmap = Arc::new(unsafe { memmap2::MmapOptions::new().map(&std::fs::File::open(m_p.as_ref().unwrap())?)? });
+                let mm_mmap = Arc::new(unsafe { memmap2::MmapOptions::new().map(&std::fs::File::open(&mmproj_p.unwrap())?)? });
                 let ct_main = Arc::new(gguf_file::Content::read(&mut std::io::Cursor::new(&m_mmap[..]))?);
                 let ct_vision = Arc::new(gguf_file::Content::read(&mut std::io::Cursor::new(&mm_mmap[..]))?);
-                
-                ModelVariant::QuantizedVL(QuantizedQwenVLModel::new_with_mmap(&cfg, ct_main, Some(Arc::new(m_mmap)), ct_vision, Some(Arc::new(mm_mmap)), &t_dev, text_device_id, &v_dev, vision_device_id, effective_dtype, kv_res, baking_only)?)
+
+                let m = ModelVariant::QuantizedVL(QuantizedQwenVLModel::new_with_mmap(&cfg, ct_main.clone(), Some(m_mmap.clone()), ct_vision.clone(), Some(mm_mmap.clone()), &t_dev, text_device_id, &v_dev, vision_device_id, effective_dtype, kv_res, baking_only)?);
+                crate::utils::resources::release_mmap_gguf_tensors(&m_mmap, &ct_main, false, |n| !n.starts_with("token_embd"));
+                crate::utils::resources::release_mmap_range(&mm_mmap, 0, mm_mmap.len(), false);
+                m
             } else {
-                let m_mmap = unsafe { memmap2::MmapOptions::new().map(&std::fs::File::open(m_p.as_ref().unwrap())?)? };
+                let m_mmap = Arc::new(unsafe { memmap2::MmapOptions::new().map(&std::fs::File::open(m_p.as_ref().unwrap())?)? });
                 let ct_main = Arc::new(gguf_file::Content::read(&mut std::io::Cursor::new(&m_mmap[..]))?);
-                
-                ModelVariant::QuantizedText(crate::models::qwen::quantized_model::QuantizedQwenTextModel::new_with_mmap(&cfg, ct_main, Some(Arc::new(m_mmap)), &t_dev, text_device_id, effective_dtype, kv_res, baking_only, baking_only)?)
+
+                let m = ModelVariant::QuantizedText(crate::models::qwen::quantized_model::QuantizedQwenTextModel::new_with_mmap(&cfg, ct_main.clone(), Some(m_mmap.clone()), &t_dev, text_device_id, effective_dtype, kv_res, baking_only, baking_only)?);
+                crate::utils::resources::release_mmap_gguf_tensors(&m_mmap, &ct_main, false, |n| !n.starts_with("token_embd"));
+                m
             }
         } else { ModelVariant::Standard(QwenVLModel::new(cfg, unsafe { VarBuilder::from_mmaped_safetensors(&find_type_files(path, "safetensors")?, effective_dtype, &t_dev)? })?) };
         let g_p = std::path::Path::new(cfg_path).join("generation_config.json"); let g_cfg = if g_p.exists() { serde_json::from_slice(&std::fs::read(g_p)?)? } else { QwenVLGenerationConfig::default() };

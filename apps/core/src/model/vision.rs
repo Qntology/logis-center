@@ -4442,12 +4442,7 @@ impl crate::model::LogisModel {
                         if relay_key.search_field != "doc_number" {
                             continue;
                         }
-                        let link_value = final_data
-                            .get(&relay_key.source_field)
-                            .and_then(|v| v.as_str())
-                            .unwrap_or("")
-                            .trim()
-                            .to_string();
+                        let link_value = relay_key.raw.trim().to_string();
                         if crate::model::merge::is_schema_echo(&link_value) {
                             continue;
                         }
@@ -4494,6 +4489,24 @@ impl crate::model::LogisModel {
                     if let Some(o) = final_data.as_object_mut() {
                         o.insert(crate::utils::canonical::LEDGER_KEY.to_string(), json!("count"));
                     }
+                    let extracted_containers = logis_schema::logistics_domain::extract_containers(&final_data);
+                    if !extracted_containers.is_empty() {
+                        if let Some(o) = final_data.as_object_mut() {
+                            o.entry("containers".to_string())
+                                .or_insert_with(|| json!(extracted_containers));
+                        }
+                    }
+                    let relay_key = logis_schema::hash::canonical_relay_key(doc_type, &hashed_cc, raw_no);
+                    if !relay_key.is_empty() {
+                        if let Some(o) = final_data.as_object_mut() {
+                            o.insert("canonical_relay_key".to_string(), json!(relay_key));
+                        }
+                    }
+                    let _vision_verify = crate::model::trade_verify::verify_and_enrich_extracted_trade_doc(
+                        doc_type,
+                        &mut final_data,
+                        &hashed_id,
+                    );
                     crate::scheduler::relay_ledger::add_delta(
                         &mut vision_stats,
                         doc_type,
@@ -4525,6 +4538,17 @@ impl crate::model::LogisModel {
                     Some(&ref_val),
                     Some(&item_digest)
                 ).await;
+                if is_trade_doc {
+                    let _ = db
+                        .apply_and_persist_supersede_chain(
+                            &team_id,
+                            &hashed_cc,
+                            doc_type,
+                            &hashed_id,
+                            &final_data,
+                        )
+                        .await;
+                }
 
                 {
                     let chunk_cancel = cancel_token
@@ -4594,15 +4618,7 @@ impl crate::model::LogisModel {
                         //    항상 SELF-SKIP 되었습니다.
                         let search_field = &relay_key.search_field;
                         let source_field = &relay_key.source_field;
-                        let link_value = relay_key.raw.clone();
-                        if crate::model::merge::is_schema_echo(&link_value) {
-                            continue;
-                        }
-                        let link_value = final_data.get(source_field)
-                            .and_then(|v| v.as_str())
-                            .unwrap_or("")
-                            .trim()
-                            .to_string();
+                        let link_value = relay_key.raw.trim().to_string();
                         if crate::model::merge::is_schema_echo(&link_value) {
                             relay_starved.push(format!("{}←{}(빈 키)", target_type, source_field));
                             continue;
@@ -4879,6 +4895,25 @@ impl crate::model::LogisModel {
                                     target_type, draft_id, search_key, link_value, draft_index, reverse_field, my_number
                                 ));
                             },
+                        }
+                    }
+                }
+                if is_trade_doc {
+                    if let Ok(reconciled) = Box::pin(crate::scheduler::trading::reconcile_trade_relays_and_lots(
+                        db,
+                        &team_id,
+                        &hashed_cc,
+                        &[hashed_id.clone()],
+                    ))
+                    .await
+                    {
+                        if let Some(updated_self) = reconciled
+                            .into_iter()
+                            .find(|v| v.get("id").and_then(|x| x.as_str()) == Some(hashed_id.as_str()))
+                        {
+                            if let Some(udata) = updated_self.get("data") {
+                                final_data = udata.clone();
+                            }
                         }
                     }
                 }

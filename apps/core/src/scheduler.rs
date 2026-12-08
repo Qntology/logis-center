@@ -40,11 +40,37 @@ pub use logis_llm::progress::PROGRESS_TX;
 pub static TRANSLIT_PENDING: Lazy<StdMutex<std::collections::HashMap<String, tokio::sync::oneshot::Sender<Vec<(String, String, String)>>>>> =
     Lazy::new(|| StdMutex::new(std::collections::HashMap::new()));
 
+pub const TRANSLIT_CACHE_CAP: usize = 4_096;
+
 pub static TRANSLIT_MEM_CACHE: Lazy<StdMutex<std::collections::HashMap<String, (String, String)>>> =
     Lazy::new(|| StdMutex::new(std::collections::HashMap::new()));
 
 pub static TRANSLIT_ENGINE_CACHE: Lazy<StdMutex<std::collections::HashMap<String, String>>> =
     Lazy::new(|| StdMutex::new(std::collections::HashMap::new()));
+
+/// Bounded insert into `TRANSLIT_MEM_CACHE` and `TRANSLIT_ENGINE_CACHE` (capped at `4,096` entries).
+pub fn insert_translit_cache_bounded(key: String, hit: (String, String), eng: String) {
+    if let Ok(mut map) = TRANSLIT_MEM_CACHE.lock() {
+        while map.len() >= TRANSLIT_CACHE_CAP {
+            if let Some(evict) = map.keys().next().cloned() {
+                map.remove(&evict);
+            } else {
+                break;
+            }
+        }
+        map.insert(key.clone(), hit);
+    }
+    if let Ok(mut emap) = TRANSLIT_ENGINE_CACHE.lock() {
+        while emap.len() >= TRANSLIT_CACHE_CAP {
+            if let Some(evict) = emap.keys().next().cloned() {
+                emap.remove(&evict);
+            } else {
+                break;
+            }
+        }
+        emap.insert(key, eng);
+    }
+}
 
 fn best_thead_th_dbg(sel: &str, html: &str) -> usize {
     if sel.is_empty() { return 0; }
@@ -604,9 +630,9 @@ pub async fn process_task(
     
     
     if search_mode == "shipping" && (task.r#type == "html_extraction" || task.r#type == "document_extraction") {
-        return process_trading_task(
+        return Box::pin(process_trading_task(
             task, store_mutex, model_mutex, cancellation_token, app_handle, device_preference
-        ).await;
+        )).await;
     }
 
     let kv_name = if task.r#type == "image_extraction" {
@@ -896,9 +922,9 @@ pub async fn process_task(
             crate::utils::score_dynamics::flush();
             crate::utils::score_dynamics::leave_scope();
             let reroute_pref = task_device_pref.clone().or_else(|| device_preference.clone());
-            return process_trading_task(
+            return Box::pin(process_trading_task(
                 task, store_mutex, model_mutex, cancellation_token, app_handle, reroute_pref
-            ).await;
+            )).await;
         }
         crate::utils::score_dynamics::record_baseline("mode_probe.reroute", 0.0);
     }

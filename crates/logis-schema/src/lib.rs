@@ -18,6 +18,7 @@ pub mod hash;
 pub mod ingest_gate;
 pub mod json_order;
 pub mod logic;
+pub mod logistics_domain;
 pub mod lot_materializer;
 pub mod paths;
 pub mod reflection;

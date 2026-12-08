@@ -70,4 +70,43 @@ describe("trade_lot & 58-doc UI rendering", () => {
     expect(card.classList.contains("superseded")).toBe(true);
     expect(card.querySelector(".trade-badge.muted")?.textContent).toBe("SUPERSEDED");
   });
+
+  it("achieves parity with Rust lot_materializer for supersedes_doc folding, LLC/CP, 46A, ED deferral, and 8 audit flags", () => {
+    // 1. Pre-shipment PO+LC+LLC only: defer CustomsDeclaration (`ED`)
+    const preShip = summarizeTradeLotLocal("PO10", [
+      { id: "po10", type: "PO", data: { doc_number: "PO-10", po_number: "PO-10" } },
+      { id: "lc10", type: "LLC", data: { doc_number: "LLC-10", reference_po: "PO-10", field_46a: "PHYTOSANITARY CERTIFICATE" } },
+    ]);
+    expect(preShip.missingDocs).not.toContain("ED");
+    expect(preShip.missingDocs).toEqual(expect.arrayContaining(["CI", "PL", "BL"]));
+
+    // 2. LC Field 46A dynamic codes, LLC/CP settlement, supersedes_doc folding & chronology/party/incoterms flags
+    const lotSum = summarizeTradeLotLocal("PO20", [
+      { id: "ci-old", type: "CI", data: { doc_number: "CI-20", currency: "EUR" } },
+      { id: "ci-new", type: "CI", data: { doc_number: "CI-20R", supersedes_doc: "CI-20", incoterms: "FOB", currency: "USD" } },
+      { id: "awb", type: "AWB", data: { doc_number: "AWB-20", etd: "2026-10-15", eta: "2026-10-01", sender_name: "ACME FREIGHT FORWARDER LLC" } },
+      { id: "lc", type: "LC", data: { doc_number: "LC-20", docs_required: ["COA", "BEN_CERT"] } },
+      { id: "pl", type: "PL", data: { doc_number: "PL-20" } },
+      { id: "ed", type: "ED", data: { doc_number: "ED-20" } },
+    ]);
+    expect(lotSum.supersededDocs.map((d) => d.id)).toEqual(["ci-old"]);
+    expect(lotSum.missingDocs).toEqual(expect.arrayContaining(["CO", "COA", "BEN_CERT"]));
+    expect(lotSum.auditFlags).toEqual(expect.arrayContaining([
+      "INCOTERMS_TRANSPORT_CONFLICT",
+      "DATE_CHRONOLOGY_INVERSION",
+      "PARTY_ROLE_CONTAMINATION",
+      "MISSING_REQUIRED_DOC",
+    ]));
+    expect(lotSum.auditClass).toBe("ClassC");
+
+    // 3. Alias & nested scope resolution parity
+    const nested = resolveDocScope({
+      id: "x1",
+      type: "Commercial Invoice",
+      data: { header: { po_number: "PO-NEST-9" }, logistics: { booking_number: "BK-NEST-1" } },
+    });
+    expect(docCodeOf({ type: "Commercial Invoice" })).toBe("CI");
+    expect(nested.lotRef).toBe("PONEST9");
+    expect(nested.consolRef).toBe("BKNEST1");
+  });
 });

@@ -37,15 +37,14 @@ fn trade_doc_type_map(t: &str) -> Option<&'static str> {
     TRADE_DOC_TYPES.iter().find(|x| to_upper(x) == t).copied()
 }
 
-/// 57~62: logic.rs 의 TRADE_HUB_TYPES 와 같은 순서
+/// 57~62: logic.rs 의 TRADE_HUB_TYPES 와 같은 순서 (`logis_schema::trade_scope::LOT_HUB_FIELDS` 와 동일 계층)
 pub const HUB_PRIORITY: &[(&str, &str)] = &[("PO", "reference_po"), ("CI", "reference_invoice"), ("BL", "reference_bl"), ("LC", "reference_lc")];
 
-/// lot-level transport & hub fields (MBL/MAWB/Booking/Container are excluded from lot merging)
-const LOT_HUB_EXTRAS: &[(&str, &str)] = &[
-    ("HBL", "reference_hbl"),
-    ("HAWB", "reference_hawb"),
-    ("SWB", "reference_swb"),
-    ("AWB", "reference_awb"),
+const LOT_HUB_FIELD_GROUPS: &[&[&str]] = &[
+    &["reference_po", "po_number", "order_number"],
+    &["reference_invoice", "invoice_number"],
+    &["reference_bl", "reference_hbl", "reference_hawb", "reference_swb", "reference_awb"],
+    &["reference_lc", "lc_number"],
 ];
 
 const LOT_SELF_HUB_CODES: &[&str] = &["PO", "CI", "BL", "HBL", "SWB", "AWB", "HAWB", "LC"];
@@ -348,17 +347,13 @@ fn clean_norm(s: &str) -> String {
 /// 318~347: `resolveHubKey(docType, data, fallbackId)` — strict lot-level isolation
 /// (no Step-3 fallback to Master B/L, MAWB, Booking, or Container so sibling house lots never merge).
 pub fn resolve_hub_key(doc_type: &V, data: &V, fallback_id: &V) -> String {
-    // ① 허브 / 로트 단위 참조 (PO → CI → BL/HBL/HAWB/SWB/AWB → LC)
-    for (_, field) in HUB_PRIORITY {
-        let v = clean_norm(&find_relay_value(data, field));
-        if !v.is_empty() {
-            return v;
-        }
-    }
-    for (_, field) in LOT_HUB_EXTRAS {
-        let v = clean_norm(&find_relay_value(data, field));
-        if !v.is_empty() {
-            return v;
+    // ① 허브 / 로트 단위 참조 (PO → CI → BL/HBL/HAWB/SWB/AWB → LC; logis_schema::trade_scope 와 동일 우선순위)
+    for fields in LOT_HUB_FIELD_GROUPS {
+        for field in *fields {
+            let v = clean_norm(&find_relay_value(data, field));
+            if !v.is_empty() {
+                return v;
+            }
         }
     }
     // ② 자기 자신이 허브/로트 단위 문서이면 자기 doc_number
@@ -437,6 +432,12 @@ mod tests {
         assert_eq!(find_relay_value(&data, "reference_bl"), "TEN");
         let data = obj! { "가" => obj!{ "reference_bl" => "K" }, "b" => obj!{ "reference_bl" => "B" } };
         assert_eq!(find_relay_value(&data, "reference_bl"), "B");
+        let hbl_and_lc = obj! { "reference_lc" => "lc-99", "reference_hbl" => "hbl-10", "reference_master_bl" => "mbl-1" };
+        assert_eq!(resolve_hub_key(&V::from("PL"), &hbl_and_lc, &V::from("id-x")), "HBL10");
+        let po_alt = obj! { "order_number" => "ord-2026-1", "reference_lc" => "lc-99" };
+        assert_eq!(resolve_hub_key(&V::from("CI"), &po_alt, &V::from("id-y")), "ORD20261");
+        let isolated = obj! { "reference_master_bl" => "mbl-1", "container_number" => "MSCU1234566" };
+        assert_eq!(resolve_hub_key(&V::from("PL"), &isolated, &V::from("id-z")), "IDZ");
         assert_eq!(escape_html(r#"<a href="x">&'</a>"#), "&lt;a href=&quot;x&quot;&gt;&amp;&#39;&lt;/a&gt;");
     }
 }

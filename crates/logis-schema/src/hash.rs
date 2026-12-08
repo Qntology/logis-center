@@ -87,6 +87,42 @@ pub fn relay_index(raw: &str) -> u32 {
     crc32(&normalize_identifier(raw))
 }
 
+/// Collision-free canonical relay key `"{family}:{scope}:{norm}"` (or `"{family}:{norm}"` when `scope` is empty).
+pub fn canonical_relay_key(doc_family: &str, scope: &str, raw: &str) -> String {
+    let norm = normalize_identifier(raw);
+    if norm.is_empty() {
+        return String::new();
+    }
+    let fam = doc_family.trim().to_ascii_lowercase();
+    let sc = scope.trim().to_ascii_lowercase();
+    if fam.is_empty() {
+        return if sc.is_empty() { norm } else { format!("{sc}:{norm}") };
+    }
+    if sc.is_empty() {
+        format!("{fam}:{norm}")
+    } else {
+        format!("{fam}:{sc}:{norm}")
+    }
+}
+
+/// Collision-free 128-bit relay key derived via Keccak/EIP-191 message hash (32 lowercase hex chars).
+/// Eliminates the 32-bit CRC32 birthday paradox collision (~50% at 77k docs) while staying 100% wasm32-clean.
+pub fn relay_key_128(doc_family: &str, team_id: &str, scope: &str, raw: &str) -> String {
+    let canon = canonical_relay_key(doc_family, scope, raw);
+    if canon.is_empty() {
+        return String::new();
+    }
+    let fam = doc_family.trim().to_ascii_lowercase();
+    let input = format!("rk128:{}:{}:{}", team_id.trim(), fam, canon);
+    let digest_bytes = premium_discount_identity::hash_message(&input);
+    let mut hex = String::with_capacity(32);
+    for b in digest_bytes.iter().take(16) {
+        use std::fmt::Write;
+        let _ = write!(&mut hex, "{:02x}", b);
+    }
+    hex
+}
+
 pub fn relay_id(raw: &str, target_type: &str) -> String {
     if !is_valid_relay_key(raw) {
         return String::new();

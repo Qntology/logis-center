@@ -1399,21 +1399,42 @@ pub fn ground_trade_conditions<E: Fn(&str)>(structured: &mut Value, query: &str,
 
 /// 유형별 지시어: 언어별 유형 이름에 bias.json 의 search_bridge.domain_words 를 더합니다. 상품은 기본값이라 넣지 않습니다.
 pub fn domain_vocabulary(language: &str) -> Vec<(String, Vec<String>)> {
-    ["order", "tracking", "review", "coupon", "event"]
-        .iter()
-        .map(|cat| {
-            let mut terms = vec![cat.to_string(), crate::parsing::get_localized_page_type(cat, language)];
-            if let Some(list) = crate::parsing::BIAS_DICT
-                .get("search_bridge")
-                .and_then(|b| b.get("domain_words"))
-                .and_then(|d| d.get(*cat))
-                .and_then(|v| v.as_array())
-            {
-                terms.extend(list.iter().filter_map(|t| t.as_str().map(str::to_string)));
+    [
+        "order", "tracking", "review", "coupon", "event",
+        "claim", "settlement", "sales", "receiving", "shipping", "cs_memo",
+    ]
+    .iter()
+    .map(|cat| {
+        let mut terms = vec![cat.to_string()];
+        let loc = crate::parsing::get_localized_page_type(cat, language);
+        if !loc.trim().is_empty() && loc != *cat {
+            terms.push(loc);
+        }
+        let extra: &[&str] = match *cat {
+            "claim" => &["클레임", "반품", "환불", "교환", "취소", "return", "refund", "exchange", "cancel"],
+            "settlement" => &["정산", "지급", "수수료", "payout", "reconcile", "remittance"],
+            "sales" => &["매출", "판매", "revenue", "gmv"],
+            "receiving" => &["입고", "반입", "회수", "inbound", "receipt"],
+            "shipping" => &["출고", "발송", "배송", "outbound", "dispatch"],
+            "cs_memo" => &["상담", "문의", "메모", "inquiry", "ticket", "memo"],
+            _ => &[],
+        };
+        for &e in extra {
+            if !terms.iter().any(|t| t == e) {
+                terms.push(e.to_string());
             }
-            (cat.to_string(), terms)
-        })
-        .collect()
+        }
+        if let Some(list) = crate::parsing::BIAS_DICT
+            .get("search_bridge")
+            .and_then(|b| b.get("domain_words"))
+            .and_then(|d| d.get(*cat))
+            .and_then(|v| v.as_array())
+        {
+            terms.extend(list.iter().filter_map(|t| t.as_str().map(str::to_string)));
+        }
+        (cat.to_string(), terms)
+    })
+    .collect()
 }
 
 pub fn commerce_scope(cc: &str) -> String {
@@ -1477,7 +1498,7 @@ pub async fn fuse_whole_query_for_mode<E: Fn(&str)>(
     let cc_opt = if cc.trim().is_empty() { None } else { Some(cc) };
 
     let t_sparse = std::time::Instant::now();
-    let emb = model.get_embedding(query.to_string()).await.unwrap_or_default();
+    let emb = model.get_query_embedding(query.to_string()).await.unwrap_or_default();
     let vector_rows = store.rank_items_vector(query, &emb, TRACK_LIMIT, &scope).await.unwrap_or_default();
     let fts_rows = store.rank_items_fts(query, TRACK_LIMIT, &scope).await.unwrap_or_default();
     let sparse_rows = store
@@ -1752,7 +1773,10 @@ pub async fn ai_search_complex(
             if let Ok(m) = LogisModel::new(app_handle.clone(), device_preference.as_deref()).await { 
                 *model_guard = Some(m);
             } else { 
-                IS_SEARCHING.store(false, Ordering::SeqCst); 
+                IS_SEARCHING.store(false, Ordering::SeqCst);
+                if let Ok(mut w) = crate::ACTIVE_TASK_MEM.write() {
+                    *w = None;
+                }
                 return Err("Failed to load model".to_string());
             }
         }
@@ -2587,6 +2611,16 @@ pub async fn ai_search_complex(
                 } else if search_mode == "shipping" {
                     crate::search_relation::trade_relation_join(store, &mut ranked_results, &mut dexie_plans, &query, &language, &emit_term).await;
                 }
+                if search_mode == "all" || logis_search::trade_domain::parse_cross_mode_lineage_intent(&query).is_some() {
+                    let cross_hits = crate::search_relation::cross_mode_lineage_join(store, &mut ranked_results, &query, &emit_term).await;
+                    if cross_hits > 0 {
+                        ranked_results.sort_by(|a, b| {
+                            let sa = a.get("score").and_then(|v| v.as_f64()).unwrap_or(0.0);
+                            let sb = b.get("score").and_then(|v| v.as_f64()).unwrap_or(0.0);
+                            sb.partial_cmp(&sa).unwrap_or(std::cmp::Ordering::Equal)
+                        });
+                    }
+                }
             }
 
             let projection_axes: Vec<String> = {
@@ -3052,7 +3086,8 @@ pub async fn ai_search_complex(
             "results": all_results,
             "dexie_plans": dexie_plans,
             "mode": search_mode,
-            "tracks": fusion_trace
+            "tracks": fusion_trace,
+            "facet_counts": crate::search_fusion::compute_facet_counts(&all_results),
         }))
     }.await; 
 

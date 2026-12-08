@@ -128,10 +128,40 @@ pub fn sanitize_and_datamark(raw: &str, marker: char) -> DatamarkedText {
 
 /// Determines canonical storage mode (`"shipping"` vs `"commerce"`) using document type & trade slots.
 pub fn infer_canonical_mode(doc_type: &str, requested_mode: &str) -> &'static str {
+    let dt_low = doc_type.trim().to_ascii_lowercase();
+    if matches!(
+        dt_low.as_str(),
+        "goods"
+            | "order"
+            | "order_line"
+            | "review"
+            | "coupon"
+            | "event"
+            | "sales"
+            | "claim"
+            | "settlement"
+            | "cs_memo"
+            | "sku_variant"
+            | "inventory_level"
+            | "receiving"
+            | "shipping"
+            | "parcel"
+    ) {
+        return "commerce";
+    }
+    // `tracking` (lowercase commerce) vs `TRACKING` (shipping courier label when explicitly shipping)
+    if dt_low == "tracking" {
+        return if requested_mode.eq_ignore_ascii_case("shipping")
+            && doc_type.trim() == "TRACKING"
+        {
+            "shipping"
+        } else {
+            "commerce"
+        };
+    }
+
     let code = doc_type_to_code(doc_type);
-    if slot_of_doc_type(doc_type).is_some()
-        || !code.is_empty() && !code.eq_ignore_ascii_case("GOODS") && !code.eq_ignore_ascii_case("ORDER") && !code.eq_ignore_ascii_case("PARCEL")
-    {
+    if slot_of_doc_type(doc_type).is_some() {
         if requested_mode.eq_ignore_ascii_case("commerce") && code.eq_ignore_ascii_case("TI") {
             return "commerce";
         }
@@ -157,6 +187,78 @@ const COMMERCE_ONLY_NOISE_IN_SHIPPING: &[&str] = &[
     "coupon_code",
     "mall_order_seq",
 ];
+
+fn sanitize_value_recursive(
+    val: &mut Value,
+    stripped_covert_count: &mut usize,
+    injection_markers_found: &mut Vec<String>,
+) {
+    match val {
+        Value::String(s) => {
+            let dm = sanitize_and_datamark(s, '^');
+            if dm.stripped_covert_count > 0 {
+                *stripped_covert_count += dm.stripped_covert_count;
+                *s = dm.clean_text;
+            }
+            for pat in dm.injection_markers_found {
+                if !injection_markers_found.contains(&pat) {
+                    injection_markers_found.push(pat);
+                }
+            }
+        }
+        Value::Array(arr) => {
+            for item in arr.iter_mut() {
+                sanitize_value_recursive(item, stripped_covert_count, injection_markers_found);
+            }
+        }
+        Value::Object(map) => {
+            let keys: Vec<String> = map.keys().cloned().collect();
+            for k in keys {
+                if let Some(v) = map.get_mut(&k) {
+                    sanitize_value_recursive(v, stripped_covert_count, injection_markers_found);
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+fn repair_object_codes(
+    obj: &mut Map<String, Value>,
+    prefix: &str,
+    code_checks: &[(&[&str], TradeCodeScheme)],
+    provenance: &mut BTreeMap<String, ProvenanceTag>,
+    repaired_codes: &mut Vec<String>,
+    rejected_codes: &mut Vec<String>,
+) {
+    for &(field_names, scheme) in code_checks {
+        for &fname in field_names {
+            if let Some(raw_val) = obj.get(fname).and_then(|v| v.as_str()).map(str::to_string) {
+                if raw_val.trim().is_empty() {
+                    continue;
+                }
+                let prov_key = if prefix.is_empty() {
+                    fname.to_string()
+                } else {
+                    format!("{prefix}.{fname}")
+                };
+                match repair_code_strict(&raw_val, scheme) {
+                    CodeRepairOutcome::Clean(_) => {
+                        provenance.insert(prov_key, ProvenanceTag::DerivedDeterministic);
+                    }
+                    CodeRepairOutcome::Repaired { repaired, .. } => {
+                        obj.insert(fname.to_string(), json!(repaired.clone()));
+                        provenance.insert(prov_key.clone(), ProvenanceTag::DerivedDeterministic);
+                        repaired_codes.push(format!("{prov_key}:{raw_val}->{repaired}"));
+                    }
+                    CodeRepairOutcome::Rejected { reason, .. } => {
+                        rejected_codes.push(format!("{prov_key}:{raw_val} ({reason})"));
+                    }
+                }
+            }
+        }
+    }
+}
 
 /// Runs Channel Separation, CaMeL provenance tagging, `CROSS-MODE MASK`, trade-code checksum checks,
 /// and `LotMaterializer` physical sanity verification in-place on an extracted JSON object.
@@ -185,22 +287,14 @@ pub fn gate_ingest_record(
         provenance.insert(k.to_string(), ProvenanceTag::SystemVerified);
     }
 
-    // 2. Sanitize top-level string fields for covert control/bidi characters & prompt-injection strings.
+    // 2. Sanitize top-level and nested strings (`items`, `line_items`, `order_lines`, `containers`, etc.)
+    // for covert control/bidi characters & prompt-injection strings.
     let mut stripped_covert_count = 0usize;
     let mut injection_markers_found = Vec::new();
     let keys: Vec<String> = obj.keys().cloned().collect();
     for k in keys {
-        if let Some(Value::String(s)) = obj.get_mut(&k) {
-            let dm = sanitize_and_datamark(s, '^');
-            if dm.stripped_covert_count > 0 {
-                stripped_covert_count += dm.stripped_covert_count;
-                *s = dm.clean_text;
-            }
-            for pat in dm.injection_markers_found {
-                if !injection_markers_found.contains(&pat) {
-                    injection_markers_found.push(pat);
-                }
-            }
+        if let Some(v) = obj.get_mut(&k) {
+            sanitize_value_recursive(v, &mut stripped_covert_count, &mut injection_markers_found);
         }
     }
 
@@ -221,7 +315,7 @@ pub fn gate_ingest_record(
         }
     }
 
-    // 4. Trade code checksum validation & OCR deterministic repair on canonical identifier fields.
+    // 4. Trade code checksum validation & OCR deterministic repair on top-level and nested identifier fields.
     let mut repaired_codes = Vec::new();
     let mut rejected_codes = Vec::new();
     const CODE_CHECKS: &[(&[&str], TradeCodeScheme)] = &[
@@ -231,26 +325,57 @@ pub fn gate_ingest_record(
         (&["hs_code", "hsk_code"], TradeCodeScheme::Hsk10),
         (&["brn", "business_no", "seller_brn"], TradeCodeScheme::KrBrn),
         (&["nsn", "nsn13"], TradeCodeScheme::Nsn13),
+        (&["carg_mt_no", "cargo_mgmt_no"], TradeCodeScheme::KrCargMtNo),
+        (&["customs_decl_no", "declaration_no"], TradeCodeScheme::KrCustomsDeclNo),
+        (&["sscc", "sscc18"], TradeCodeScheme::Gs1Sscc18),
     ];
-    for &(field_names, scheme) in CODE_CHECKS {
-        for &fname in field_names {
-            if let Some(raw_val) = obj.get(fname).and_then(|v| v.as_str()).map(str::to_string) {
-                if raw_val.trim().is_empty() {
-                    continue;
+    repair_object_codes(obj, "", CODE_CHECKS, &mut provenance, &mut repaired_codes, &mut rejected_codes);
+
+    for arr_key in ["items", "line_items", "trade_lines", "order_lines"] {
+        if let Some(Value::Array(arr)) = obj.get_mut(arr_key) {
+            for (idx, el) in arr.iter_mut().enumerate() {
+                if let Some(child_obj) = el.as_object_mut() {
+                    let prefix = format!("{arr_key}[{idx}]");
+                    repair_object_codes(
+                        child_obj,
+                        &prefix,
+                        CODE_CHECKS,
+                        &mut provenance,
+                        &mut repaired_codes,
+                        &mut rejected_codes,
+                    );
                 }
-                match repair_code_strict(&raw_val, scheme) {
-                    CodeRepairOutcome::Clean(_) => {
-                        provenance.insert(fname.to_string(), ProvenanceTag::DerivedDeterministic);
-                    }
-                    CodeRepairOutcome::Repaired { repaired, .. } => {
-                        obj.insert(fname.to_string(), json!(repaired.clone()));
-                        provenance.insert(fname.to_string(), ProvenanceTag::DerivedDeterministic);
-                        repaired_codes.push(format!("{fname}:{raw_val}->{repaired}"));
-                    }
-                    CodeRepairOutcome::Rejected { reason, .. } => {
-                        rejected_codes.push(format!("{fname}:{raw_val} ({reason})"));
+            }
+        }
+    }
+    if let Some(Value::Array(containers)) = obj.get_mut("containers") {
+        for (idx, c) in containers.iter_mut().enumerate() {
+            match c {
+                Value::String(s) => {
+                    let raw = s.clone();
+                    match repair_code_strict(&raw, TradeCodeScheme::Iso6346Container) {
+                        CodeRepairOutcome::Clean(_) => {}
+                        CodeRepairOutcome::Repaired { repaired, .. } => {
+                            *s = repaired.clone();
+                            repaired_codes.push(format!("containers[{idx}]:{raw}->{repaired}"));
+                        }
+                        CodeRepairOutcome::Rejected { reason, .. } => {
+                            rejected_codes.push(format!("containers[{idx}]:{raw} ({reason})"));
+                        }
                     }
                 }
+                Value::Object(child_obj) => {
+                    let prefix = format!("containers[{idx}]");
+                    repair_object_codes(
+                        child_obj,
+                        &prefix,
+                        CODE_CHECKS,
+                        &mut provenance,
+                        &mut repaired_codes,
+                        &mut rejected_codes,
+                    );
+                }
+                _ => {}
             }
         }
     }
@@ -331,5 +456,30 @@ mod tests {
             .physical_anomalies
             .iter()
             .any(|s| s == "net_weight_exceeds_gross_weight"));
+    }
+
+    #[test]
+    fn infer_canonical_mode_preserves_commerce_types_and_repairs_nested_items() {
+        assert_eq!(infer_canonical_mode("tracking", "commerce"), "commerce");
+        assert_eq!(infer_canonical_mode("claim", "commerce"), "commerce");
+        assert_eq!(infer_canonical_mode("settlement", "commerce"), "commerce");
+        assert_eq!(infer_canonical_mode("BL", "commerce"), "shipping");
+        assert_eq!(infer_canonical_mode("CI", "commerce"), "shipping");
+        assert_eq!(infer_canonical_mode("HBL", "shipping"), "shipping");
+
+        let mut obj = Map::new();
+        obj.insert("doc_type".into(), json!("CI"));
+        obj.insert("containers".into(), json!(["MSCU 123456-6"]));
+        obj.insert("items".into(), json!([{"hs_code": "8542311000", "note": "ok\u{200B}"}]));
+        let v = gate_ingest_record(
+            &mut obj,
+            "CI",
+            "shipping",
+            ChannelOrigin::UntrustedDocumentText,
+            &[],
+        );
+        assert_eq!(obj["containers"][0].as_str(), Some("MSCU1234566"));
+        assert_eq!(obj["items"][0]["hs_code"].as_str(), Some("8542.31-1000"));
+        assert_eq!(v.stripped_covert_count, 1);
     }
 }

@@ -44,28 +44,6 @@ pub fn extract_document_text(file_path: &str) -> anyhow::Result<String> {
             data_start_row = if rows > 1 { 1 } else { 0 };
         }
 
-        // 1-2. 세로 헤더 경계 유추 로직 안정화
-        let mut col0_empty_header = false;
-        for r in 0..data_start_row {
-            if grid[r][0].trim().is_empty() {
-                col0_empty_header = true;
-            }
-        }
-        
-        if col0_empty_header {
-            let mut col0_text_only = true;
-            for r in data_start_row..rows {
-                let val = grid[r][0].trim();
-                if !val.is_empty() && (val.replace(",", "").parse::<f64>().is_ok() || re_date.is_match(val)) {
-                    col0_text_only = false;
-                    break;
-                }
-            }
-            if col0_text_only && rows > data_start_row {
-                data_start_col = 1;
-            }
-        }
-
         // 🌟 [CRITICAL FIX] 본문 데이터가 오염되지 않도록, 셀 병합 해제(빈칸 채우기)는 오직 '헤더 영역'에만 적용합니다.
         // colspan 대응 (가로 방향 확산)
         for r in 0..data_start_row {
@@ -87,12 +65,7 @@ pub fn extract_document_text(file_path: &str) -> anyhow::Result<String> {
             }
         }
 
-        // 테이블 전체가 문자열이라서 본문을 찾지 못했다면 2번째 줄(1)을 본문으로 지정
-        if data_start_row >= rows {
-            data_start_row = if rows > 1 { 1 } else { 0 };
-        }
-
-        // 3-2. 세로 헤더 경계 유추 로직 안정화
+        // 1-2. 세로 헤더 경계 유추 로직 안정화
         let mut col0_empty_header = false;
         for r in 0..data_start_row {
             if grid[r][0].trim().is_empty() {
@@ -208,31 +181,17 @@ pub fn extract_document_text(file_path: &str) -> anyhow::Result<String> {
             Ok(result)
         },
         "xlsx" | "xls" | "xlsm" | "xlsb" => {
-            use calamine::{Reader, open_workbook_auto, Data};
-            let mut excel = open_workbook_auto(path).map_err(|e| anyhow::anyhow!("Excel error: {:?}", e))?;
+            let sheets = extract_excel_sheets(file_path)?;
             let mut result = String::new();
-
-            let sheets = excel.sheet_names().to_owned();
-            for sheet in sheets {
-                if let Ok(range) = excel.worksheet_range(&sheet) {
-                    let mut grid: Vec<Vec<String>> = Vec::new();
-                    for row in range.rows() {
-                        let row_str: Vec<String> = row.iter().map(|cell| {
-                            match cell {
-                                Data::String(s) => s.to_string(),
-                                Data::Float(f) => f.to_string(),
-                                Data::Int(i) => i.to_string(),
-                                Data::Bool(b) => b.to_string(),
-                                _ => "".to_string(),
-                            }
-                        }).collect();
-                        grid.push(row_str);
-                    }
-                    if !grid.is_empty() {
-                        let sheet_parsed = parse_table_to_kv_string(grid);
-                        result.push_str(&sheet_parsed);
-                        result.push('\n');
-                    }
+            for s in sheets {
+                result.push_str(&format!("[Sheet: {}]\n{}\n", s.sheet_name, s.text));
+                if !s.formula_errors.is_empty() {
+                    let tokens: Vec<String> = s
+                        .formula_errors
+                        .iter()
+                        .map(|e| format!("R{}C{}:{}", e.row + 1, e.col + 1, e.error_token))
+                        .collect();
+                    result.push_str(&format!("[FormulaErrors: {}]\n", tokens.join(", ")));
                 }
             }
             Ok(result)
@@ -489,6 +448,146 @@ pub fn extract_document_pages(file_path: &str) -> anyhow::Result<Vec<String>> {
             let whole = extract_document_text(file_path)?;
             Ok(vec![whole])
         }
+    }
+}
+
+/// Formula error cell captured during Excel workbook parsing (e.g. `#NAME?`, `#REF!`, `#DIV/0!`).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct ExcelFormulaError {
+    pub sheet_name: String,
+    pub row: usize,
+    pub col: usize,
+    pub error_token: String,
+}
+
+/// Independent worksheet extraction result preserving dates and formula errors per sheet
+/// so multi-sheet workbooks (`CI` + `PL`) probe and index independently.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct ExcelSheetDocument {
+    pub sheet_name: String,
+    pub text: String,
+    pub rows: Vec<Vec<String>>,
+    pub formula_errors: Vec<ExcelFormulaError>,
+    pub preserved_dates: usize,
+}
+
+fn excel_cell_to_string(
+    sheet_name: &str,
+    row_idx: usize,
+    col_idx: usize,
+    cell: &calamine::Data,
+    formula_errors: &mut Vec<ExcelFormulaError>,
+    preserved_dates: &mut usize,
+) -> String {
+    use calamine::Data;
+    match cell {
+        Data::String(s) => s.to_string(),
+        Data::Float(f) => f.to_string(),
+        Data::Int(i) => i.to_string(),
+        Data::Bool(b) => b.to_string(),
+        Data::DateTime(dt) => {
+            *preserved_dates += 1;
+            let (y, m, d, h, min, sec, _) = dt.to_ymd_hms_milli();
+            if h == 0 && min == 0 && sec == 0 {
+                format!("{:04}-{:02}-{:02}", y, m, d)
+            } else {
+                format!("{:04}-{:02}-{:02} {:02}:{:02}:{:02}", y, m, d, h, min, sec)
+            }
+        }
+        Data::DateTimeIso(s) | Data::DurationIso(s) => {
+            *preserved_dates += 1;
+            s.to_string()
+        }
+        Data::Error(e) => {
+            let tok = e.to_string();
+            formula_errors.push(ExcelFormulaError {
+                sheet_name: sheet_name.to_string(),
+                row: row_idx,
+                col: col_idx,
+                error_token: tok.clone(),
+            });
+            tok
+        }
+        Data::Empty => String::new(),
+    }
+}
+
+/// Extracts each Excel worksheet as an independent `ExcelSheetDocument`, preserving Excel dates
+/// and flagging formula errors (`#NAME?`, `#REF!`, etc.) rather than erasing them to `""`.
+pub fn extract_excel_sheets(file_path: &str) -> anyhow::Result<Vec<ExcelSheetDocument>> {
+    use calamine::{open_workbook_auto, Reader};
+    let mut excel = open_workbook_auto(std::path::Path::new(file_path))
+        .map_err(|e| anyhow::anyhow!("Excel error: {:?}", e))?;
+    let sheet_names = excel.sheet_names().to_owned();
+    let mut out = Vec::new();
+    for sheet_name in sheet_names {
+        let Ok(range) = excel.worksheet_range(&sheet_name) else {
+            continue;
+        };
+        let mut grid: Vec<Vec<String>> = Vec::new();
+        let mut formula_errors = Vec::new();
+        let mut preserved_dates = 0usize;
+        for (ri, row) in range.rows().enumerate() {
+            let row_str: Vec<String> = row
+                .iter()
+                .enumerate()
+                .map(|(ci, cell)| {
+                    excel_cell_to_string(
+                        &sheet_name,
+                        ri,
+                        ci,
+                        cell,
+                        &mut formula_errors,
+                        &mut preserved_dates,
+                    )
+                })
+                .collect();
+            if row_str.iter().any(|c| !c.trim().is_empty()) {
+                grid.push(row_str);
+            }
+        }
+        if grid.is_empty() {
+            continue;
+        }
+        let text = grid
+            .iter()
+            .map(|r| {
+                r.iter()
+                    .map(|c| c.trim())
+                    .filter(|c| !c.is_empty())
+                    .collect::<Vec<_>>()
+                    .join(" | ")
+            })
+            .filter(|l| !l.is_empty())
+            .collect::<Vec<_>>()
+            .join("\n");
+        out.push(ExcelSheetDocument {
+            sheet_name,
+            text,
+            rows: grid,
+            formula_errors,
+            preserved_dates,
+        });
+    }
+    Ok(out)
+}
+
+/// Extracts PDF pages with strictly per-page routing (`DigitalText` vs `VisionOcrRequired`)
+/// so mixed digital+scanned packets never trigger a file-wide OCR/VLM bypass.
+pub fn extract_document_pages_routed(file_path: &str) -> anyhow::Result<Vec<crate::packet::PdfPageInfo>> {
+    let path = std::path::Path::new(file_path);
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    if ext == "pdf" {
+        let pages = pdf_extract::extract_text_by_pages(path)
+            .map_err(|e| anyhow::anyhow!("PDF page-wise extraction failed: {}", e))?;
+        Ok(crate::packet::classify_pdf_pages(&pages))
+    } else {
+        let text = extract_document_text(file_path)?;
+        Ok(crate::packet::classify_pdf_pages(&[text]))
     }
 }
 

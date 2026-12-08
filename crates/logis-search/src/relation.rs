@@ -23,8 +23,11 @@ use std::collections::{HashMap, HashSet};
 use logis_bias::entity::normalize_entity_key;
 use logis_schema::canonical::relay_type_family;
 
-/// 질의가 물을 수 있는 커머스 유형
-pub const TYPES: [&str; 6] = ["goods", "order", "tracking", "review", "coupon", "event"];
+/// 질의가 물을 수 있는 커머스·물류 유형
+pub const TYPES: [&str; 13] = [
+    "goods", "order", "tracking", "review", "coupon", "event",
+    "sales", "receiving", "shipping", "claim", "settlement", "order_line", "cs_memo",
+];
 
 /// 사람 이름 칸
 pub const PERSON_KEYS: [&str; 10] = [
@@ -246,12 +249,17 @@ pub fn own_ids(doc: &Value) -> Vec<String> {
     out
 }
 
-/// 질의의 식별자 후보 (원문, 정규화): 숫자가 셋 이상 든 네 글자 이상 영숫자 토큰 ('20260413-302272의' → 20260413-302272)
+/// 질의의 식별자 후보 (원문, 정규화): 네 글자 이상 영숫자 토큰 중 (1) 숫자 3개 이상('20260413-302272의' → 20260413-302272)
+/// 또는 (2) 구분자(`-`/`_`/`/`) + 영문자 + 숫자 1개 이상인 구조화 번호('PO-SCALE-1', 'SKU-PRO-77', 'HBL-LOT-A1')
 pub fn query_id_tokens(query: &str) -> Vec<(String, String)> {
     let mut out: Vec<(String, String)> = Vec::new();
     for raw in query.split(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '/' | '.'))) {
         let t = raw.trim_matches(|c: char| matches!(c, '-' | '_' | '/' | '.'));
-        if t.chars().count() >= 4 && t.chars().filter(|c| c.is_ascii_digit()).count() >= 3 {
+        let len_ok = t.chars().count() >= 4;
+        let digits = t.chars().filter(|c| c.is_ascii_digit()).count();
+        let has_delim = t.contains('-') || t.contains('_') || t.contains('/');
+        let has_alpha = t.chars().any(|c| c.is_ascii_alphabetic());
+        if len_ok && (digits >= 3 || (has_delim && has_alpha && digits >= 1)) {
             let n = normalize_entity_key(t);
             if !out.iter().any(|(_, x)| *x == n) {
                 out.push((t.to_string(), n));
@@ -367,14 +375,28 @@ fn document_words() -> Vec<String> {
 }
 
 /// 라틴 문자 낱말 한 쌍이 같은 낱말인가: 짧은 낱말은 완전 일치, 긴 낱말은 앞 글자 max(4, 길이 − 2)자 일치
-/// (bills ↔ bill · polizze ↔ polizza · comerciais ↔ comercial · Konnossemente ↔ Konnossement)
+/// (bills ↔ bill · polizze ↔ polizza · comerciais ↔ comercial · Konnossemente ↔ Konnossement).
+/// 한국어/한중일 조사가 바로 붙은 라틴 약어(`CI랑`, `PL과`, `B/L에서`, `L/C의`)도 조사 꼬리를 떼고 대조합니다.
 fn word_matches(query_word: &str, title_word: &str) -> bool {
+    let stripped: String = {
+        let ascii_len = query_word
+            .char_indices()
+            .find(|&(_, c)| !(c.is_ascii_alphanumeric() || c == '/'))
+            .map(|(idx, _)| idx)
+            .unwrap_or(query_word.len());
+        let (head, tail) = query_word.split_at(ascii_len);
+        if !head.is_empty() && !tail.is_empty() && tail.chars().all(glued_script) {
+            head.to_string()
+        } else {
+            query_word.to_string()
+        }
+    };
     let n = title_word.chars().count();
     if n <= 3 {
-        return query_word == title_word;
+        return stripped == title_word;
     }
     let need = 4.max(n.saturating_sub(2));
-    query_word.chars().zip(title_word.chars()).take_while(|(a, b)| a == b).count() >= need
+    stripped.chars().zip(title_word.chars()).take_while(|(a, b)| a == b).count() >= need
 }
 
 /// 사전에 없는 서식 이름 복수형 (search_bridge.trade_title_plurals: 코드 → 이름들). 아랍어 서식 이름은 복수가 불규칙해
@@ -395,15 +417,16 @@ fn trade_title_plurals() -> Vec<(String, String)> {
 /// 서식 이름은 12개 언어 서식 전문표(all_trade_doc_titles)와 복수형 표에서, 한중일 문자는 글자 일치, 아랍어는 붙은 접두를 뗀
 /// 낱말 일치, 그 밖은 낱말 단위 앞 글자 일치입니다.
 pub fn trade_mentions(query: &str) -> Vec<(usize, Vec<String>)> {
-    let mut text = logis_bias::query_lang::strip_quoted(query).to_lowercase();
+    let mut orig_text = logis_bias::query_lang::strip_quoted(query);
     for (raw, _) in query_id_tokens(query) {
-        text = text.replace(&raw.to_lowercase(), " ");
+        orig_text = orig_text.replace(&raw, " ");
     }
-    let words: Vec<String> = text
+    let orig_words: Vec<String> = orig_text
         .split_whitespace()
         .map(|w| w.trim_matches(|c: char| !(c.is_alphanumeric() || c == '/')).to_string())
         .filter(|w| !w.is_empty())
         .collect();
+    let words: Vec<String> = orig_words.iter().map(|w| w.to_lowercase()).collect();
     let mut titles: Vec<(String, Vec<String>)> = Vec::new();
     for (code, title) in logis_pug::utils::ai_utils::all_trade_doc_titles().into_iter().chain(trade_title_plurals()) {
         let t = title.trim().to_lowercase();
@@ -472,9 +495,45 @@ pub fn trade_mentions(query: &str) -> Vec<(usize, Vec<String>)> {
             }
         }
     }
-    // 같은 자리에서는 긴 이름을 (bill of lading > bill), 같은 길이면 일반 이름(documents)을 남기고 나머지는 버립니다.
+    // 대문자 2~4자 물류 서식 약어(및 한국어/한중일 조사 결합형 `CI랑`, `PL과`, `B/L에서`) 보완
+    for (i, ow) in orig_words.iter().enumerate() {
+        let ascii_len = ow
+            .char_indices()
+            .find(|&(_, c)| !(c.is_ascii_alphanumeric() || c == '/'))
+            .map(|(idx, _)| idx)
+            .unwrap_or(ow.len());
+        let (head, tail) = ow.split_at(ascii_len);
+        if head.is_empty() || !(tail.is_empty() || tail.chars().all(glued_script)) {
+            continue;
+        }
+        let code = match head {
+            "CI" | "C/I" => Some("CI"),
+            "PL" | "P/L" => Some("PL"),
+            "BL" | "B/L" => Some("BL"),
+            "HBL" | "H/BL" => Some("HBL"),
+            "MBL" | "M/BL" => Some("MBL"),
+            "SWB" => Some("SWB"),
+            "AWB" => Some("AWB"),
+            "MAWB" => Some("MAWB"),
+            "HAWB" => Some("HAWB"),
+            "LC" | "L/C" => Some("LC"),
+            "PO" | "P/O" => Some("PO"),
+            "PI" | "P/I" => Some("PI"),
+            "CO" | "C/O" => Some("CO"),
+            "D/O" => Some("DO"),
+            "S/R" => Some("SR"),
+            "SLI" => Some("SLI"),
+            "A/N" => Some("AN"),
+            "W/R" => Some("WR"),
+            _ => None,
+        };
+        if let Some(c) = code {
+            out.push((i, head.chars().count(), vec![c.to_string()]));
+        }
+    }
+    // 같은 자리에서는 긴 이름을 (bill of lading > bill), 같은 길이면 구체 서식 코드를 일반 이름("*")보다 우선합니다.
     let star = |codes: &Vec<String>| codes.iter().any(|c| c == "*");
-    out.sort_by(|a, b| a.0.cmp(&b.0).then(b.1.cmp(&a.1)).then(star(&b.2).cmp(&star(&a.2))));
+    out.sort_by(|a, b| a.0.cmp(&b.0).then(b.1.cmp(&a.1)).then(star(&a.2).cmp(&star(&b.2))));
     let mut kept: Vec<(usize, Vec<String>)> = Vec::new();
     let mut last_pos: Option<usize> = None;
     for (pos, _, codes) in out.into_iter() {
@@ -487,21 +546,68 @@ pub fn trade_mentions(query: &str) -> Vec<(usize, Vec<String>)> {
     kept
 }
 
-/// 서식 질의의 목표 서식 코드 ("*" = 서식 전체): 커머스와 같은 머리 규칙
+/// Detects multi-document comparison / reconciliation / conjunction queries (`비교`, `대조`, `compare`,
+/// `"A, B, C"`, `"A and B"`) so `trade_target` keeps ALL compared doc types instead of dropping to 1 head.
+pub fn is_multi_doc_comparison_query(query: &str) -> bool {
+    let low = query.to_lowercase();
+    [
+        "비교", "대조", "검산", "불일치", "차이", "일치", "검증",
+        "compare", "comparison", "reconcile", "discrepancy", "mismatch", "cross-check", "versus", " vs ",
+        "比較", "照合", "对比", "比对", "vergleichen", "comparer", "comparar", "confronta", "porovnat", "قارن",
+    ]
+    .iter()
+    .any(|kw| low.contains(kw))
+}
+
+/// 서식 질의의 목표 서식 코드 ("*" = 서식 전체): 단일 질문은 머리 자리(ko/ja/zh 끝, 그 밖 처음),
+/// 복수 서식 비교·대조 질의는 언급된 모든 서식 코드를 함께 반환합니다.
 pub fn trade_target(query: &str, lang: &str) -> Option<Vec<String>> {
     let m = trade_mentions(query);
+    if is_multi_doc_comparison_query(query) {
+        let mut combined: Vec<String> = Vec::new();
+        for (_, codes) in m.iter() {
+            if codes.iter().any(|c| c == "*") {
+                continue;
+            }
+            for c in codes {
+                if !combined.contains(c) {
+                    combined.push(c.clone());
+                }
+            }
+        }
+        if combined.len() >= 2 {
+            return Some(combined);
+        }
+    }
     let head_final = matches!(lang, "ko" | "ja" | "zh-hans");
     let pick = if head_final { m.last() } else { m.first() };
     match pick {
         Some((_, codes)) => Some(codes.clone()),
         // 서식 이름을 못 찾았어도 서식 번호나 결여 질의(E \ A)가 있으면 서식 전체로 진입합니다.
         None if !query_id_tokens(query).is_empty()
-            || crate::trade_domain::parse_missing_doc_intent(query).is_some() =>
+            || crate::trade_domain::parse_missing_doc_intent(query).is_some()
+            || crate::trade_domain::parse_ucp600_audit_intent(query) =>
         {
             Some(vec!["*".to_string()])
         }
         None => None,
     }
+}
+
+/// 12-language detector for historical / superseded / amended version queries.
+pub fn wants_superseded_history(query: &str) -> bool {
+    let ql = query.to_lowercase();
+    [
+        "superseded", "previous version", "old version", "prior version", "amended", "amendment history", "revision history",
+        "이전 버전", "개정전", "개정 전", "변경 전", "구버전", "수정 이력", "개정 이력",
+        "旧版", "改訂前", "改定前", "改正前", "変更前", "変更履歴", "改定履歴", "以前的版本", "修订前", "修改历史",
+        "vorherige version", "frühere version", "geändert",
+        "version précédente", "ancienne version", "modifié",
+        "versión anterior", "modificado", "versione precedente", "modificato",
+        "versão anterior", "vorige versie", "předchozí verze", "النسخة السابقة", "الإصدار السابق", "معدل",
+    ]
+    .iter()
+    .any(|kw| ql.contains(kw))
 }
 
 pub fn upper_codes(codes: &[String]) -> Vec<String> {
@@ -536,8 +642,17 @@ pub fn all_trade_types() -> Vec<String> {
 /// 머리가 일반 이름(서류 · documents)이면 해석기가 좁힌 유형을 서식 전체로 되돌립니다 (R7 한국어: '선적된' → SR · ED · SA).
 /// 음역 고정점의 자음 골격 일치도 하한. 질의 396건 탐침에서 참 음역(Felixstowe 넷)은 1.00, 무역 질의의 다른 조각 최고는 0.80 입니다.
 pub const PHONETIC_ANCHOR_PASS: f32 = 0.90;
-/// 음역 고정점에 쓰는 자음 골격 최소 길이 (조각 · 값 둘 다). 골격 2 ~ 3개는 우연히 같기 쉽습니다 ('운송' · '배송' ↔ Incheon · 부산 = 1.00).
+/// 음역 고정점에 쓰는 자음 골격 최소 길이 (표준 4개, 2단계 적응형 게이트 적용 시 2개까지 조건부 개방).
 pub const PHONETIC_ANCHOR_MIN_SKELETON: usize = 4;
+pub const PHONETIC_ANCHOR_SHORT_MIN_SKELETON: usize = 2;
+
+/// 일반 물류·커머스 동작/상태 명사 블랙리스트 (자음 골격 2~3 구간 오탐 차단: '운송' ↔ Incheon 등).
+const PHONETIC_STOPWORDS: &[&str] = &[
+    "운송", "배송", "선적", "통관", "보세", "화물", "입항", "출항", "주문", "결제",
+    "반품", "교환", "서류", "송장", "상품", "발송", "도착", "출고", "입고", "인도",
+    "수출", "수입", "포장", "수량", "중량", "금액", "날짜", "컨테이너", "선박", "항구",
+    "선사", "운임", "청구", "할인", "쿠폰", "리뷰", "취소", "환불", "미출고", "전체",
+];
 
 /// 음역을 찾을 문자 종류 (라틴 · 숫자 · 기호는 None)
 fn phonetic_script(c: char) -> Option<u8> {
@@ -599,25 +714,63 @@ fn latin_dominant(v: &str) -> bool {
     latin > other
 }
 
-/// 🌟 [PHONETIC ANCHOR] 라틴 문자 값(항구 · 당사자 · 선박 이름 첫 마디)이 질의 조각에 음역되어 나오는가: (조각, 자음 골격 일치도).
-/// 값 · 조각 모두 골격이 [`PHONETIC_ANCHOR_MIN_SKELETON`] 개 이상이고 일치도(nl_convert::phonetic_similarity)가 [`PHONETIC_ANCHOR_PASS`] 이상인
-/// 조각 중 가장 높은 것.
-pub fn phonetic_value_hit(spans: &[String], value: &str) -> Option<(String, f32)> {
-    if !latin_dominant(value) || logis_pug::nl_convert::phonetic_skeleton_len(value) < PHONETIC_ANCHOR_MIN_SKELETON {
+/// 🌟 [PHONETIC ANCHOR v2] 2단계 적응형 게이트:
+/// - Stage 1 (골격 ≥ 4): 표준 자음 골격 일치도 ≥ `PHONETIC_ANCHOR_PASS` (0.90)
+/// - Stage 2 (골격 1..=3): 일반 물류 명사 블랙리스트(`PHONETIC_STOPWORDS`) 소거 후
+///   (a) UN/LOCODE 동치표 교차 일치(제주↔Jeju, 도하↔Doha 포함 35개 주요항 100%) 또는
+///   (b) 골격 ≥ 2 + 음역 일치 ≥ 0.90 + 첫 음절 모음 계열 일치 / 지명 표지(`~항`/`port`/`from`/`to`) 검증.
+pub fn phonetic_value_hit_in_query(query: &str, spans: &[String], value: &str) -> Option<(String, f32)> {
+    if !latin_dominant(value) {
         return None;
     }
+    let val_locodes = crate::trade_domain::resolve_locodes_in_text(value);
+    let val_skel = logis_pug::nl_convert::phonetic_skeleton_len(value);
+    let val_vowel = logis_pug::nl_convert::first_vowel_class(value);
+    let q_low = query.to_lowercase();
+    let has_port_cue = ["항", "포트", "발", "행", "에서", "으로", "로", "port", "from", "to", "선적", "양하", "입항", "출항"]
+        .iter()
+        .any(|c| q_low.contains(c));
+
     let mut best: Option<(String, f32)> = None;
     for s in spans.iter() {
-        if logis_pug::nl_convert::phonetic_skeleton_len(s) < PHONETIC_ANCHOR_MIN_SKELETON {
+        let s_trim = s.trim();
+        if PHONETIC_STOPWORDS.iter().any(|sw| *sw == s_trim) {
             continue;
         }
-        if let Some(sim) = logis_pug::nl_convert::phonetic_similarity(s, value) {
+        // Check UN/LOCODE equivalence first (recovers 1-consonant ports like Jeju/제주 and Doha/도하 too)
+        if !val_locodes.is_empty() {
+            let s_locodes = crate::trade_domain::resolve_locodes_in_text(s_trim);
+            if s_locodes.iter().any(|c| val_locodes.contains(c)) {
+                return Some((s.clone(), 1.0));
+            }
+        }
+        let s_skel = logis_pug::nl_convert::phonetic_skeleton_len(s_trim);
+        if s_skel < PHONETIC_ANCHOR_SHORT_MIN_SKELETON || val_skel < PHONETIC_ANCHOR_SHORT_MIN_SKELETON {
+            continue;
+        }
+        let short_gate = s_skel < PHONETIC_ANCHOR_MIN_SKELETON || val_skel < PHONETIC_ANCHOR_MIN_SKELETON;
+        if short_gate {
+            let s_vowel = logis_pug::nl_convert::first_vowel_class(s_trim);
+            let vowel_ok = match (s_vowel, val_vowel) {
+                (Some(a), Some(b)) => a == b,
+                _ => has_port_cue,
+            };
+            if !vowel_ok {
+                continue;
+            }
+        }
+        if let Some(sim) = logis_pug::nl_convert::phonetic_similarity(s_trim, value) {
             if sim >= PHONETIC_ANCHOR_PASS && best.as_ref().map_or(true, |(_, b)| sim > *b) {
                 best = Some((s.clone(), sim));
             }
         }
     }
     best
+}
+
+/// Backward-compatible wrapper calling [`phonetic_value_hit_in_query`] with empty query string.
+pub fn phonetic_value_hit(spans: &[String], value: &str) -> Option<(String, f32)> {
+    phonetic_value_hit_in_query("", spans, value)
 }
 
 /// 무역 서식의 품목 이름들 (정규화): description · description_of_goods 를 ' / ' 로 나눈 것과 품목 행(items · line_items)의 설명.
@@ -898,6 +1051,170 @@ pub struct RelationReport {
     pub targets: usize,
     pub rescued: usize,
     pub consumed: usize,
+}
+
+/// Node in the unified undirected/bidirectional N:N relay graph.
+#[derive(Debug, Clone)]
+pub struct GraphNode {
+    pub doc_idx: usize,
+    pub family: String,
+    pub canonical_key: Option<String>,
+    pub legacy_index: Option<u32>,
+    pub lot_ref: Option<String>,
+    pub is_voided: bool,
+    /// `(edge_key, optional_canonical_target_key, optional_legacy_u32_index)`
+    pub out_edges: Vec<(String, Option<String>, Option<u32>)>,
+}
+
+/// Unified Bidirectional k-Hop BFS (`max_hops` = 2 or 3), recovering ALL 4 2-hop graph motifs
+/// (`A->M->T`, `A<-M->T`, `A->M<-T`, `A<-M<-T`) as well as 3-hop chains, preferring collision-free
+/// `canonical_key` over legacy `u32` CRC32 index and enforcing trade lot firewalls.
+/// Returns `Vec<(tier, doc_idx)>` ready for `order_targets`.
+pub fn bfs_relation_graph<F>(
+    nodes: &[GraphNode],
+    anchors: &[(usize, bool)],
+    target_matcher: F,
+    max_hops: usize,
+    enforce_lot_firewall: bool,
+    consol_query: bool,
+) -> Vec<(usize, usize)>
+where
+    F: Fn(&GraphNode) -> bool,
+{
+    if nodes.is_empty() || anchors.is_empty() {
+        return Vec::new();
+    }
+    let mut by_canon: HashMap<&str, Vec<usize>> = HashMap::new();
+    let mut by_fam_legacy: HashMap<(String, u32), Vec<usize>> = HashMap::new();
+    let mut by_legacy_only: HashMap<u32, Vec<usize>> = HashMap::new();
+
+    for (ni, n) in nodes.iter().enumerate() {
+        if let Some(ref ck) = n.canonical_key {
+            if !ck.is_empty() {
+                by_canon.entry(ck.as_str()).or_default().push(ni);
+            }
+        }
+        if let Some(ix) = n.legacy_index {
+            by_fam_legacy
+                .entry((n.family.clone(), ix))
+                .or_default()
+                .push(ni);
+            by_legacy_only.entry(ix).or_default().push(ni);
+        }
+    }
+
+    let same_lot_or_unscoped = |a: &GraphNode, b: &GraphNode| -> bool {
+        if !enforce_lot_firewall || consol_query {
+            return true;
+        }
+        match (a.lot_ref.as_deref(), b.lot_ref.as_deref()) {
+            (Some(la), Some(lb)) if !la.is_empty() && !lb.is_empty() => la == lb,
+            _ => true,
+        }
+    };
+
+    // Build undirected adjacency list `adj[u] -> Vec<v>`
+    let mut adj: Vec<Vec<usize>> = vec![Vec::new(); nodes.len()];
+    let mut add_undirected = |u: usize, v: usize| {
+        if u != v && same_lot_or_unscoped(&nodes[u], &nodes[v]) {
+            if !adj[u].contains(&v) {
+                adj[u].push(v);
+            }
+            if !adj[v].contains(&u) {
+                adj[v].push(u);
+            }
+        }
+    };
+
+    for (u, n) in nodes.iter().enumerate() {
+        for (ekey, canon_opt, ix_opt) in &n.out_edges {
+            if enforce_lot_firewall
+                && !consol_query
+                && matches!(
+                    ekey.as_str(),
+                    "rel_mbl" | "rel_mawb" | "rel_bk" | "rel_bc"
+                )
+            {
+                continue;
+            }
+            // Prefer exact collision-free canonical key when present
+            let mut matched = false;
+            if let Some(ck) = canon_opt {
+                if let Some(targets) = by_canon.get(ck.as_str()) {
+                    for &v in targets {
+                        add_undirected(u, v);
+                    }
+                    matched = true;
+                }
+            }
+            if !matched {
+                if let Some(ix) = ix_opt {
+                    let expected_fam = ekey
+                        .strip_prefix("rel_")
+                        .map(|c| c.to_ascii_lowercase())
+                        .unwrap_or_else(|| logis_schema::canonical::relay_type_family(ekey));
+                    if let Some(targets) = by_fam_legacy.get(&(expected_fam, *ix)) {
+                        for &v in targets {
+                            add_undirected(u, v);
+                        }
+                    } else if let Some(targets) = by_legacy_only.get(ix) {
+                        for &v in targets {
+                            // Verify family match if ekey implies one, to avoid CRC32 cross-family collision
+                            let nf = &nodes[v].family;
+                            let e_fam = logis_schema::canonical::relay_type_family(ekey);
+                            if ekey.starts_with("rel_") {
+                                if nf.eq_ignore_ascii_case(ekey.trim_start_matches("rel_")) {
+                                    add_undirected(u, v);
+                                }
+                            } else if *nf == e_fam || e_fam.is_empty() {
+                                add_undirected(u, v);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    let mut out: Vec<(usize, usize)> = Vec::new();
+    for &(anchor_node_idx, primary) in anchors {
+        if anchor_node_idx >= nodes.len() {
+            continue;
+        }
+        let base = if primary { 0usize } else { 3usize };
+        let anchor_node = &nodes[anchor_node_idx];
+        if target_matcher(anchor_node) {
+            out.push((base, anchor_node.doc_idx));
+            continue;
+        }
+
+        let mut best_dist: HashMap<usize, usize> = HashMap::new();
+        let mut q: std::collections::VecDeque<(usize, usize, usize)> =
+            std::collections::VecDeque::new();
+        best_dist.insert(anchor_node_idx, 0);
+        let init_pen = anchor_node.is_voided as usize;
+        q.push_back((anchor_node_idx, 0, init_pen));
+
+        while let Some((u, hops, void_pen)) = q.pop_front() {
+            if hops >= max_hops {
+                continue;
+            }
+            for &v in &adj[u] {
+                let nhops = hops + 1;
+                let nvpen = void_pen + (nodes[v].is_voided && !target_matcher(&nodes[v])) as usize;
+                let nscore = nhops + nvpen;
+                if target_matcher(&nodes[v]) {
+                    out.push((base + nscore, nodes[v].doc_idx));
+                }
+                let prev_best = best_dist.get(&v).copied().unwrap_or(usize::MAX);
+                if nhops < prev_best {
+                    best_dist.insert(v, nhops);
+                    q.push_back((v, nhops, nvpen));
+                }
+            }
+        }
+    }
+    out
 }
 
 

@@ -602,3 +602,88 @@ pub fn retain_merged_claims(
     });
     dropped
 }
+
+/// Consensus verdict between traditional OCR (`PP-OCRv5`) and Visual Language Model (`VLM`) line reading.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LineVoteVerdict {
+    pub chosen_text: String,
+    pub winner: &'static str,
+    pub ocr_weight: f32,
+    pub vlm_weight: f32,
+    pub stamp_penalty_lifted: bool,
+}
+
+/// Resolves OCR vs VLM reading for a single line crop.
+/// On standard clean printed text (`!stamp_or_handwriting_overlap`), PP-OCRv5 holds `2.6 * ctc` and
+/// penalizes divergent VLM (`overlap < 0.25 && ctc >= 0.50` -> `×0.25`).
+/// When rubber stamps or handwritten strokes overlap the text (`stamp_or_handwriting_overlap == true`),
+/// the `×0.25` VLM penalty is lifted so VLM visual-context separation is never suppressed by garbled OCR!
+pub fn resolve_ocr_vlm_line_vote(
+    ocr_text: &str,
+    ocr_ctc_conf: f32,
+    vlm_text: &str,
+    stamp_or_handwriting_overlap: bool,
+) -> LineVoteVerdict {
+    let ocr_trim = ocr_text.trim();
+    let vlm_trim = vlm_text.trim();
+    if vlm_trim.is_empty() {
+        return LineVoteVerdict {
+            chosen_text: ocr_trim.to_string(),
+            winner: "ocr",
+            ocr_weight: 2.6 * ocr_ctc_conf.max(0.30),
+            vlm_weight: 0.0,
+            stamp_penalty_lifted: false,
+        };
+    }
+    if ocr_trim.is_empty() {
+        return LineVoteVerdict {
+            chosen_text: vlm_trim.to_string(),
+            winner: "vlm",
+            ocr_weight: 0.0,
+            vlm_weight: if stamp_or_handwriting_overlap { 2.8 } else { 1.0 },
+            stamp_penalty_lifted: stamp_or_handwriting_overlap,
+        };
+    }
+
+    let oa: Vec<char> = ocr_trim.to_ascii_lowercase().chars().filter(|c| c.is_alphanumeric()).collect();
+    let va: Vec<char> = vlm_trim.to_ascii_lowercase().chars().filter(|c| c.is_alphanumeric()).collect();
+    let matches = oa.iter().filter(|c| va.contains(c)).count();
+    let denom = oa.len().max(va.len()).max(1);
+    let overlap = matches as f32 / denom as f32;
+
+    if stamp_or_handwriting_overlap {
+        let ocr_weight = 0.8 * ocr_ctc_conf.clamp(0.0, 1.0);
+        let vlm_weight = 2.8f32;
+        return LineVoteVerdict {
+            chosen_text: vlm_trim.to_string(),
+            winner: "vlm",
+            ocr_weight,
+            vlm_weight,
+            stamp_penalty_lifted: true,
+        };
+    }
+
+    let ocr_weight = 2.6 * ocr_ctc_conf.max(0.30);
+    let vlm_weight = if ocr_ctc_conf >= 0.50 && overlap < 0.25 {
+        0.25
+    } else {
+        1.0
+    };
+    if ocr_weight >= vlm_weight {
+        LineVoteVerdict {
+            chosen_text: ocr_trim.to_string(),
+            winner: "ocr",
+            ocr_weight,
+            vlm_weight,
+            stamp_penalty_lifted: false,
+        }
+    } else {
+        LineVoteVerdict {
+            chosen_text: vlm_trim.to_string(),
+            winner: "vlm",
+            ocr_weight,
+            vlm_weight,
+            stamp_penalty_lifted: false,
+        }
+    }
+}

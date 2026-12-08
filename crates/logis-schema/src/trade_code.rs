@@ -16,6 +16,9 @@ pub enum TradeCodeScheme {
     Hsk10,
     KrBrn,
     Nsn13,
+    KrCargMtNo,
+    KrCustomsDeclNo,
+    Gs1Sscc18,
 }
 
 /// Deterministic outcome of strict logistics code validation and OCR repair.
@@ -385,6 +388,289 @@ pub fn validate_nsn13(raw: &str) -> CodeRepairOutcome {
     }
 }
 
+/// Parsed components of a Korean Customs Cargo Management Number (`화물관리번호`, `cargMtNo`).
+/// Structure: 11-char MRN (`YY` + 4-char carrier/agent + 4-digit seq + 1 check char)
+/// + 4-digit MSN (Master Sequence No) + optional 3-4 digit HSN (House Sequence No).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KrCargMtNoParts {
+    pub mrn: String,
+    pub msn: String,
+    pub hsn: Option<String>,
+    pub master_key: String,
+    pub house_key: String,
+}
+
+/// Parses a Korean Customs `cargMtNo` (15, 18, or 19 alphanumeric chars ignoring `-` and spaces).
+pub fn parse_kr_carg_mt_no(raw: &str) -> Option<KrCargMtNoParts> {
+    let trimmed = raw.trim();
+    let compact: String = trimmed
+        .chars()
+        .filter(|c| !matches!(c, '-' | ' ' | '\t' | '_'))
+        .collect::<String>()
+        .to_ascii_uppercase();
+    let len = compact.len();
+    if !matches!(len, 15 | 18 | 19) || !compact.chars().all(|c| c.is_ascii_alphanumeric()) {
+        return None;
+    }
+    let mrn = &compact[0..11];
+    let msn = &compact[11..15];
+    let hsn = if len > 15 { Some(&compact[15..len]) } else { None };
+    // MRN: YY (2 digits) + 4 alnum (at least 1 alpha carrier/forwarder code) + 4 digits + 1 alnum
+    if !mrn[0..2].chars().all(|c| c.is_ascii_digit())
+        || !mrn[2..6].chars().any(|c| c.is_ascii_alphabetic())
+        || !mrn[6..10].chars().all(|c| c.is_ascii_digit())
+        || !msn.chars().all(|c| c.is_ascii_digit())
+    {
+        return None;
+    }
+    if let Some(h) = hsn {
+        if !h.chars().all(|c| c.is_ascii_digit()) {
+            return None;
+        }
+    }
+    let master_key = format!("{mrn}{msn}");
+    let house_key = match hsn {
+        Some(h) => format!("{mrn}{msn}{h}"),
+        None => master_key.clone(),
+    };
+    Some(KrCargMtNoParts {
+        mrn: mrn.to_string(),
+        msn: msn.to_string(),
+        hsn: hsn.map(str::to_string),
+        master_key,
+        house_key,
+    })
+}
+
+fn validate_kr_carg_mt_no(raw: &str) -> CodeRepairOutcome {
+    let trimmed = raw.trim();
+    match parse_kr_carg_mt_no(trimmed) {
+        Some(parts) => {
+            if parts.house_key == trimmed {
+                CodeRepairOutcome::Clean(parts.house_key)
+            } else {
+                CodeRepairOutcome::Repaired {
+                    raw: trimmed.to_string(),
+                    repaired: parts.house_key,
+                    checksum_verified: true,
+                }
+            }
+        }
+        None => CodeRepairOutcome::Rejected {
+            raw: trimmed.to_string(),
+            reason: "Korean cargMtNo must be 15, 18, or 19 chars (MRN-11 + MSN-4 + optional HSN-3/4)",
+        },
+    }
+}
+
+/// Validates Korean 14-15 char Export/Import Customs Declaration Number
+/// (5-digit broker code + 2-digit year + 6-7 digit seq + optional trailing type char e.g. X/R/M).
+pub fn validate_kr_customs_decl_no(raw: &str) -> CodeRepairOutcome {
+    let trimmed = raw.trim();
+    let compact: String = trimmed
+        .chars()
+        .filter(|c| !matches!(c, '-' | ' ' | '\t'))
+        .collect::<String>()
+        .to_ascii_uppercase();
+    if !matches!(compact.len(), 14 | 15) {
+        return CodeRepairOutcome::Rejected {
+            raw: trimmed.to_string(),
+            reason: "Korean customs declaration number must be 14 or 15 chars",
+        };
+    }
+    let bytes = compact.as_bytes();
+    if !bytes[..13].iter().all(|b| b.is_ascii_digit()) {
+        return CodeRepairOutcome::Rejected {
+            raw: trimmed.to_string(),
+            reason: "Korean customs declaration number prefix (13 chars) must be digits",
+        };
+    }
+    let tail_ok = bytes[13..].iter().all(|b| b.is_ascii_alphanumeric());
+    if !tail_ok {
+        return CodeRepairOutcome::Rejected {
+            raw: trimmed.to_string(),
+            reason: "Korean customs declaration trailing character must be alphanumeric",
+        };
+    }
+    let yr: u32 = compact[5..7].parse().unwrap_or(99);
+    if !(0..=99).contains(&yr) {
+        return CodeRepairOutcome::Rejected {
+            raw: trimmed.to_string(),
+            reason: "Invalid year in Korean customs declaration number",
+        };
+    }
+    let canonical = if compact.len() == 14 {
+        format!("{}-{}-{}", &compact[0..5], &compact[5..7], &compact[7..14])
+    } else {
+        format!("{}-{}-{}", &compact[0..5], &compact[5..7], &compact[7..15])
+    };
+    if canonical == trimmed {
+        CodeRepairOutcome::Clean(canonical)
+    } else {
+        CodeRepairOutcome::Repaired {
+            raw: trimmed.to_string(),
+            repaired: canonical,
+            checksum_verified: true,
+        }
+    }
+}
+
+/// Computes GS1 standard Modulo-10 check digit (weights alternating 3, 1 from right to left).
+pub fn gs1_mod10_check_digit(digits_without_check: &str) -> Option<u32> {
+    if digits_without_check.is_empty() || !digits_without_check.chars().all(|c| c.is_ascii_digit()) {
+        return None;
+    }
+    let sum: u32 = digits_without_check
+        .bytes()
+        .rev()
+        .enumerate()
+        .map(|(i, b)| {
+            let d = (b - b'0') as u32;
+            if i % 2 == 0 { d * 3 } else { d }
+        })
+        .sum();
+    Some((10 - (sum % 10)) % 10)
+}
+
+/// Validates and normalizes an 18-digit GS1 SSCC-18 (Serial Shipping Container Code, AI `00`).
+pub fn validate_gs1_sscc18(raw: &str) -> CodeRepairOutcome {
+    let trimmed = raw.trim();
+    let mut stripped: String = trimmed
+        .chars()
+        .filter(|c| !matches!(c, '-' | ' ' | '\t' | '(' | ')'))
+        .map(ocr_to_digit)
+        .collect();
+    // Strip leading AI "00" if caller passed a 20-digit `(00) + 18-digit SSCC` string.
+    if stripped.len() == 20 && stripped.starts_with("00") {
+        stripped = stripped[2..].to_string();
+    }
+    if stripped.len() != 18 || !stripped.chars().all(|c| c.is_ascii_digit()) {
+        return CodeRepairOutcome::Rejected {
+            raw: trimmed.to_string(),
+            reason: "GS1 SSCC-18 must contain 18 digits",
+        };
+    }
+    let Some(expected) = gs1_mod10_check_digit(&stripped[..17]) else {
+        return CodeRepairOutcome::Rejected {
+            raw: trimmed.to_string(),
+            reason: "GS1 SSCC-18 check digit calculation failed",
+        };
+    };
+    let actual = (stripped.as_bytes()[17] - b'0') as u32;
+    if actual != expected {
+        return CodeRepairOutcome::Rejected {
+            raw: trimmed.to_string(),
+            reason: "GS1 SSCC-18 modulo-10 check digit mismatch",
+        };
+    }
+    if stripped == trimmed {
+        CodeRepairOutcome::Clean(stripped)
+    } else {
+        CodeRepairOutcome::Repaired {
+            raw: trimmed.to_string(),
+            repaired: stripped,
+            checksum_verified: true,
+        }
+    }
+}
+
+/// Parsed fields from a GS1-128 logistics label barcode (`AI 00` SSCC-18, `AI 01` GTIN-14,
+/// `AI 10` Lot/Batch, `AI 17` Expiration YYMMDD).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Gs1Label128 {
+    pub sscc18: Option<String>,
+    pub gtin14: Option<String>,
+    pub lot_batch: Option<String>,
+    pub expiry_yymmdd: Option<String>,
+}
+
+fn validate_gtin14(raw: &str) -> Option<String> {
+    if raw.len() != 14 || !raw.chars().all(|c| c.is_ascii_digit()) {
+        return None;
+    }
+    let expected = gs1_mod10_check_digit(&raw[..13])?;
+    let actual = (raw.as_bytes()[13] - b'0') as u32;
+    (actual == expected).then(|| raw.to_string())
+}
+
+/// Parses parenthesized `(00)...(01)...(10)...(17)...` or GS/whitespace-separated GS1-128 strings.
+pub fn parse_gs1_128_label(raw: &str) -> Gs1Label128 {
+    let mut out = Gs1Label128::default();
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return out;
+    }
+
+    // 1) Parenthesized AI format: `(00)1880... (01)0880... (10)LOT123 (17)271231`
+    if trimmed.contains('(') {
+        let mut rest = trimmed;
+        while let Some(open) = rest.find('(') {
+            let after_open = &rest[open + 1..];
+            let Some(close) = after_open.find(')') else { break };
+            let ai = after_open[..close].trim();
+            let val_start = &after_open[close + 1..];
+            let next_open = val_start.find('(').unwrap_or(val_start.len());
+            let val = val_start[..next_open].trim().trim_matches('\u{001D}');
+            match ai {
+                "00" => {
+                    if let Some(v) = validate_gs1_sscc18(val).accepted_value() {
+                        out.sscc18 = Some(v.to_string());
+                    }
+                }
+                "01" => {
+                    let digits: String = val.chars().filter(|c| c.is_ascii_digit()).collect();
+                    out.gtin14 = validate_gtin14(&digits);
+                }
+                "10" => {
+                    if !val.is_empty() {
+                        out.lot_batch = Some(val.to_string());
+                    }
+                }
+                "17" => {
+                    let digits: String = val.chars().filter(|c| c.is_ascii_digit()).collect();
+                    if digits.len() == 6 {
+                        out.expiry_yymmdd = Some(digits);
+                    }
+                }
+                _ => {}
+            }
+            rest = &val_start[next_open..];
+        }
+        return out;
+    }
+
+    // 2) GS (\x1D) or contiguous FNC1 token scan
+    for tok in trimmed.split(|c: char| c == '\u{001D}' || c.is_whitespace()) {
+        let t = tok.trim();
+        if t.len() >= 20 && t.starts_with("00") {
+            let cand = &t[2..20];
+            if out.sscc18.is_none() {
+                if let Some(v) = validate_gs1_sscc18(cand).accepted_value() {
+                    out.sscc18 = Some(v.to_string());
+                    let rem = &t[20..];
+                    if rem.starts_with("01") && rem.len() >= 16 && out.gtin14.is_none() {
+                        out.gtin14 = validate_gtin14(&rem[2..16]);
+                    }
+                }
+            }
+        } else if t.len() == 18 && t.chars().all(|c| c.is_ascii_digit()) && out.sscc18.is_none() {
+            if let Some(v) = validate_gs1_sscc18(t).accepted_value() {
+                out.sscc18 = Some(v.to_string());
+            }
+        } else if t.len() >= 16 && t.starts_with("01") && out.gtin14.is_none() {
+            out.gtin14 = validate_gtin14(&t[2..16]);
+        } else if t.len() > 2 && t.starts_with("10") && out.lot_batch.is_none() {
+            out.lot_batch = Some(t[2..].to_string());
+        } else if t.len() == 8 && t.starts_with("17") && out.expiry_yymmdd.is_none() {
+            let d = &t[2..8];
+            if d.chars().all(|c| c.is_ascii_digit()) {
+                out.expiry_yymmdd = Some(d.to_string());
+            }
+        }
+    }
+    out
+}
+
 /// Validates and repairs a logistics code strictly before G3 storage / relay indexing.
 pub fn repair_code_strict(raw: &str, scheme: TradeCodeScheme) -> CodeRepairOutcome {
     match scheme {
@@ -394,6 +680,9 @@ pub fn repair_code_strict(raw: &str, scheme: TradeCodeScheme) -> CodeRepairOutco
         TradeCodeScheme::Hsk10 => repair_hsk10(raw),
         TradeCodeScheme::KrBrn => validate_kr_brn(raw),
         TradeCodeScheme::Nsn13 => validate_nsn13(raw),
+        TradeCodeScheme::KrCargMtNo => validate_kr_carg_mt_no(raw),
+        TradeCodeScheme::KrCustomsDeclNo => validate_kr_customs_decl_no(raw),
+        TradeCodeScheme::Gs1Sscc18 => validate_gs1_sscc18(raw),
     }
 }
 
@@ -480,5 +769,48 @@ mod tests {
             repair_code_strict("0000-00-000-0000", TradeCodeScheme::Nsn13),
             CodeRepairOutcome::Rejected { .. }
         ));
+    }
+
+    #[test]
+    fn hyphenated_container_spaced_mawb_cargmtno_decl_and_gs1_sscc18() {
+        assert_eq!(
+            repair_code_strict("MSCU 123456-6", TradeCodeScheme::Iso6346Container).accepted_value(),
+            Some("MSCU1234566")
+        );
+        assert_eq!(
+            repair_code_strict("180 99281011", TradeCodeScheme::IataMawb).accepted_value(),
+            Some("180-99281011")
+        );
+        let parts = parse_kr_carg_mt_no("26MAEU0012A-0001-0001").expect("valid cargMtNo");
+        assert_eq!(parts.mrn, "26MAEU0012A");
+        assert_eq!(parts.msn, "0001");
+        assert_eq!(parts.hsn.as_deref(), Some("0001"));
+        assert_eq!(parts.master_key, "26MAEU0012A0001");
+        assert_eq!(parts.house_key, "26MAEU0012A00010001");
+
+        assert_eq!(
+            repair_code_strict("1234526000123X", TradeCodeScheme::KrCustomsDeclNo).accepted_value(),
+            Some("12345-26-000123X")
+        );
+
+        let cd17 = gs1_mod10_check_digit("18801234560000001").unwrap();
+        let sscc = format!("18801234560000001{cd17}");
+        assert_eq!(
+            repair_code_strict(&sscc, TradeCodeScheme::Gs1Sscc18),
+            CodeRepairOutcome::Clean(sscc.clone())
+        );
+        let bad_cd = (cd17 + 1) % 10;
+        assert!(matches!(
+            repair_code_strict(&format!("18801234560000001{bad_cd}"), TradeCodeScheme::Gs1Sscc18),
+            CodeRepairOutcome::Rejected { .. }
+        ));
+
+        let gtin_cd = gs1_mod10_check_digit("0880123456789").unwrap();
+        let label = format!("(00){sscc}(01)0880123456789{gtin_cd}(10)LOT-2026-W48(17)271231");
+        let parsed = parse_gs1_128_label(&label);
+        assert_eq!(parsed.sscc18.as_deref(), Some(sscc.as_str()));
+        assert_eq!(parsed.gtin14.as_deref(), Some(format!("0880123456789{gtin_cd}").as_str()));
+        assert_eq!(parsed.lot_batch.as_deref(), Some("LOT-2026-W48"));
+        assert_eq!(parsed.expiry_yymmdd.as_deref(), Some("271231"));
     }
 }

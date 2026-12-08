@@ -135,7 +135,7 @@ describe("pullTradingData", () => {
     expect(callsOf(invokeMock, "upsert_items")).toHaveLength(0);
   });
 
-  it.fails("BUG-TR-1 trading.ts:83-85 a row whose data is a JSON primitive ('42') throws and aborts the whole pull (cursor never advances)", async () => {
+  it("BUG-TR-1 (fixed) trading.ts:83-85 a row whose data is a JSON primitive ('42') no longer aborts the pull and advances the cursor", async () => {
     serve({ pull: () => ({ results: [{ id: "p", type: "BL", data: "42" }, { id: "ok", type: "BL", data: '{"text":"fine"}' }], cursor: 7 }) });
     await pullTradingData();
     expect(env.kv.get("trading_sync_cursor")).toBe("7");

@@ -1,21 +1,25 @@
 {
   "Qwen3-0.6B": {
+    "policy": "Retire",
+    "reason": "foreign_151936_vocab_replaced_by_qwen35_0_8b"
+  },
+  "Qwen3.5-0.8B": {
     "policy": "StaticPlusRuntime",
-    "static_k": 65536,
-    "runtime_k_default": 10240,
-    "runtime_k_ko": 12288,
-    "runtime_k_cjk": 12288,
+    "static_k": 248320,
+    "runtime_k_default": 16384,
+    "runtime_k_ko": 16384,
+    "runtime_k_cjk": 16384,
     "runtime_k_all": 24576,
     "artifact_tier": "E3",
     "runtime_tier": "E2"
   },
   "Qwen3.5-2B": {
     "policy": "StaticPlusRuntime",
-    "static_k": 65536,
-    "runtime_k_default": 10240,
-    "runtime_k_ko": 12288,
-    "runtime_k_cjk": 12288,
-    "runtime_k_all": 24576,
+    "static_k": 248320,
+    "runtime_k_default": 32768,
+    "runtime_k_ko": 32768,
+    "runtime_k_cjk": 45056,
+    "runtime_k_all": 49152,
     "artifact_tier": "E3",
     "runtime_tier": "E2"
   },
@@ -26,6 +30,16 @@
     "runtime_k_ko": 12288,
     "runtime_k_cjk": 12288,
     "runtime_k_all": 24576,
+    "artifact_tier": "E3",
+    "runtime_tier": "E2"
+  },
+  "Qwen4-Exp": {
+    "policy": "StaticPlusRuntime",
+    "static_k": 248320,
+    "runtime_k_default": 32768,
+    "runtime_k_ko": 32768,
+    "runtime_k_cjk": 45056,
+    "runtime_k_all": 49152,
     "artifact_tier": "E3",
     "runtime_tier": "E2"
   },

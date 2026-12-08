@@ -60,6 +60,44 @@ pub fn get_local_network_prefix() -> String {
     }
 }
 
+/// Returns `true` strictly for RFC1918 private LAN, link-local, ULA, or loopback addresses (Rule 5).
+pub fn is_private_lan_or_loopback_ip(ip: std::net::IpAddr) -> bool {
+    match ip {
+        std::net::IpAddr::V4(v4) => v4.is_loopback() || v4.is_private() || v4.is_link_local(),
+        std::net::IpAddr::V6(v6) => {
+            if let Some(mapped) = v6.to_ipv4_mapped() {
+                mapped.is_loopback() || mapped.is_private() || mapped.is_link_local()
+            } else {
+                v6.is_loopback()
+                    || (v6.segments()[0] & 0xfe00) == 0xfc00
+                    || (v6.segments()[0] & 0xffc0) == 0xfe80
+            }
+        }
+    }
+}
+
+/// Rejects invalid or public WAN signaling peer IPs so WebRTC signaling stays strictly within local LAN (Rule 5).
+pub fn ensure_local_lan_ip(raw_ip: &str) -> Result<std::net::IpAddr, String> {
+    let trimmed = raw_ip.trim();
+    let ip: std::net::IpAddr = trimmed
+        .parse()
+        .map_err(|_| format!("invalid signaling peer IP: '{trimmed}'"))?;
+    if !is_private_lan_or_loopback_ip(ip) {
+        return Err(format!("rejected non-RFC1918 / WAN signaling peer IP: {ip}"));
+    }
+    Ok(ip)
+}
+
+pub fn resolve_signal_bind_ip() -> std::net::IpAddr {
+    let probed = get_my_full_ip();
+    probed
+        .trim()
+        .parse::<std::net::IpAddr>()
+        .ok()
+        .filter(|&ip| is_private_lan_or_loopback_ip(ip))
+        .unwrap_or(std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST))
+}
+
 // TCP 시그널링 리스너 (Answer 회신 대기 기능 포함)
 pub fn start_signal_listener(app_handle: crate::sink::Sink, seed: u64) {
     // 🌟 [CRITICAL FIX] 명령이 들어올 때마다 시드(Seed) 번호만 최신화합니다.
@@ -72,18 +110,23 @@ pub fn start_signal_listener(app_handle: crate::sink::Sink, seed: u64) {
     }
 
     tokio::spawn(async move {
-        let listener = match TcpListener::bind("0.0.0.0:9999").await {
+        let bind_addr = std::net::SocketAddr::new(resolve_signal_bind_ip(), 9999);
+        let listener = match TcpListener::bind(bind_addr).await {
             Ok(l) => l,
             Err(e) => {
-                eprintln!("[SIGNAL] Failed to bind 9999: {}", e);
+                eprintln!("[SIGNAL] Failed to bind {}: {}", bind_addr, e);
                 LISTENER_STARTED.store(false, Ordering::SeqCst);
                 return;
             }
         };
-        println!("[SIGNAL] Listening on 9999 for seed: {}", seed);
+        println!("[SIGNAL] Listening on {} for seed: {}", bind_addr, seed);
 
         loop {
             if let Ok((mut socket, addr)) = listener.accept().await {
+                if !is_private_lan_or_loopback_ip(addr.ip()) {
+                    eprintln!("[SIGNAL] Rejected non-LAN peer connection from {}", addr.ip());
+                    continue;
+                }
                 let app_handle_clone = app_handle.clone();
                 let ip_str = addr.ip().to_string();
                 
@@ -132,7 +175,8 @@ pub fn start_signal_listener(app_handle: crate::sink::Sink, seed: u64) {
 }
 
 pub async fn send_signal_offer(target_ip: String, seed: u64, sdp: String) -> Result<String, String> {
-    let mut stream = TcpStream::connect(format!("{}:9999", target_ip)).await.map_err(|e| e.to_string())?;
+    let safe_ip = ensure_local_lan_ip(&target_ip)?;
+    let mut stream = TcpStream::connect(std::net::SocketAddr::new(safe_ip, 9999)).await.map_err(|e| e.to_string())?;
     let msg = SignalMessage { seed, sdp };
     let json = serde_json::to_vec(&msg).map_err(|e| e.to_string())?;
     stream.write_all(&json).await.map_err(|e| e.to_string())?;
@@ -146,11 +190,36 @@ pub async fn send_signal_offer(target_ip: String, seed: u64, sdp: String) -> Res
 }
 
 pub async fn submit_signal_answer(target_ip: String, sdp: String) -> Result<(), String> {
+    let safe_ip = ensure_local_lan_ip(&target_ip)?.to_string();
     let map = PENDING_ANSWERS.lock().await;
-    if let Some(tx) = map.get(&target_ip) {
+    if let Some(tx) = map.get(&safe_ip) {
         let _ = tx.send(sdp).await;
         Ok(())
     } else {
-        Err(format!("No pending session for IP: {}", target_ip))
+        Err(format!("No pending session for IP: {}", safe_ip))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn signaling_guard_permits_rfc1918_and_loopback_and_blocks_public_wan() {
+        assert!(ensure_local_lan_ip("127.0.0.1").is_ok());
+        assert!(ensure_local_lan_ip("::1").is_ok());
+        assert!(ensure_local_lan_ip("192.168.1.42").is_ok());
+        assert!(ensure_local_lan_ip("10.0.4.18").is_ok());
+        assert!(ensure_local_lan_ip("172.16.0.5").is_ok());
+        assert!(ensure_local_lan_ip("fc00::1").is_ok());
+
+        assert!(ensure_local_lan_ip("0.0.0.0").is_err());
+        assert!(ensure_local_lan_ip("8.8.8.8").is_err());
+        assert!(ensure_local_lan_ip("1.1.1.1").is_err());
+        assert!(ensure_local_lan_ip("203.0.113.5").is_err());
+        assert!(ensure_local_lan_ip("172.32.0.1").is_err());
+
+        let bind_ip = resolve_signal_bind_ip();
+        assert!(is_private_lan_or_loopback_ip(bind_ip));
     }
 }

@@ -441,6 +441,42 @@ pub async fn probe_trade_document(
     //   bank_neutral_key_scores 를 두 번 호출하지만 그것은 순수 산술입니다.
     let weighted = resolve_title_values_weighted(model, light_pug, 0.30, emit_term, true).await;
     if weighted.is_empty() {
+        if strong_structure {
+            let inferred_code = markers
+                .iter()
+                .find_map(|m| m.strip_prefix("doccode:").map(|s| s.to_string()))
+                .unwrap_or_else(|| {
+                    if markers.iter().any(|m| m == "bl_label" || m.starts_with("container:")) {
+                        "BL".to_string()
+                    } else if markers.iter().any(|m| m.starts_with("awb:")) {
+                        "AWB".to_string()
+                    } else if markers.iter().any(|m| m.starts_with("carg_mt_no:") || m.starts_with("customs_decl:")) {
+                        "ID".to_string()
+                    } else {
+                        "PL".to_string()
+                    }
+                });
+            let title = crate::logic::trade_title_pairs()
+                .iter()
+                .find(|(c, _)| *c == inferred_code)
+                .map(|(_, t)| t.to_string())
+                .unwrap_or_else(|| inferred_code.clone());
+            emit_term(&format!(
+                "  🧲 [STRUCTURE OVERRIDE] 표제 축이 비었으나 강한 무역 구조 증거({:?})로 '{}' ({}) 로 리라우트합니다.",
+                markers, inferred_code, title
+            ));
+            return Some(TradeRerouteVerdict {
+                code: inferred_code,
+                title,
+                score: 0.72,
+                rival: "commerce".to_string(),
+                rival_score: 0.0,
+                evidence_value: markers.join(","),
+                title_cos: 0.0,
+                chrome_cos: 0.0,
+                markers,
+            });
+        }
         emit_term("  ⚪ [MODE PROBE] 자기 종류를 선언하는 표제가 없습니다. 커머스 판정을 유지합니다.");
         return None;
     }
@@ -806,65 +842,193 @@ pub async fn probe_trade_document(
     })
 }
 
-fn trade_structural_evidence(pug: &str) -> (bool, Vec<String>) {
-    // 전각 숫자·전각 영문(ＣＩ－４３７２６, ９３７６３)은 CJK 서식에서 흔합니다.
-    // 아래 정규식은 전부 ASCII 클래스(\d, [A-Z])라 정규화하지 않으면 컨테이너번호·
-    // AWB·HS·서식코드 증거가 통째로 0건이 되고, STRUCTURE OVERRIDE 와 THIN MARGIN
-    // 게이트가 근거를 잃어 비영어 서식이 커머스로 남습니다.
+pub fn trade_structural_evidence(pug: &str) -> (bool, Vec<String>) {
+    fn window_around(s: &str, start: usize, end: usize, pad_chars: usize) -> String {
+        let before: String = s[..start]
+            .chars()
+            .rev()
+            .take(pad_chars)
+            .collect::<Vec<_>>()
+            .into_iter()
+            .rev()
+            .collect();
+        let after: String = s[end..].chars().take(pad_chars).collect();
+        format!("{}{}{}", before, &s[start..end], after)
+    }
+
+    // 전각 숫자·전각 영문(ＣＩ－４３７２６, ９３７６３)을 ASCII 대문자로 정규화한 뒤 날짜를 먼저 마스킹합니다.
     let upper = crate::utils::ai_utils::normalize_digits_ascii(pug).to_uppercase();
+    let date_re = regex::Regex::new(
+        r"\b(?:(?:19|20)\d{2}[./-](?:0?[1-9]|1[0-2])[./-](?:0?[1-9]|[12]\d|3[01])|(?:0?[1-9]|[12]\d|3[01])[./-](?:0?[1-9]|1[0-2])[./-](?:19|20)\d{2})\b",
+    )
+    .ok();
+    let masked = if let Some(re) = date_re {
+        re.replace_all(&upper, " ").into_owned()
+    } else {
+        upper
+    };
+
     let mut found: Vec<String> = Vec::new();
-    if let Ok(re) = regex::Regex::new(r"\b[A-Z]{4}\s?\d{7}\b") {
-        if let Some(m) = re.find(&upper) {
-            found.push(format!("container:{}", m.as_str().trim()));
-        }
-    }
-    if let Ok(re) = regex::Regex::new(r"\b\d{3}-\d{8}\b") {
-        if let Some(m) = re.find(&upper) {
-            found.push(format!("awb:{}", m.as_str()));
-        }
-    }
-    if let Ok(re) = regex::Regex::new(r"\b(\d{4})([.\-])(\d{2})[.\-](\d{2,4})\b") {
-        for cap in re.captures_iter(&upper) {
-            let sep = cap.get(2).map(|m| m.as_str()).unwrap_or("-");
-            let g2: u32 = cap.get(3).and_then(|m| m.as_str().parse().ok()).unwrap_or(99);
-            let g3: u32 = cap.get(4).and_then(|m| m.as_str().parse().ok()).unwrap_or(99);
-            let looks_like_date = sep == "-" && (1..=12).contains(&g2) && (1..=31).contains(&g3);
-            if looks_like_date { continue; }
-            found.push(format!("hs:{}", cap.get(0).map(|m| m.as_str()).unwrap_or("")));
-            break;
-        }
-    }
-    const INCOTERMS: [&str; 11] = [
-        "EXW", "FCA", "FAS", "FOB", "CFR", "CIF", "CPT", "CIP", "DAP", "DPU", "DDP",
-    ];
-    'inco: for t in INCOTERMS.iter() {
-        for tok in upper.split(|c: char| !c.is_ascii_alphanumeric()) {
-            if tok == *t {
-                found.push(format!("incoterms:{}", t));
-                break 'inco;
+
+    // 1) ISO 6346 컨테이너 (검증 숫자 통과 필수 — 'ITEM 1029384' 오탐 차단)
+    if let Ok(re) = regex::Regex::new(r"\b([A-Z]{4})[\s\-]?(\d{6})[\s\-]?(\d)\b") {
+        for cap in re.captures_iter(&masked) {
+            let full = cap.get(0).map(|m| m.as_str()).unwrap_or("");
+            let canon = format!("{}{}{}", &cap[1], &cap[2], &cap[3]);
+            if logis_schema::trade_code::repair_code_strict(
+                &canon,
+                logis_schema::trade_code::TradeCodeScheme::Iso6346Container,
+            )
+            .accepted_value()
+            .is_some()
+            {
+                found.push(format!("container:{}", full.trim()));
+                break;
             }
         }
     }
+
+    // 2) IATA MAWB (은행/환불 계좌 네거티브 ±16자 + Mod-7 체크디지트 — '신한 110-12345678' 오탐 차단)
+    if let Ok(re) = regex::Regex::new(r"\b(\d{3})[\s\-](\d{8})\b") {
+        const BANK_NEG: &[&str] = &[
+            "신한", "국민", "우리", "하나", "농협", "기업", "카카오", "토스", "계좌", "환불", "입금", "BANK",
+            "ACCOUNT", "IBAN", "REFUND",
+        ];
+        for m in re.find_iter(&masked) {
+            let win = window_around(&masked, m.start(), m.end(), 16);
+            if BANK_NEG.iter().any(|w| win.contains(w)) {
+                continue;
+            }
+            if logis_schema::trade_code::repair_code_strict(
+                m.as_str(),
+                logis_schema::trade_code::TradeCodeScheme::IataMawb,
+            )
+            .accepted_value()
+            .is_some()
+            {
+                found.push(format!("awb:{}", m.as_str().trim()));
+                break;
+            }
+        }
+    }
+
+    // 3) HS Code 6 / 8 / 10자리 (날짜/전화/계좌 네거티브 필터)
+    let mut hs_pushed = false;
+    if let Ok(re) = regex::Regex::new(r"\b(\d{4})[.\-](\d{2})(?:[.\-]?(\d{2,4}))?\b") {
+        for cap in re.captures_iter(&masked) {
+            let m = cap.get(0).unwrap();
+            let sep = cap.get(0).map(|s| s.as_str()).unwrap_or("");
+            let chap: u32 = cap[1][..2].parse().unwrap_or(0);
+            if !(1..=97).contains(&chap) {
+                continue;
+            }
+            let g2: u32 = cap[2].parse().unwrap_or(99);
+            let g3: Option<u32> = cap.get(3).and_then(|x| x.as_str().parse().ok());
+            if sep.contains('-') && (1..=12).contains(&g2) && g3.map_or(false, |d| (1..=31).contains(&d)) {
+                continue;
+            }
+            let win = window_around(&masked, m.start(), m.end(), 12);
+            if ["TEL", "FAX", "PHONE", "전화", "연락"].iter().any(|w| win.contains(w)) {
+                continue;
+            }
+            found.push(format!("hs:{}", m.as_str()));
+            hs_pushed = true;
+            break;
+        }
+    }
+    if !hs_pushed {
+        if let Ok(re) = regex::Regex::new(r"\b(\d{8}|\d{10})\b") {
+            const NOT_HS: &[&str] = &[
+                "BANK", "ACCOUNT", "계좌", "환불", "TEL", "FAX", "PHONE", "전화", "주문", "송장", "TRACKING",
+            ];
+            for m in re.find_iter(&masked) {
+                let s = m.as_str();
+                if s.starts_with("010") || s.starts_with("050") || s.starts_with("19") || s.starts_with("20") {
+                    continue;
+                }
+                let chap: u32 = s[..2].parse().unwrap_or(0);
+                if !(1..=97).contains(&chap) {
+                    continue;
+                }
+                let win = window_around(&masked, m.start(), m.end(), 16);
+                if NOT_HS.iter().any(|w| win.contains(w)) {
+                    continue;
+                }
+                if s.len() == 10 || win.contains("HS") || win.contains("세번") {
+                    found.push(format!("hs:{}", s));
+                    break;
+                }
+            }
+        }
+    }
+
+    // 4) 관세청 화물관리번호 (cargMtNo) & 수출입신고번호
+    if let Ok(re) = regex::Regex::new(r"\b([A-Z0-9]{15,19})\b") {
+        for m in re.find_iter(&masked) {
+            if logis_schema::trade_code::parse_kr_carg_mt_no(m.as_str()).is_some() {
+                found.push(format!("carg_mt_no:{}", m.as_str()));
+                break;
+            }
+        }
+    }
+    if let Ok(re) = regex::Regex::new(r"\b(\d{5}[-\s]?\d{2}[-\s]?\d{6,8}[A-Z]?)\b") {
+        for m in re.find_iter(&masked) {
+            if logis_schema::trade_code::validate_kr_customs_decl_no(m.as_str()).accepted_value().is_some() {
+                found.push(format!("customs_decl:{}", m.as_str().trim()));
+                break;
+            }
+        }
+    }
+
+    // 5) Incoterms 2020 (±24자 소비자 오디오 기기 네거티브 — 'DAP 플레이어' 오탐 차단)
+    const INCOTERMS: [&str; 11] = [
+        "EXW", "FCA", "FAS", "FOB", "CFR", "CIF", "CPT", "CIP", "DAP", "DPU", "DDP",
+    ];
+    const AUDIO_NEG: &[&str] = &[
+        "플레이어", "PLAYER", "AUDIO", "MP3", "HI-RES", "HIRES", "FLAC", "DAC", "AMP", "오디오",
+        "이어폰", "헤드폰", "HEADPHONE", "EARPHONE", "WALKMAN", "워크맨", "스피커", "SPEAKER",
+    ];
+    if let Ok(re) = regex::Regex::new(r"\b(EXW|FCA|FAS|FOB|CFR|CIF|CPT|CIP|DAP|DPU|DDP)\b") {
+        for m in re.find_iter(&masked) {
+            let tok = m.as_str();
+            if !INCOTERMS.contains(&tok) {
+                continue;
+            }
+            let win = window_around(&masked, m.start(), m.end(), 24);
+            if AUDIO_NEG.iter().any(|w| win.contains(w)) {
+                continue;
+            }
+            found.push(format!("incoterms:{}", tok));
+            break;
+        }
+    }
+
+    // 6) B/L 표제
     {
-        let bl_hit = upper.contains("B/L")
+        let bl_hit = masked.contains("B/L")
             || crate::utils::ai_utils::all_trade_doc_titles()
                 .iter()
                 .any(|(code, title)| {
-                    code.eq_ignore_ascii_case("BL") && upper.contains(&title.to_uppercase())
+                    code.eq_ignore_ascii_case("BL") && masked.contains(&title.to_uppercase())
                 });
         if bl_hit {
             found.push("bl_label".to_string());
         }
     }
-    if let Ok(re) = regex::Regex::new(r"\b([A-Z]{2,8})-([A-Z0-9]+(?:-[A-Z0-9]+)*)\b") {
+
+    // 7) 서식코드 접두 문서번호 ('-' 및 '/' 구분자 지원, ±12자 SKU/모델명 네거티브 필터)
+    if let Ok(re) = regex::Regex::new(r"\b([A-Z]{2,8})[-/]([A-Z0-9]+(?:[-/][A-Z0-9]+)*)\b") {
+        const SKU_NEG: &[&str] = &["상품코드", "모델명", "품번", "SKU", "MODEL", "옵션"];
         let mut seen: Vec<String> = Vec::new();
-        for cap in re.captures_iter(&upper) {
-            let prefix = match cap.get(1) { Some(m) => m.as_str().to_string(), None => continue };
-            // 🌟 [DOC NUMBER SHAPE] 문서번호는 숫자를 포함해 다섯 글자 이상입니다(CI-2026-08001, BL-55432219).
-            //    'CO-123' · 'PC-100' 같은 짧은 코드는 상품 모델명에 흔하고, 합성 상품 상세가 이 증거로 무역 서식이 되었습니다.
-            let number = cap.get(2).map(|m| m.as_str()).unwrap_or("");
+        for cap in re.captures_iter(&masked) {
+            let m = cap.get(0).unwrap();
+            let raw_prefix = match cap.get(1) { Some(p) => p.as_str(), None => continue };
+            let prefix = if raw_prefix == "INV" { "CI".to_string() } else { raw_prefix.to_string() };
+            let number = cap.get(2).map(|x| x.as_str()).unwrap_or("");
             let body = number.chars().filter(|c| c.is_ascii_alphanumeric()).count();
             if body < 5 || !number.chars().any(|c| c.is_ascii_digit()) { continue; }
+            let win = window_around(&masked, m.start(), m.end(), 12);
+            if SKU_NEG.iter().any(|w| win.contains(w)) { continue; }
             if seen.iter().any(|e| e == &prefix) { continue; }
             let known = TRADE_DOC_TITLES.iter().any(|(c, _)| *c == prefix.as_str());
             if !known { continue; }
@@ -5300,6 +5464,47 @@ pub async fn process_trading_task(
         }
 
         normalize_trading_data(&mut extracted_data, &doc_lang);
+        if let Some(obj) = extracted_data.as_object_mut() {
+            let li_non_empty = obj
+                .get("line_items")
+                .and_then(|v| v.as_array())
+                .map_or(false, |a| !a.is_empty());
+            let it_non_empty = obj
+                .get("items")
+                .and_then(|v| v.as_array())
+                .map_or(false, |a| !a.is_empty());
+            if li_non_empty && !it_non_empty {
+                if let Some(cloned) = obj.get("line_items").cloned() {
+                    obj.insert("items".to_string(), cloned);
+                }
+            } else if it_non_empty && !li_non_empty {
+                if let Some(cloned) = obj.get("items").cloned() {
+                    obj.insert("line_items".to_string(), cloned);
+                }
+            }
+        }
+        let extracted_containers = logis_schema::logistics_domain::extract_containers(&extracted_data);
+        let primary_relay_raw = extracted_data
+            .get("doc_number")
+            .or_else(|| extracted_data.get("no"))
+            .and_then(|v| v.as_str())
+            .unwrap_or("");
+        let primary_relay_key = logis_schema::hash::canonical_relay_key(&doc_type, "", primary_relay_raw);
+        let natural_text = parsing::json_to_natural_language(&extracted_data);
+        let masked_text = natural_text.clone();
+        if let Some(obj) = extracted_data.as_object_mut() {
+            obj.insert("text".to_string(), json!(natural_text));
+            obj.insert("masked_text".to_string(), json!(masked_text));
+            obj.insert("mode".to_string(), json!("shipping"));
+            obj.insert("type".to_string(), json!(doc_type.clone()));
+            if !extracted_containers.is_empty() {
+                obj.entry("containers".to_string())
+                    .or_insert_with(|| json!(extracted_containers));
+            }
+            if !primary_relay_key.is_empty() {
+                obj.insert("canonical_relay_key".to_string(), json!(primary_relay_key));
+            }
+        }
         let track_a_report = crate::model::trade_verify::verify_and_enrich_extracted_trade_doc(
             &doc_type,
             &mut extracted_data,
@@ -5329,14 +5534,7 @@ pub async fn process_trading_task(
             track_a_report.scope.contract_key,
             track_a_report.scope.consol_key
         ));
-
-        let natural_text = parsing::json_to_natural_language(&extracted_data);
-        let masked_text = natural_text.clone();
         if let Some(obj) = extracted_data.as_object_mut() {
-            obj.insert("text".to_string(), json!(natural_text));
-            obj.insert("masked_text".to_string(), json!(masked_text));
-            obj.insert("mode".to_string(), json!("shipping"));
-            obj.insert("type".to_string(), json!(doc_type.clone()));
             let gv = logis_schema::ingest_gate::gate_ingest_record(
                 obj,
                 &doc_type,
@@ -5406,7 +5604,7 @@ pub async fn process_trading_task(
     let item_digest = crate::utils::hash::digest(&text_to_embed);
     let item_vector = model.get_embedding(text_to_embed.clone()).await.unwrap_or(vec![0.0; logis_schema::embed_space::EMBED_DIM]);
 
-    let (cc_val, bcc, ref_val) = crate::parsing::trading_envelope(
+    let (cc_val, bcc, mut ref_val) = crate::parsing::trading_envelope(
         &team_id,
         &doc_type,
         &extracted_data,
@@ -5422,8 +5620,8 @@ pub async fn process_trading_task(
     ));
 
     
-    let prev_json: Option<Value> = store
-        .get_item_by_id("items", &hashed_item_id)
+    let prev_json: Option<Value> = Box::pin(store
+        .get_item_by_id("items", &hashed_item_id))
         .await
         .ok()
         .flatten()
@@ -5467,8 +5665,17 @@ pub async fn process_trading_task(
         (carried_digest, carried_vector)
     };
 
-    save_item(&store, "items", &hashed_item_id, &doc_type, extracted_data.clone(), Some(item_vector.clone()),
-        &from_addr, &team_id, &cc_val, &bcc, &ref_val, Some(&item_digest)).await;
+    Box::pin(save_item(&store, "items", &hashed_item_id, &doc_type, extracted_data.clone(), Some(item_vector.clone()),
+        &from_addr, &team_id, &cc_val, &bcc, &ref_val, Some(&item_digest))).await;
+    let _ = Box::pin(store
+        .apply_and_persist_supersede_chain(
+            &team_id,
+            &cc_val,
+            &doc_type,
+            &hashed_item_id,
+            &extracted_data,
+        ))
+        .await;
 
     let relay_targets = crate::logic::related_trading(&doc_type);
     let mut relay_linked = 0usize;
@@ -5706,8 +5913,30 @@ pub async fn process_trading_task(
     ));
 
     
-    save_item(&store, "items", &hashed_item_id, &doc_type, extracted_data.clone(), Some(item_vector.clone()),
-        &from_addr, &team_id, &cc_val, &bcc, &ref_val, Some(&item_digest)).await;
+    Box::pin(save_item(&store, "items", &hashed_item_id, &doc_type, extracted_data.clone(), Some(item_vector.clone()),
+        &from_addr, &team_id, &cc_val, &bcc, &ref_val, Some(&item_digest))).await;
+    if let Ok(reconciled) = Box::pin(reconcile_trade_relays_and_lots(
+        &store,
+        &team_id,
+        &cc_val,
+        &[hashed_item_id.clone()],
+    ))
+    .await
+    {
+        if let Some(updated_self) = reconciled
+            .into_iter()
+            .find(|v| v.get("id").and_then(|x| x.as_str()) == Some(hashed_item_id.as_str()))
+        {
+            if let Some(udata) = updated_self.get("data") {
+                extracted_data = udata.clone();
+            }
+            if let Some(uref) = updated_self.get("ref").and_then(|v| v.as_str()) {
+                if !uref.is_empty() {
+                    ref_val = uref.to_string();
+                }
+            }
+        }
+    }
 
     {
         let translit_demand = crate::model::lang_llm::translit_demand(&extracted_data, &doc_lang);
@@ -5834,6 +6063,438 @@ pub async fn process_trading_task(
     crate::utils::score_dynamics::leave_scope();
     println!("[TRADING] Task {} completed. {} page(s) processed.", task.id, total_pages);
     Ok(())
+}
+
+/// Shared 58-doc bidirectional relay reconciliation and consolidation-firewalled Union-by-Hub-Rank
+/// retroactive LOT coalescing (`lot_ref` / envelope `ref`) across all shipping items in scope.
+pub async fn reconcile_trade_relays_and_lots(
+    store: &VectorStore,
+    team_id: &str,
+    cc_val: &str,
+    incoming_ids: &[String],
+) -> anyhow::Result<Vec<Value>> {
+    use std::collections::{BTreeSet, HashMap, HashSet};
+
+    let scope = match (team_id.trim().is_empty(), cc_val.trim().is_empty()) {
+        (true, true) => "mode = 'shipping'".to_string(),
+        (false, true) => format!("`to` = '{}' AND mode = 'shipping'", team_id.trim().replace('\'', "''")),
+        (true, false) => format!("cc = '{}' AND mode = 'shipping'", cc_val.trim().replace('\'', "''")),
+        (false, false) => format!(
+            "`to` = '{}' AND cc = '{}' AND mode = 'shipping'",
+            team_id.trim().replace('\'', "''"),
+            cc_val.trim().replace('\'', "''")
+        ),
+    };
+    let docs = Box::pin(store.fetch_all_scoped_items(Some(scope))).await?;
+    if docs.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    struct NodeState {
+        doc: crate::store::TradeDocument,
+        code: String,
+        data: Value,
+        index_val: u32,
+        doc_num_norm: String,
+        container_norms: Vec<String>,
+        is_placeholder: bool,
+        is_consol: bool,
+        new_ref: String,
+        dirty: bool,
+    }
+
+    let mut nodes: Vec<NodeState> = Vec::with_capacity(docs.len());
+    for doc in docs {
+        let data = serde_json::from_str::<Value>(&doc.json_data)
+            .map(logis_schema::json_order::sorted)
+            .unwrap_or_else(|_| json!({}));
+        let raw_type = data
+            .get("doc_type")
+            .or_else(|| data.get("type"))
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or(&doc.r#type)
+            .to_string();
+        let code = crate::logic::doc_type_to_code(&raw_type);
+        let is_placeholder = crate::utils::canonical::ledger_prior(Some(&data))
+            == crate::utils::canonical::LedgerPrior::Placeholder;
+        let is_consol = logis_schema::trade_scope::is_consolidation_doc_type(&code);
+        let doc_number = parsing::find_all_relay_values(&data, "doc_number")
+            .into_iter()
+            .next()
+            .or_else(|| parsing::find_all_relay_values(&data, "document_number").into_iter().next())
+            .or_else(|| parsing::find_all_relay_values(&data, "no").into_iter().next())
+            .unwrap_or_default();
+        let doc_num_norm = if doc_number.is_empty() || doc_number.starts_with("AUTO-") {
+            String::new()
+        } else {
+            crate::utils::hash::normalize_identifier(&doc_number)
+        };
+        let eff_team = if team_id.trim().is_empty() {
+            doc.to.as_str()
+        } else {
+            team_id.trim()
+        };
+        let index_val = data
+            .get("index")
+            .and_then(|v| v.as_u64())
+            .filter(|&n| n > 0 && n <= u64::from(u32::MAX))
+            .map(|n| n as u32)
+            .unwrap_or_else(|| {
+                if doc_number.is_empty() {
+                    0
+                } else {
+                    entity_index(&code, eff_team, &doc_number)
+                }
+            });
+        let container_norms: Vec<String> = parsing::find_all_relay_values(&data, "container_number")
+            .into_iter()
+            .map(|s| crate::utils::hash::normalize_identifier(&s))
+            .filter(|s| !s.is_empty())
+            .collect();
+        let new_ref = doc.r#ref.clone();
+        nodes.push(NodeState {
+            doc,
+            code,
+            data,
+            index_val,
+            doc_num_norm,
+            container_norms,
+            is_placeholder,
+            is_consol,
+            new_ref,
+            dirty: false,
+        });
+    }
+
+    let incoming_set: HashSet<&str> = incoming_ids.iter().map(|s| s.as_str()).collect();
+
+    // ── Phase A: Consolidation-Firewalled Union-by-Hub-Rank Retroactive LOT Coalescing ──
+    let mut parent: Vec<usize> = (0..nodes.len()).collect();
+    fn uf_find(parent: &mut [usize], mut x: usize) -> usize {
+        while parent[x] != x {
+            parent[x] = parent[parent[x]];
+            x = parent[x];
+        }
+        x
+    }
+    fn uf_union(parent: &mut [usize], a: usize, b: usize) {
+        let ra = uf_find(parent, a);
+        let rb = uf_find(parent, b);
+        if ra != rb {
+            parent[rb] = ra;
+        }
+    }
+
+    let mut anchors_per_node: Vec<Vec<(u8, String)>> = vec![Vec::new(); nodes.len()];
+    let mut anchor_first_owner: HashMap<String, usize> = HashMap::new();
+    for (i, n) in nodes.iter().enumerate() {
+        if n.is_placeholder || n.is_consol || n.code.is_empty() {
+            continue;
+        }
+        let anchors = logis_schema::trade_scope::lot_anchor_keys_with_rank(&n.code, &n.data);
+        for (_, key) in &anchors {
+            if let Some(&first_idx) = anchor_first_owner.get(key) {
+                uf_union(&mut parent, first_idx, i);
+            } else {
+                anchor_first_owner.insert(key.clone(), i);
+            }
+        }
+        anchors_per_node[i] = anchors;
+    }
+
+    let mut components: HashMap<usize, Vec<usize>> = HashMap::new();
+    for i in 0..nodes.len() {
+        if nodes[i].is_placeholder || nodes[i].is_consol || anchors_per_node[i].is_empty() {
+            continue;
+        }
+        let root = uf_find(&mut parent, i);
+        components.entry(root).or_default().push(i);
+    }
+
+    for members in components.into_values() {
+        let touches_incoming = incoming_set.is_empty()
+            || members.iter().any(|&i| incoming_set.contains(nodes[i].doc.id.as_str()));
+        if !touches_incoming && members.len() < 2 {
+            continue;
+        }
+        let mut best_anchor: Option<(u8, String)> = None;
+        for &i in &members {
+            for (rank, key) in &anchors_per_node[i] {
+                let replace = match &best_anchor {
+                    None => true,
+                    Some((br, bk)) => (*rank, key.as_str()) < (*br, bk.as_str()),
+                };
+                if replace {
+                    best_anchor = Some((*rank, key.clone()));
+                }
+            }
+        }
+        let Some((_, best_lot_key)) = best_anchor else {
+            continue;
+        };
+        for &i in &members {
+            let eff_team = if team_id.trim().is_empty() {
+                nodes[i].doc.to.clone()
+            } else {
+                team_id.trim().to_string()
+            };
+            let eff_cc = if cc_val.trim().is_empty() {
+                nodes[i].doc.cc.clone()
+            } else {
+                cc_val.trim().to_string()
+            };
+            let cur_lot = nodes[i]
+                .data
+                .get("lot_ref")
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            let cur_lot_matches = cur_lot == best_lot_key;
+            if !cur_lot_matches {
+                if let Some(obj) = nodes[i].data.as_object_mut() {
+                    obj.insert("lot_ref".to_string(), json!(best_lot_key));
+                    nodes[i].dirty = true;
+                }
+            }
+            if !eff_cc.is_empty() && !eff_team.is_empty() {
+                let target_ref = crate::parsing::trading_ref(&eff_team, &eff_cc, &best_lot_key);
+                if nodes[i].new_ref != target_ref {
+                    nodes[i].new_ref = target_ref;
+                    nodes[i].dirty = true;
+                }
+            }
+        }
+    }
+
+    // ── Phase B: Bidirectional 58-Doc Relay Backpatching (`rel_*`) ──
+    let node_keys: Vec<Vec<parsing::TradeRelayKey>> = nodes
+        .iter()
+        .map(|n| {
+            if n.is_placeholder || n.code.is_empty() {
+                Vec::new()
+            } else {
+                parsing::extract_trade_relay_keys_for(&n.data, "en", &n.code)
+            }
+        })
+        .collect();
+
+    let active_indices: Vec<usize> = (0..nodes.len())
+        .filter(|&i| {
+            !nodes[i].is_placeholder
+                && !nodes[i].code.is_empty()
+                && (incoming_set.is_empty() || incoming_set.contains(nodes[i].doc.id.as_str()))
+        })
+        .collect();
+
+    for &a in &active_indices {
+        let plan = parsing::plan_trade_relays(&nodes[a].code, &nodes[a].data, "en");
+        if plan.is_empty() {
+            continue;
+        }
+        let lot_a = nodes[a]
+            .data
+            .get("lot_ref")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string();
+        let a_ref_axis = crate::logic::trade_reference_field_of(&nodes[a].code);
+        for (target_code, relay_key) in &plan {
+            for b in 0..nodes.len() {
+                if b == a || nodes[b].is_placeholder || nodes[b].code != *target_code {
+                    continue;
+                }
+                if a_ref_axis.is_some()
+                    && crate::logic::trade_reference_field_of(&nodes[b].code) == a_ref_axis
+                {
+                    continue;
+                }
+                let matched = if relay_key.search_field == "doc_number" {
+                    !nodes[b].doc_num_norm.is_empty()
+                        && nodes[b].doc_num_norm == relay_key.normalized
+                } else if relay_key.search_field == "container_number" {
+                    if !nodes[b].container_norms.iter().any(|c| c == &relay_key.normalized) {
+                        false
+                    } else if !nodes[a].is_consol && !nodes[b].is_consol {
+                        let lot_b = nodes[b]
+                            .data
+                            .get("lot_ref")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("");
+                        lot_a.is_empty() || lot_b.is_empty() || lot_a == lot_b
+                    } else {
+                        true
+                    }
+                } else {
+                    node_keys[b].iter().any(|k| {
+                        k.source_field == relay_key.search_field
+                            && k.normalized == relay_key.normalized
+                    })
+                };
+                if !matched {
+                    continue;
+                }
+                let a_idx = nodes[a].index_val;
+                let b_idx = nodes[b].index_val;
+                let col_b = crate::logic::trading_index_column(&nodes[b].code);
+                let col_a = crate::logic::trading_index_column(&nodes[a].code);
+                if b_idx > 0 {
+                    let cur_a = nodes[a].data.get(&col_b).and_then(|v| v.as_u64()).unwrap_or(0);
+                    if cur_a == 0 {
+                        if let Some(obj) = nodes[a].data.as_object_mut() {
+                            obj.insert(col_b, json!(b_idx));
+                            nodes[a].dirty = true;
+                        }
+                    }
+                    if nodes[b].data.get("index").and_then(|v| v.as_u64()).unwrap_or(0) == 0 {
+                        if let Some(obj) = nodes[b].data.as_object_mut() {
+                            obj.insert("index".to_string(), json!(b_idx));
+                            nodes[b].dirty = true;
+                        }
+                    }
+                }
+                if a_idx > 0 {
+                    let cur_b = nodes[b].data.get(&col_a).and_then(|v| v.as_u64()).unwrap_or(0);
+                    if cur_b == 0 {
+                        if let Some(obj) = nodes[b].data.as_object_mut() {
+                            obj.insert(col_a, json!(a_idx));
+                            nodes[b].dirty = true;
+                        }
+                    }
+                    if nodes[a].data.get("index").and_then(|v| v.as_u64()).unwrap_or(0) == 0 {
+                        if let Some(obj) = nodes[a].data.as_object_mut() {
+                            obj.insert("index".to_string(), json!(a_idx));
+                            nodes[a].dirty = true;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // ── Phase C: Persist dirty items & run supersede chains ──
+    let mut dirty_ids: BTreeSet<String> = BTreeSet::new();
+    let mut superseded_ids: BTreeSet<String> = BTreeSet::new();
+    for n in &mut nodes {
+        if !n.dirty {
+            continue;
+        }
+        if let Some(obj) = n.data.as_object_mut() {
+            if obj.get("mode").is_none() {
+                obj.insert("mode".to_string(), json!("shipping"));
+            }
+        }
+        let from_opt = (!n.doc.from.is_empty()).then_some(n.doc.from.as_str());
+        let to_opt = (!n.doc.to.is_empty()).then_some(n.doc.to.as_str());
+        let cc_opt = (!n.doc.cc.is_empty()).then_some(n.doc.cc.as_str());
+        let bcc_opt = (!n.doc.bcc.is_empty()).then_some(n.doc.bcc.as_str());
+        let ref_opt = (!n.new_ref.is_empty()).then_some(n.new_ref.as_str());
+        let _ = Box::pin(store.upsert_item(
+            "items",
+            &n.doc.id,
+            &n.doc.r#type,
+            n.data.clone(),
+            None,
+            None,
+            from_opt,
+            to_opt,
+            cc_opt,
+            bcc_opt,
+            ref_opt,
+            None,
+        ))
+        .await;
+        dirty_ids.insert(n.doc.id.clone());
+    }
+
+    for &a in &active_indices {
+        let eff_team = if team_id.trim().is_empty() {
+            nodes[a].doc.to.as_str()
+        } else {
+            team_id.trim()
+        };
+        let eff_cc = if cc_val.trim().is_empty() {
+            nodes[a].doc.cc.as_str()
+        } else {
+            cc_val.trim()
+        };
+        if let Ok(sup_list) = Box::pin(store.apply_and_persist_supersede_chain(
+            eff_team,
+            eff_cc,
+            &nodes[a].code,
+            &nodes[a].doc.id,
+            &nodes[a].data,
+        ))
+        .await
+        {
+            for sid in sup_list {
+                superseded_ids.insert(sid);
+            }
+        }
+    }
+
+    let mut out: Vec<Value> = Vec::new();
+    let mut emitted: HashSet<String> = HashSet::new();
+    let sup_only: Vec<String> = superseded_ids.into_iter().collect();
+    if !sup_only.is_empty() {
+        if let Ok(fresh) = Box::pin(store.fetch_items_by_ids(&sup_only)).await {
+            for doc in fresh {
+                let data = serde_json::from_str::<Value>(&doc.json_data)
+                    .map(logis_schema::json_order::sorted)
+                    .unwrap_or_else(|_| json!({}));
+                let digest_s = data.get("digest").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                let status_n = data.get("status").and_then(|v| v.as_i64()).unwrap_or(9);
+                emitted.insert(doc.id.clone());
+                out.push(json!({
+                    "id": doc.id,
+                    "table": "items",
+                    "type": doc.r#type,
+                    "flag": doc.flag,
+                    "from": doc.from,
+                    "to": doc.to,
+                    "cc": doc.cc,
+                    "bcc": doc.bcc,
+                    "ref": doc.r#ref,
+                    "mode": if doc.mode.is_empty() { "shipping".to_string() } else { doc.mode },
+                    "digest": digest_s,
+                    "status": status_n,
+                    "created_at": doc.created_at_ts,
+                    "updated_at": doc.updated_at_ts,
+                    "text": doc.text,
+                    "masked_text": doc.masked_text,
+                    "data": data,
+                }));
+            }
+        }
+    }
+
+    for n in &nodes {
+        if !dirty_ids.contains(&n.doc.id) || emitted.contains(&n.doc.id) {
+            continue;
+        }
+        let digest_s = n.data.get("digest").and_then(|v| v.as_str()).unwrap_or("").to_string();
+        let status_n = n.data.get("status").and_then(|v| v.as_i64()).unwrap_or(9);
+        out.push(json!({
+            "id": n.doc.id,
+            "table": "items",
+            "type": n.doc.r#type,
+            "flag": n.doc.flag,
+            "from": n.doc.from,
+            "to": n.doc.to,
+            "cc": n.doc.cc,
+            "bcc": n.doc.bcc,
+            "ref": n.new_ref,
+            "mode": if n.doc.mode.is_empty() { "shipping".to_string() } else { n.doc.mode.clone() },
+            "digest": digest_s,
+            "status": status_n,
+            "created_at": n.doc.created_at_ts,
+            "updated_at": n.doc.updated_at_ts,
+            "text": n.doc.text,
+            "masked_text": n.doc.masked_text,
+            "data": n.data,
+        }));
+    }
+
+    Ok(out)
 }
 
 const ARRAY_HOIST_KEYS: &[(&[&str], &[&str])] = &[

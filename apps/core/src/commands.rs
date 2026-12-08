@@ -242,7 +242,7 @@ pub async fn reindex_pending_embeddings(state: &AppState, app_handle: crate::sin
     if IS_SEARCHING.load(Ordering::SeqCst) {
         return Ok(json!({ "processed": 0, "vectors": [], "skipped": "searching" }));
     }
-    if crate::ACTIVE_TASK_MEM.read().unwrap().is_some() {
+    if crate::is_background_task_running() {
         return Ok(json!({ "processed": 0, "vectors": [], "skipped": "busy" }));
     }
 
@@ -442,7 +442,7 @@ pub async fn reindex_pending_embeddings(state: &AppState, app_handle: crate::sin
         //   남은 문서는 다음 폴링에서 처리되므로 유실이 없습니다.
         //   반면 태스크는 사용자가 기다리는 전경 작업이라 양보가 옳습니다.
         if IS_SEARCHING.load(Ordering::SeqCst)
-            || crate::ACTIVE_TASK_MEM.read().map(|m| m.is_some()).unwrap_or(false)
+            || crate::is_background_task_running()
         {
             yielded_to_task = true;
             println!(
@@ -621,21 +621,23 @@ pub async fn search_documents(state: &AppState, query: String, limit: usize, off
     
     
     let query_vec = if !query.trim().is_empty() {
-        
-        let is_task_active = crate::ACTIVE_TASK_MEM.read().unwrap().is_some();
+        let is_task_active = crate::is_background_task_running();
         if is_task_active {
             println!("[DB-SEARCH] Background task is active. Skipping embedding model load to prevent VRAM overflow.");
-            vec![0.0; logis_schema::embed_space::EMBED_DIM]
+            Vec::new()
         } else {
-            let model_opt = { state.model.lock().await.as_ref().cloned() }; 
+            let model_opt = { state.model.lock().await.as_ref().cloned() };
             if let Some(model) = model_opt {
-                model.get_query_embedding(query.clone()).await.unwrap_or(vec![0.0; logis_schema::embed_space::EMBED_DIM])
+                match model.get_query_embedding(query.clone()).await {
+                    Ok(v) if v.len() == logis_schema::embed_space::EMBED_DIM && v.iter().any(|x| *x != 0.0) => v,
+                    _ => Vec::new(),
+                }
             } else {
-                vec![0.0; logis_schema::embed_space::EMBED_DIM]
+                Vec::new()
             }
         }
     } else {
-        vec![0.0; logis_schema::embed_space::EMBED_DIM]
+        Vec::new()
     };
 
     if let Some(store) = store_opt {
@@ -1783,4 +1785,55 @@ pub async fn evaluate_trade_interlock(
         supervisor.as_deref(),
     )?;
     Ok(crate::json_order::sorted(json!(report)))
+}
+
+/// Reconciles bidirectional N:N trade relays and consolidation-firewalled retroactive `lot_ref`/`ref`
+/// coalescing for a batch of synced or newly upserted shipping items.
+pub async fn reconcile_trading_relays(
+    state: &AppState,
+    item_ids: Vec<String>,
+) -> Result<Vec<Value>, String> {
+    if item_ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let store_opt = { state.store.lock().await.as_ref().cloned() };
+    let Some(store) = store_opt else {
+        return Err("DB not initialized".to_string());
+    };
+    let incoming = Box::pin(store.fetch_items_by_ids(&item_ids))
+        .await
+        .map_err(|e| e.to_string())?;
+    let mut by_scope: std::collections::BTreeMap<(String, String), Vec<String>> =
+        std::collections::BTreeMap::new();
+    for item in incoming {
+        if !item.mode.is_empty() && item.mode != "shipping" {
+            continue;
+        }
+        by_scope
+            .entry((item.to.clone(), item.cc.clone()))
+            .or_default()
+            .push(item.id);
+    }
+    if by_scope.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut out: Vec<Value> = Vec::new();
+    let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+    for ((team_id, cc_val), ids) in by_scope {
+        let updated = Box::pin(crate::scheduler::trading::reconcile_trade_relays_and_lots(
+            &store,
+            &team_id,
+            &cc_val,
+            &ids,
+        ))
+        .await
+        .map_err(|e| e.to_string())?;
+        for row in updated {
+            let id = row.get("id").and_then(|v| v.as_str()).unwrap_or("").to_string();
+            if id.is_empty() || seen.insert(id) {
+                out.push(row);
+            }
+        }
+    }
+    Ok(out)
 }

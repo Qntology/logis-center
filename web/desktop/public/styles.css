@@ -111,7 +111,6 @@ body {
 #search-mode-tabs button:hover{font-style: italic;}
 #search-mode-tabs button[data-mode="shipping"]{width: 55px;}
 #search-mode-tabs button[data-mode="commerce"]{width: 77px;}
-#search-mode-tabs button[data-mode="analytic"]{width: 49px;}
 
 /* Search Container & Chips */
 .search-container {
@@ -484,13 +483,23 @@ tr:hover { background: rgba(0,0,0,0.05); }
 }
 
 /* System Message Toggle Logic */
+/* 🌟 [CLIP FIX] top:-82px 는 .chat-container(= .aside.right 상단) 기준으로
+   헤더 행보다도 위, 즉 #tab-settings 의 바깥입니다.
+   #tab-settings { overflow:hidden } 과 .content-panel { overflow:hidden } 에
+   이중으로 잘려 라벨이 영구히 보이지 않았고, 그래서 사용자는
+   시스템 로그 말풍선을 숨길 방법이 아예 없었습니다.
+   (#system-toggle 이 HTML 에서 checked 라 로그는 계속 보이는 상태로 고정)
+   헤더 행 안쪽(-32px)으로 끌어올려 클리핑 영역 밖으로 나가지 않게 합니다. */
 .system-label {
     position: absolute;
-    top: -82px;
+    top: -32px;
     right: 1em;
+    z-index: 2;
     opacity: 0.5;
     cursor: pointer;
     font-size: 0.8rem;
+    line-height: 1.2;
+    user-select: none;
 }
 .system-label:before {
     content: "✅";
@@ -767,7 +776,11 @@ tr:hover { background: rgba(0,0,0,0.05); }
 .logis-info .value {
     color: #000;
     font-weight: 500;
-    text-align: right;
+    /* 🌟 [REMOVED] text-align:right 제거.
+       .logis-info 가 display:block 이고 .value 는 인라인 span 이라
+       text-align 이 자기 자신에게는 아무 영향도 주지 않는 죽은 선언이었습니다.
+       (예전 display:flex 세대의 잔재이며, 모바일에도 그대로 복사되어
+        같은 카드가 두 앱에서 다르게 보이는 원인이었습니다) */
     word-break: break-all;
 }
 
@@ -991,6 +1004,118 @@ input[type="checkbox"]:checked ~ .logis-child {
 
 #extraction-log{display:flex; flex-direction:column;}
 
-#detail-content{overflow-y:auto; flex:1; font-size: 0.85rem; padding:0 1em 1em;}
+#detail-content{overflow-y:auto; flex:1; font-size: 0.85rem; line-height: 1.4; padding:0.85em 1em 1em;}
 .progress-container{display:flex; flex-direction:column; gap:5px;}
 #progress-container:empty{margin-bottom: 14px;}
+
+/* --- TRADING / FORWARDING FLOW ENHANCEMENTS (matches pill-nav, card-list & search-chip language) --- */
+#trading-flow-bar {
+    display: none;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px;
+    margin: 0 0.7rem 0.6rem;
+    padding: 0.5rem 0 0.2rem;
+}
+.trading-flow-chip {
+    background: var(--primary);
+    color: #333;
+    border: 1px solid var(--glass-border);
+    border-radius: 12px;
+    padding: 4px 9px;
+    font-size: 0.7rem;
+    font-weight: 700;
+    line-height: 1.2;
+    cursor: pointer;
+    transition: all 0.15s;
+}
+.trading-flow-chip:hover {
+    background: #e5e5e5;
+    color: #000;
+}
+.trading-flow-chip.active {
+    background: #000;
+    color: #fff;
+    border-color: #000;
+}
+
+.trade-badges {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    margin: 6px 0 4px;
+    padding-top: 6px;
+    border-top: 1px dashed #eee;
+}
+.trade-badge {
+    display: inline-flex;
+    align-items: center;
+    padding: 2px 7px;
+    border-radius: 10px;
+    font-size: 0.65rem;
+    font-weight: 700;
+    line-height: 1.2;
+    letter-spacing: 0.01em;
+    background: var(--primary);
+    color: #333;
+    border: 1px solid rgba(0, 0, 0, 0.1);
+}
+.trade-badge.scope { background: #eee; color: #000; cursor: pointer; }
+.trade-badge.scope:hover { background: #000; color: #fff; }
+.trade-badge.consol { background: #f5f5f5; color: #444; }
+.trade-badge.contract { background: #f5f5f5; color: #444; }
+.trade-badge.class-a { background: #dcfce7; color: #15803d; border-color: rgba(21, 128, 61, 0.18); }
+.trade-badge.class-b { background: #fef3c7; color: #92400e; border-color: rgba(146, 64, 14, 0.18); }
+.trade-badge.class-c { background: #fee2e2; color: #b91c1c; border-color: rgba(185, 28, 28, 0.18); }
+.trade-badge.muted { background: #f4f4f4; color: #666; text-decoration: line-through; }
+
+.logis-result.superseded {
+    opacity: 0.72;
+    border-left: 3px solid #999 !important;
+}
+
+#trade-lot-panel {
+    background: #f9f9f9;
+    border: 1px solid rgba(0, 0, 0, 0.1);
+    border-radius: 8px;
+    padding: 10px;
+    margin-bottom: 12px;
+    color: #000;
+    font-size: 0.78rem;
+    line-height: 1.35;
+}
+#trade-lot-panel .lot-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    align-items: center;
+    margin-bottom: 6px;
+}
+#trade-lot-panel .lot-row:last-child {
+    margin-bottom: 0;
+}
+#trade-lot-panel .lot-label {
+    font-size: 0.7rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    color: #888;
+    min-width: 68px;
+    line-height: 1.2;
+}
+#trade-lot-panel .lot-docs-grid {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+}
+#trade-lot-panel .lot-action-btn {
+    background: #000;
+    color: #fff;
+    border: none;
+    border-radius: 8px;
+    padding: 5px 10px;
+    font-size: 0.7rem;
+    font-weight: 700;
+    line-height: 1.2;
+    cursor: pointer;
+}
+#trade-lot-panel .lot-action-btn:hover { opacity: 0.85; }

@@ -3615,3 +3615,43 @@ mod crop_diet_tests {
         assert!(scaled_h >= cfg.target_text_px);
     }
 }
+
+/// Explicit margin crop window preserving handwritten driver/receiving remarks outside printed form boxes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MarginRegion {
+    pub label: &'static str,
+    pub x: u32,
+    pub y: u32,
+    pub w: u32,
+    pub h: u32,
+}
+
+/// Plans POD / Delivery Order margin crop zones (bottom 25% signature/damage band + right 22% margin)
+/// so handwritten cargo-exception notes (`"1 carton crushed — refused"`) are never pruned away.
+pub fn plan_pod_margin_crops(img_w: u32, img_h: u32, doc_type: &str) -> Vec<MarginRegion> {
+    if img_w == 0 || img_h == 0 {
+        return Vec::new();
+    }
+    let dt = doc_type.trim().to_ascii_uppercase();
+    if !matches!(dt.as_str(), "POD" | "DO" | "PROOF OF DELIVERY" | "DELIVERY ORDER") {
+        return Vec::new();
+    }
+    let bottom_y = (img_h * 75) / 100;
+    let right_x = (img_w * 78) / 100;
+    vec![
+        MarginRegion {
+            label: "pod_bottom_remarks_signature",
+            x: 0,
+            y: bottom_y,
+            w: img_w,
+            h: img_h.saturating_sub(bottom_y).max(1),
+        },
+        MarginRegion {
+            label: "pod_right_handwritten_margin",
+            x: right_x,
+            y: 0,
+            w: img_w.saturating_sub(right_x).max(1),
+            h: img_h,
+        },
+    ]
+}

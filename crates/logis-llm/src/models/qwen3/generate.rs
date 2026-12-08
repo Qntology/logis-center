@@ -226,7 +226,7 @@ pub fn qwen3_kv_bytes_per_token(layers: usize, kv_heads: usize, head_dim: usize,
 //   크게 잡으면 순간 점유가 늘고 작게 잡으면 커널 호출이 늘 뿐,
 //   어떤 값을 써도 계산 결과는 같습니다.
 //   qwen3_5 와 같은 값을 써서 두 경로의 동작을 일치시킵니다.
-const VOCAB_CHUNK: usize = 16_384;
+const VOCAB_CHUNK: usize = 4_096;
 
 impl Qwen3GenerateModel {
     /// 🌟 [VOCAB TRIM] 지금의 문서 언어로 출력 투영의 남긴 행을 맞춥니다. 생성마다 처음에 부릅니다.
@@ -451,6 +451,9 @@ impl Qwen3GenerateModel {
                 // 🌟 [VOCAB TRIM / SPD-04] 매핑 테이블이 켜지면 `token_embd.weight` (~165MB) 의 초기 GPU 업로드를 생략합니다.
                 let mapped = crate::models::common::vocab_trim::mapped_table(&device, Some(&mmap), Some(&ct));
                 let m = Qwen3Model::new_from_gguf_q8_with_mapped(&cfg, &ct, &mmap, &device, dtype, mapped)?;
+                crate::utils::resources::release_mmap_gguf_tensors(&mmap, &ct, true, |name| {
+                    name.starts_with("blk.") || name == "output_norm.weight"
+                });
                 Ok(m)
             })();
             match loaded {

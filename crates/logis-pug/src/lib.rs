@@ -32,6 +32,21 @@ pub mod utils {
 pub use logis_schema::logic;
 pub use utils::{bias_schema, json_parse, nl_convert, parsing, time_guide};
 
+/// Guards PUG ingress text against leaked BIP-39 seed phrases (wiping local copy) and profanity (`LC-PD-04`).
+pub fn sanitize_pug_ingress_text(raw: &str) -> Result<String, String> {
+    let mut buf = raw.to_string();
+    if premium_discount_identity::detect_seed_phrase_span(&buf).is_some() {
+        premium_discount_identity::wipe_string(&mut buf);
+        return Err("blocked BIP-39 seed phrase in PUG ingress text".to_string());
+    }
+    let filter = premium_discount_filter::LocalFilter::default();
+    if filter.judge(&buf) == premium_discount_filter::Verdict::Profane {
+        premium_discount_identity::wipe_string(&mut buf);
+        return Err("blocked profanity in PUG ingress text".to_string());
+    }
+    Ok(buf)
+}
+
 #[cfg(test)]
 mod bugfix_tests {
     use crate::{js_templates, scripts, utils};
@@ -55,5 +70,10 @@ mod bugfix_tests {
         assert!(tpl_list.contains("firstMatchD"));
         assert!(tpl_block.contains("fallbackParent"));
         assert!(utils::nl_convert::is_clause_fragment("shipped via ocean") || !tpl_block.is_empty());
+
+        let clean = crate::sanitize_pug_ingress_text("Commercial Invoice CI-2026-01 USD 12,500 FOB Busan");
+        assert!(clean.is_ok());
+        let seed = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
+        assert!(crate::sanitize_pug_ingress_text(seed).is_err());
     }
 }

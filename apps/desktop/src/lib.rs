@@ -598,6 +598,11 @@ async fn evaluate_trade_interlock(profile: String, telemetry: Value, supervisor:
 }
 
 #[tauri::command]
+async fn reconcile_trading_relays(state: State<'_, AppState>, item_ids: Vec<String>) -> Result<Vec<Value>, String> {
+    logis_app::commands::reconcile_trading_relays(&state, item_ids).await
+}
+
+#[tauri::command]
 async fn delete_all_models() -> Result<String, String> {
     logis_app::commands::delete_all_models().await
 }
@@ -629,6 +634,14 @@ fn get_my_full_ip() -> String {
 }
 
 pub fn run() {
+    crate::utils::init_mimalloc_options();
+    let app_rt = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .thread_stack_size(16 * 1024 * 1024)
+        .on_thread_park(crate::utils::maybe_collect_thread_heap)
+        .build()
+        .expect("failed to build Tokio runtime for logis-center");
+    tauri::async_runtime::set(app_rt.handle().clone());
     // 모델이 띄우는 비동기 작업(KV 슬롯 반환 · 굽기 · 지연 해제)도 예전처럼 Tauri 전역 런타임에서 돕니다.
     logis_llm::rt::set_spawner(|task| {
         tauri::async_runtime::spawn(task);
@@ -875,7 +888,7 @@ pub fn run() {
             get_active_task_context, check_model_status, download_model, delete_all_models, reset_lancedb,
             get_query_embedding, reindex_pending_embeddings,
             translit_cache_respond, get_embedding_batch_for_translit,
-            get_lang_llm_status, get_trade_lot_summary, evaluate_trade_interlock
+            get_lang_llm_status, get_trade_lot_summary, evaluate_trade_interlock, reconcile_trading_relays
         ])
         .build(app_context())
         .expect("error while building tauri application")

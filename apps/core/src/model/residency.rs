@@ -232,6 +232,13 @@ impl CostBook {
         }
     }
 
+    /// Decays transient activation headroom at task completion (`* 85 / 100`) so temporary spikes fade over time.
+    pub fn decay_activation_headroom(&self) {
+        let _ = self
+            .activation_headroom_mb
+            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |prev| Some((prev.saturating_mul(85)) / 100));
+    }
+
     /// 지금 상주 상태가 차지하는 가중치(MB)를 피크에 반영하고 돌려줍니다.
     pub fn observe_residency(&self, residency: Residency) -> u64 {
         let mut occupied = 0;
@@ -371,5 +378,16 @@ mod nms_residency_tests {
         assert!(gate.prefer_host_simd_for_nms());
         drop(guard);
         assert!(!gate.prefer_host_simd_for_nms());
+    }
+
+    #[test]
+    fn costbook_decay_activation_headroom_reduces_by_15_percent() {
+        let cb = CostBook::new();
+        cb.activation_headroom_mb.store(1000, Ordering::SeqCst);
+        assert_eq!(cb.activation_headroom_mb(), 1000);
+        cb.decay_activation_headroom();
+        assert_eq!(cb.activation_headroom_mb(), 850);
+        cb.decay_activation_headroom();
+        assert_eq!(cb.activation_headroom_mb(), 722);
     }
 }

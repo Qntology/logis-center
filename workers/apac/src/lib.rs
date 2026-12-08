@@ -4,6 +4,17 @@
 //! 하나씩 앞 작업이 끝났는지(팀 데이터가 바뀌었는지) 보고, 쓸 LLM 을 골라 lock 을 건 뒤 proxy 에 gzip JSON 으로 넘긴다.
 //! 원본의 버릇(첫 행이 lock 이면 `ungzip(null)` 이 던져 그 회차가 멈추는 것 등)도 그대로다.
 
+/// Default TTL (2 minutes) for D1 cron distributed lock rows.
+pub const LOCK_TTL_MS: f64 = 120_000.0;
+
+/// Returns `true` when a lock row's `updated_at` timestamp is missing (`<= 0`) or has exceeded `ttl_ms`.
+pub fn is_lock_expired(lock_updated_at_ms: f64, now_ms: f64, ttl_ms: f64) -> bool {
+    if !lock_updated_at_ms.is_finite() || lock_updated_at_ms <= 0.0 {
+        return true;
+    }
+    (now_ms - lock_updated_at_ms) >= ttl_ms
+}
+
 #[cfg(target_arch = "wasm32")]
 mod worker_main {
     use logis_worker_common::js::{self, Body, Env};
@@ -65,6 +76,13 @@ mod worker_main {
                     // 고침: lock 행(data 가 null, created_at 1 이라 늘 맨 앞)을 풀기 전에 본다. 원본은 ungzip(null) 이 먼저 던져
                     // lock 이 걸린 동안 매 회차가 통째로 예외로 끝났다
                     if loose_eq(&cron.g("id")?, &V::from("lock")) {
+                        let lock_ts = cron.g("updated_at").map(|v| v.to_num()).unwrap_or(0.0);
+                        if crate::is_lock_expired(lock_ts, now, crate::LOCK_TTL_MS) {
+                            js::run_bound(env, &region, r#"DELETE FROM tasks WHERE "id" = 'lock'"#, &[]).await?;
+                            i += 1;
+                            continue;
+                        }
+                        len = V::Num(0.0);
                         tasks = V::new_arr();
                         break;
                     }
@@ -173,10 +191,8 @@ mod worker_main {
                                 llm_api = ks.clone();
                                 llm_model = ms.clone();
                             } else if !models.get("deepinfra").truthy() {
-                                // 고침: 원본은 id = "…"(큰따옴표 — SQLite 는 먼저 열 이름으로 읽는다)로 지웠다
-                                js::run_bound(env, &region, r#"DELETE FROM tasks WHERE "id" = ?1"#, &[task.g("id")?]).await?;
-                                t += 1;
-                                continue;
+                                console_log!("[APAC] Quota exhausted for cycle; keeping task queued for next tick");
+                                break;
                             }
 
                             // lock
@@ -193,7 +209,7 @@ mod worker_main {
                                     V::from(""),
                                     V::Null,
                                     V::Num(1.0),
-                                    V::Num(0.0),
+                                    V::Num(now),
                                 ],
                             )?;
                             js::run(&stmt).await?;
@@ -301,5 +317,18 @@ mod worker_main {
 
             sleep(timeout.get("value").to_num() * timeout.get("delay").to_num()).await;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lock_ttl_expiration_checks() {
+        assert!(is_lock_expired(0.0, 200_000.0, LOCK_TTL_MS));
+        assert!(is_lock_expired(f64::NAN, 200_000.0, LOCK_TTL_MS));
+        assert!(!is_lock_expired(150_000.0, 200_000.0, LOCK_TTL_MS));
+        assert!(is_lock_expired(50_000.0, 200_000.0, LOCK_TTL_MS));
     }
 }

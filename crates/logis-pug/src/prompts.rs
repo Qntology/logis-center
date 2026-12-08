@@ -33,7 +33,7 @@ Based on the provided Pug template, identify the primary trade document category
   - "POA": Power of Attorney, authorization letter.
   - "BIZ_LIC": Business License, company registration.
   - "INS": Insurance Policy, marine cargo insurance.
-  - "TRACKING": Courier label, parcel waybill.
+  - "TRACKING": Last-mile domestic parcel waybill (normalized into unified handling_units tracking schema).
   - "Unknown": If none of the above match.
 - language: ISO 639-1 language code.
 
