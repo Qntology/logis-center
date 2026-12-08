@@ -133,10 +133,14 @@ pub fn canonical_policy_key(raw: &str) -> Option<&'static str> {
         Some("siglip2-so400m-patch16-naflex")
     } else if s.contains("qwen3-0.6b") || s.contains("qwen3_0_6b") {
         Some("Qwen3-0.6B")
+    } else if s.contains("qwen3.5-0.8b") || s.contains("qwen3_5_0_8b") {
+        Some("Qwen3.5-0.8B")
     } else if s.contains("qwen3.5-2b") || s.contains("qwen3_5_2b") {
         Some("Qwen3.5-2B")
     } else if s.contains("qwen3.5-4b") || s.contains("qwen3_5_4b") || s == "model-q4km" || s == "model-q8_0" {
         Some("Qwen3.5-4B")
+    } else if s.contains("qwen4-exp") || s.contains("qwen4_exp") {
+        Some("Qwen4-Exp")
     } else {
         None
     }
@@ -171,7 +175,7 @@ pub fn policy_runtime_k(model_hint: Option<&str>, vocab: usize, langs: Langs) ->
     }
 }
 
-/// Resolve static vocabulary promotion ceiling (`static_k`, default `65_536`) from `model_trim_policy.json`.
+/// Resolve static vocabulary promotion ceiling (`static_k`) from `model_trim_policy.json`.
 pub fn policy_static_k(model_hint: Option<&str>, vocab: usize) -> usize {
     let key = model_hint
         .and_then(canonical_policy_key)
@@ -180,7 +184,7 @@ pub fn policy_static_k(model_hint: Option<&str>, vocab: usize) -> usize {
     cached_model_trim_policy()
         .get(key)
         .and_then(|e| e.static_k)
-        .unwrap_or(65_536)
+        .unwrap_or_else(|| if key == "Qwen3.5-2B" { vocab.max(248_320) } else { 65_536 })
 }
 
 pub fn net_gain_gate_enabled() -> bool {
@@ -202,10 +206,13 @@ mod tests {
     #[test]
     fn vocab_trim_reflection_policy_and_net_gain_gate() {
         let pol = default_model_trim_policy();
-        assert_eq!(pol.len(), 8);
-        assert_eq!(pol["Qwen3-0.6B"].policy, TrimModePolicy::StaticPlusRuntime);
+        assert_eq!(pol.len(), 10);
+        assert_eq!(pol["Qwen3-0.6B"].policy, TrimModePolicy::Retire);
+        assert_eq!(pol["Qwen3.5-0.8B"].policy, TrimModePolicy::StaticPlusRuntime);
         assert_eq!(pol["Qwen3.5-2B"].policy, TrimModePolicy::StaticPlusRuntime);
+        assert_eq!(pol["Qwen3.5-2B"].static_k, Some(248_320));
         assert_eq!(pol["Qwen3.5-4B"].policy, TrimModePolicy::StaticPlusRuntime);
+        assert_eq!(pol["Qwen4-Exp"].policy, TrimModePolicy::StaticPlusRuntime);
         assert_eq!(pol["embeddinggemma-2"].policy, TrimModePolicy::StaticOnly);
         assert_eq!(pol["granite-embedding-97m-multilingual-r2"].policy, TrimModePolicy::Retire);
         assert_eq!(pol["siglip2-so400m-patch16-naflex"].policy, TrimModePolicy::Retire);
@@ -234,11 +241,14 @@ mod tests {
         assert!(gate.format_log("Qwen3.5-4B").contains("[REFLECT-GATE]"));
 
         // Exact policy key checks: retired/forbidden blocked, active embeddinggemma-2 allowed
+        assert!(is_retired_or_forbidden_model("Qwen3-0.6B").is_some());
         assert!(is_retired_or_forbidden_model("granite-4.0-h-350m").is_some());
         assert!(is_retired_or_forbidden_model("embeddinggemma-300m").is_some());
         assert!(is_retired_or_forbidden_model("granite-embedding-97m-multilingual-r2").is_some());
         assert!(is_retired_or_forbidden_model("siglip2-so400m-patch16-naflex").is_some());
         assert!(is_retired_or_forbidden_model("embeddinggemma-2").is_none());
+        assert!(is_retired_or_forbidden_model("Qwen3.5-0.8B").is_none());
+        assert_eq!(policy_static_k(Some("Qwen3.5-2B"), 248_320), 248_320);
 
         // Track M policy budgets strictly < 16384 for single-language modes
         assert_eq!(policy_runtime_k(Some("Qwen3-0.6B"), 151936, Langs::of_doc_lang("en")), 10_240);

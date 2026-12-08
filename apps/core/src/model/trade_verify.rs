@@ -1,4 +1,5 @@
 use anyhow::Result;
+use image::GrayImage;
 use logis_schema::lot_materializer::{verify_incoterms_consistency, verify_physical_conservation};
 use logis_schema::trade_code::{repair_code_strict, CodeRepairOutcome, TradeCodeScheme};
 use logis_schema::trade_scope::{
@@ -6,21 +7,39 @@ use logis_schema::trade_scope::{
     TradeScopeBundle,
 };
 use logis_schema::trade_supersede::{parse_mt707_amendment, Mt707Amendment};
-use lv_agent::gates::{AgentVerdict, FIELD_FORBIDDEN};
+use lv_agent::gates::{check_manual_amount, AgentVerdict, FIELD_FORBIDDEN};
 use lv_agent::interlock::{
     evaluate_interlock, record_interlock, AuditChain, InterlockCheck, InterlockEvidence,
     InterlockState, InterlockStepSpec,
 };
+use lv_agent::sql_guard::validate_sql_predicate;
+use lv_agent::staged::{run_staged, Commit, StagedEngine, StagedSnapshot};
+use lv_core::watch::{EpochWatch, VisionAbort};
 use lv_doc::docs::{
     parse_docs_bytes, sanitize_doc_ir, CovertArtifactKind, DocBlock, TrackChange,
     VisionFallbackNeed,
 };
+use lv_doc::vision::table_grid_reverse::{inject_virtual_gridlines, VIRTUAL_GRIDLINE_LUMA};
+use lv_doc::vision::tiling::{a0_tiles, Tile};
 pub use lv_domain::CodeScheme;
 use lv_domain::repair_code;
-use premium_discount_relay::{claim, condition_disjoint, Sentence, Token};
+use lv_planar::gate::{evaluate_readability, ReadabilityGateCfg, ReadabilityVerdict};
+use lv_router::cross_app_coord::{CrossAppCoordinator, GpuLeaseState};
+use lv_screen::naflex::{redact_rgb_for_naflex, Preprocess, DEFAULT_MAX_PATCHES};
+use lv_screen::sensor::{LogLumSensor, PurgableSensor};
+use lv_spatial::camera::{Intrinsics, Pose};
+use lv_spatial::planar::PlanarPatch3D;
+use premium_discount_nms::embed::HashedNgramEmbedder;
+use premium_discount_relay::{
+    claim, compare, condition_disjoint, ChangeKind, KeyClusters, QuarantineEntry,
+    QuarantineLedger, QuarantineSyncState, Record as RelayRecord, Relation, RelayConfig, Sentence,
+    Standing, Token,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Mutex;
 
 pub fn repair_trade_code(raw: &str, scheme: CodeScheme) -> String {
     repair_code(raw, scheme)
@@ -522,9 +541,304 @@ pub fn evaluate_trade_interlock_profile(
     })
 }
 
+/// Gate 2 guard (`LC-LV-04`): permits manual downward edits and blocks unproven manual amount increases.
+pub fn guard_trade_manual_amount(
+    verified_sum: i64,
+    requested: i64,
+    evidence_sum: i64,
+) -> std::result::Result<(), AgentVerdict> {
+    check_manual_amount(verified_sum, requested, evidence_sum)
+}
+
+/// Read-only SQL predicate sanitizer (`LC-LV-04` / Rule 4): rejects DDL/DML/stacked SQL & raw gov IDs.
+pub fn validate_trade_sql_filter(predicate: &str) -> std::result::Result<(), String> {
+    validate_sql_predicate(predicate).map_err(|e| e.to_string())
+}
+
+fn to_polarity_sentence(raw: &str) -> Sentence {
+    let words: Vec<&str> = raw.split_whitespace().collect();
+    let total = words.len();
+    let tokens = words
+        .into_iter()
+        .enumerate()
+        .map(|(idx, w)| {
+            let upos = if w.chars().any(|c| c.is_ascii_digit()) {
+                "NUM"
+            } else {
+                "NOUN"
+            };
+            let is_last = idx + 1 == total;
+            Token {
+                text: w.to_string(),
+                lemma: w.to_lowercase(),
+                upos: upos.to_string(),
+                deprel: if is_last { "root".into() } else { "obj".into() },
+                head: if is_last { 0 } else { total },
+            }
+        })
+        .collect();
+    Sentence {
+        text: raw.to_string(),
+        tokens,
+    }
+}
+
+/// Detects opposing predicate polarity flips (`LC-PD-03`, e.g., "부분 선적 가능" -> "부분 선적 불가")
+/// while respecting disjoint conditional qualifiers (`1ST SHIPMENT` vs `2ND SHIPMENT`).
+pub fn detect_trade_clause_polarity_flip(
+    old_clause: &str,
+    new_clause: &str,
+    old_at_ms: i64,
+    new_at_ms: i64,
+) -> bool {
+    let old_s = to_polarity_sentence(old_clause);
+    let new_s = to_polarity_sentence(new_clause);
+    let old_claim = claim(&old_s);
+    let new_claim = claim(&new_s);
+    if old_claim.negated != new_claim.negated
+        && !condition_disjoint(&old_claim, &new_claim)
+        && !old_claim.core.is_empty()
+        && old_claim.core.intersection(&new_claim.core).next().is_some()
+    {
+        return true;
+    }
+    let old_rec = RelayRecord {
+        sentences: vec![old_s],
+        at_ms: old_at_ms,
+    };
+    let new_rec = RelayRecord {
+        sentences: vec![new_s],
+        at_ms: new_at_ms,
+    };
+    let embedder = HashedNgramEmbedder::default();
+    let (rel, _) = compare(
+        &old_rec,
+        &new_rec,
+        &KeyClusters::default(),
+        &embedder,
+        &RelayConfig::for_embedding_gemma2(),
+    );
+    matches!(
+        rel,
+        Relation::Supersedes { ref changes, .. }
+            if changes.iter().any(|c| c.kind == ChangeKind::PolarityFlip)
+    )
+}
+
+/// Self-reinstating local quarantine ledger (`LC-PD-03`): revoking an amending doc restores the prior doc.
+#[derive(Debug, Default)]
+pub struct TradeQuarantineBook {
+    ledger: QuarantineLedger,
+    revoked: BTreeSet<String>,
+}
+
+impl TradeQuarantineBook {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn record_amendment(
+        &mut self,
+        cc: &str,
+        old_id: &str,
+        new_id: &str,
+        old_at_ms: i64,
+        new_at_ms: i64,
+        recorded_at_ms: i64,
+    ) -> bool {
+        self.ledger.record(QuarantineEntry {
+            cc: cc.to_string(),
+            old_id: old_id.to_string(),
+            new_id: new_id.to_string(),
+            old_to: None,
+            new_to: None,
+            old_at_ms,
+            new_at_ms,
+            value_diff: None,
+            recorded_at_ms,
+            sync_state: QuarantineSyncState::LocalOnlyCrossScope,
+        })
+    }
+
+    pub fn revoke_amendment(&mut self, doc_id: &str) {
+        self.revoked.insert(doc_id.to_string());
+    }
+
+    fn standing_for(&self, id: &str) -> Standing {
+        if self.revoked.contains(id) {
+            Standing {
+                gone: true,
+                ..Standing::default()
+            }
+        } else {
+            Standing::default()
+        }
+    }
+
+    pub fn is_superseded(&self, cc: &str, doc_id: &str) -> bool {
+        self.ledger
+            .is_quarantined(cc, doc_id, |id| self.standing_for(id))
+    }
+
+    pub fn final_operative_doc(&self, cc: &str, doc_id: &str) -> String {
+        self.ledger
+            .final_version(cc, doc_id, |id| self.standing_for(id))
+    }
+}
+
+/// Result of pre-VLM 3D readability gating + A0 4x4 tiling + virtual `Luma = 180` table grid restoration (`LC-LV-03`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct ScannedTradePrecheck {
+    pub readability: ReadabilityVerdict,
+    pub allow_vlm: bool,
+    pub vlm_calls: usize,
+    pub tiles: Vec<Tile>,
+    pub virtual_grid_valleys_x: Vec<u32>,
+    pub virtual_grid_valleys_y: Vec<u32>,
+    pub gridline_luma: u8,
+}
+
+/// Blocks illegible crops with `ApproachForRead` and `0` VLM calls; on readable pages partitions A0 4x4 tiles
+/// and injects `Luma = 180` virtual gridlines for borderless multi-column tables.
+pub fn precheck_scanned_trade_page(
+    gray: &GrayImage,
+    patch3d: &PlanarPatch3D,
+    intr: &Intrinsics,
+    pose: &Pose,
+    cfg: &ReadabilityGateCfg,
+) -> ScannedTradePrecheck {
+    let readability = evaluate_readability(patch3d, intr, pose, cfg);
+    if matches!(readability, ReadabilityVerdict::NeedReposition(_)) {
+        return ScannedTradePrecheck {
+            readability,
+            allow_vlm: false,
+            vlm_calls: 0,
+            tiles: Vec::new(),
+            virtual_grid_valleys_x: Vec::new(),
+            virtual_grid_valleys_y: Vec::new(),
+            gridline_luma: VIRTUAL_GRIDLINE_LUMA,
+        };
+    }
+    let tiles = a0_tiles(gray.dimensions());
+    let (vx, vy) = match inject_virtual_gridlines(gray, 2) {
+        Some((_, vx, vy)) => (vx, vy),
+        None => (Vec::new(), Vec::new()),
+    };
+    ScannedTradePrecheck {
+        readability,
+        allow_vlm: true,
+        vlm_calls: 1,
+        tiles,
+        virtual_grid_valleys_x: vx,
+        virtual_grid_valleys_y: vy,
+        gridline_luma: VIRTUAL_GRIDLINE_LUMA,
+    }
+}
+
+/// Lock-free read-snapshot inference guard + 3-stage `CrossAppCoordinator` GPU lease handoff (`LC-LV-02`).
+pub struct TradeStagedGuard<S> {
+    engine: Mutex<StagedEngine<S>>,
+    coordinator: Mutex<CrossAppCoordinator>,
+}
+
+impl<S> TradeStagedGuard<S> {
+    pub fn new(state: S) -> Self {
+        Self {
+            engine: Mutex::new(StagedEngine::new(state)),
+            coordinator: Mutex::new(CrossAppCoordinator::default()),
+        }
+    }
+
+    pub fn run_read_staged<I, O, T>(
+        &self,
+        prepare: impl FnMut(&mut StagedEngine<S>) -> Result<StagedSnapshot<I>>,
+        infer_fn: impl FnMut(&I) -> Result<O>,
+        commit_fn: impl FnMut(&mut StagedEngine<S>, u64, O) -> Result<Commit<T>>,
+    ) -> Result<T> {
+        run_staged(&self.engine, prepare, infer_fn, commit_fn)
+    }
+
+    pub fn gpu_lease(&self) -> GpuLeaseState {
+        self.coordinator
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .gpu_lease
+    }
+
+    pub fn enter_coexist_sim(&self) {
+        self.coordinator
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .enter_coexist_sim();
+    }
+
+    pub fn acquire_stage_pinned_lock(&self) {
+        self.coordinator
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .acquire_stage_pinned_lock();
+    }
+
+    pub fn release_stage_pinned_lock(&self) {
+        self.coordinator
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .release_stage_pinned_lock();
+    }
+}
+
+/// Outcome of privacy-epoch gated screen capture & partial NaFlex redaction (`LC-LV-05`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PrivacyCaptureOutcome {
+    pub masked_patches: Vec<u32>,
+    pub sensor_primed: bool,
+}
+
+/// Checks `EpochWatch` before frame use; on `sensitive_hit` or stale epoch bumps `privacy_epoch`,
+/// zeroizes `rgb`, and purges `LogLumSensor` residue (`sensor.purge_privacy_residue()`).
+#[allow(clippy::too_many_arguments)]
+pub fn capture_privacy_shield_rgb(
+    rgb: &mut [u8],
+    w: usize,
+    h: usize,
+    redaction_zones: &[(f32, f32, f32, f32)],
+    privacy_epoch: &AtomicU64,
+    captured_epoch: u64,
+    sensitive_hit: bool,
+    sensor: &mut LogLumSensor,
+) -> std::result::Result<PrivacyCaptureOutcome, VisionAbort> {
+    let watch = EpochWatch::new(privacy_epoch, captured_epoch);
+    if sensitive_hit {
+        privacy_epoch.fetch_add(1, Ordering::AcqRel);
+        rgb.fill(0);
+        sensor.purge_privacy_residue();
+        return Err(VisionAbort::PrivacyLocked);
+    }
+    if watch.check().is_err() {
+        rgb.fill(0);
+        sensor.purge_privacy_residue();
+        return Err(VisionAbort::PrivacyLocked);
+    }
+    let masked_patches = redact_rgb_for_naflex(
+        rgb,
+        w,
+        h,
+        redaction_zones,
+        DEFAULT_MAX_PATCHES,
+        &Preprocess::SIGLIP2,
+    );
+    Ok(PrivacyCaptureOutcome {
+        masked_patches,
+        sensor_primed: sensor.is_primed(),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use image::Luma;
+    use lv_spatial::egoexo::ViewObs;
+    use lv_spatial::planar::{PhysicalFormFactor, SurfaceClassHint};
 
     #[test]
     fn kks_repair_and_fact_gate_preserve_guardrails() {
@@ -596,5 +910,171 @@ mod tests {
         haz_tel.insert("dg_docs_present".into(), 1.0);
         let err = evaluate_trade_interlock_profile("hazmat_inbound", &haz_tel, Some("sup-hse-02")).unwrap_err();
         assert!(err.contains("G3_INTERCEPT_INTERLOCK_ORDER"));
+    }
+
+    #[test]
+    fn manual_amount_sql_polarity_and_self_reinstating_quarantine_work() {
+        assert!(guard_trade_manual_amount(1000, 900, 0).is_ok());
+        assert!(guard_trade_manual_amount(1000, 1200, 300).is_ok());
+        assert_eq!(
+            guard_trade_manual_amount(1000, 1500, 300),
+            Err(AgentVerdict::G2BlockUnprovenEdit)
+        );
+
+        assert!(validate_trade_sql_filter("doc_id = 'PO-2026' AND updated_at > 0").is_ok());
+        assert!(validate_trade_sql_filter("1=1; DROP TABLE docs").is_err());
+
+        assert!(detect_trade_clause_polarity_flip(
+            "부분 선적 가능",
+            "부분 선적 불가",
+            1_000,
+            2_000
+        ));
+        assert!(!detect_trade_clause_polarity_flip(
+            "1ST SHIPMENT 100 CTN",
+            "2ND SHIPMENT 100 CTN",
+            1_000,
+            2_000
+        ));
+
+        let mut book = TradeQuarantineBook::new();
+        assert!(book.record_amendment("trade.lc", "LC-1", "LC-1-AMD1", 1_000, 2_000, 2_100));
+        assert!(book.is_superseded("trade.lc", "LC-1"));
+        assert_eq!(book.final_operative_doc("trade.lc", "LC-1"), "LC-1-AMD1");
+
+        book.revoke_amendment("LC-1-AMD1");
+        assert!(!book.is_superseded("trade.lc", "LC-1"));
+        assert_eq!(book.final_operative_doc("trade.lc", "LC-1"), "LC-1");
+    }
+
+    #[test]
+    fn scanned_trade_precheck_blocks_illegible_and_restores_borderless_grid() {
+        let intr = Intrinsics::pinhole(1280, 720, 60.0);
+        let pose = Pose::at_pos(0.0, 1.6, 0.0);
+        let cfg = ReadabilityGateCfg::default();
+        let obs = ViewObs {
+            origin: [0.0, 1.6, 0.0],
+            point: [0.0, 1.0, 1.5],
+            sigma_z: 0.005,
+            sigma_theta: 0.002,
+            weight: 1.0,
+        };
+        let mut patch = PlanarPatch3D {
+            center_w: [0.0, 1.0, 1.5],
+            normal_w: [0.0, 0.0, -1.0],
+            tangent_u_w: [1.0, 0.0, 0.0],
+            tangent_v_w: [0.0, 1.0, 0.0],
+            width_mm: 210.0,
+            height_mm: 297.0,
+            form_factor: PhysicalFormFactor::IsoA4,
+            hint: SurfaceClassHint::PaperDocument,
+            corners_w: [[0.0; 3]; 4],
+            corners_px: [[200.0, 100.0], [1000.0, 100.0], [1000.0, 600.0], [200.0, 600.0]],
+            effective_px_per_mm_u: 2.0,
+            effective_px_per_mm_v: 6.0,
+            view_cos: 0.95,
+            depth_hole_frac: 0.0,
+            plane_rmse_m: 0.001,
+            sigma_z_m: 0.002,
+            inliers: 128,
+            view_obs: obs,
+        };
+
+        let mut gray = GrayImage::from_pixel(200, 110, Luma([252]));
+        for y_band in [12u32, 46, 80] {
+            for col in [15u32, 60, 105, 150] {
+                for y in y_band..y_band + 16 {
+                    for x in col..col + 24 {
+                        gray.put_pixel(x, y, Luma([30]));
+                    }
+                }
+            }
+        }
+
+        let blocked = precheck_scanned_trade_page(&gray, &patch, &intr, &pose, &cfg);
+        assert!(matches!(blocked.readability, ReadabilityVerdict::NeedReposition(_)));
+        assert!(!blocked.allow_vlm);
+        assert_eq!(blocked.vlm_calls, 0);
+
+        patch.effective_px_per_mm_u = 6.0;
+        let passed = precheck_scanned_trade_page(&gray, &patch, &intr, &pose, &cfg);
+        assert!(matches!(passed.readability, ReadabilityVerdict::Pass { .. }));
+        assert!(passed.allow_vlm);
+        assert_eq!(passed.vlm_calls, 1);
+        assert_eq!(passed.tiles.len(), 16);
+        assert_eq!(passed.virtual_grid_valleys_x.len(), 3);
+        assert_eq!(passed.virtual_grid_valleys_y.len(), 2);
+        assert_eq!(passed.gridline_luma, 180);
+    }
+
+    #[test]
+    fn staged_guard_and_privacy_capture_enforce_lease_and_zeroize() {
+        let guard = TradeStagedGuard::new(vec![10u32, 20u32]);
+        let sum = guard
+            .run_read_staged(
+                |eng| {
+                    Ok(StagedSnapshot {
+                        rev: eng.rev,
+                        input: eng.state.clone(),
+                    })
+                },
+                |inp| Ok(inp.iter().sum::<u32>()),
+                |eng, _rev, total| {
+                    eng.state.push(total);
+                    Ok(Commit::Done(total))
+                },
+            )
+            .expect("staged commit");
+        assert_eq!(sum, 30);
+        assert_eq!(guard.gpu_lease(), GpuLeaseState::LouisExclusive);
+        guard.enter_coexist_sim();
+        assert_eq!(guard.gpu_lease(), GpuLeaseState::CoexistSim);
+        guard.acquire_stage_pinned_lock();
+        assert!(matches!(
+            guard.gpu_lease(),
+            GpuLeaseState::StagePinnedLock { .. }
+        ));
+        guard.release_stage_pinned_lock();
+        assert_eq!(guard.gpu_lease(), GpuLeaseState::LouisExclusive);
+
+        let w = 64;
+        let h = 64;
+        let mut sensor = LogLumSensor::new(w, h, 0.15);
+        let bgra = vec![200u8; w * h * 4];
+        sensor.process_bgra(&bgra);
+        assert!(sensor.is_primed());
+
+        let epoch = AtomicU64::new(0);
+        let mut rgb = vec![120u8; w * h * 3];
+        let ok = capture_privacy_shield_rgb(
+            &mut rgb,
+            w,
+            h,
+            &[(0.1, 0.1, 0.3, 0.3)],
+            &epoch,
+            0,
+            false,
+            &mut sensor,
+        )
+        .expect("partial redaction succeeds");
+        assert!(!ok.masked_patches.is_empty());
+        assert!(ok.sensor_primed);
+        assert!(rgb.iter().any(|&b| b == 0));
+
+        let err = capture_privacy_shield_rgb(
+            &mut rgb,
+            w,
+            h,
+            &[],
+            &epoch,
+            0,
+            true,
+            &mut sensor,
+        )
+        .expect_err("sensitive screen triggers lockdown");
+        assert_eq!(err, VisionAbort::PrivacyLocked);
+        assert_eq!(epoch.load(Ordering::Acquire), 1);
+        assert!(rgb.iter().all(|&b| b == 0));
+        assert!(!sensor.is_primed());
     }
 }

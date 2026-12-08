@@ -46,10 +46,16 @@ lv-agent.workspace = true
 lv-core.workspace = true
 lv-doc = { workspace = true, features = ["docs-io"] }
 lv-domain.workspace = true
+lv-planar.workspace = true
+lv-router.workspace = true
+lv-screen.workspace = true
+lv-spatial.workspace = true
 num = "0.4.3"
 once_cell = "1.18"
 premium-discount-distill.workspace = true
+premium-discount-nms.workspace = true
 premium-discount-relay.workspace = true
+premium-discount-verdict.workspace = true
 # Stanza 실행기 (src/stanza.rs 는 이 crate 의 stanza 를 감싸는 층). ONNX Runtime 은 실행할 때 불러옴(runtime-load).
 premium-discount-nlp = { workspace = true, features = ["stanza"] }
 rand = "0.8"

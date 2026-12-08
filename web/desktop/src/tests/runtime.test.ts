@@ -31,7 +31,7 @@ describe("getRootDomain", () => {
     expect(getRootDomain(host)).toBe(root);
   });
 
-  it.fails("BUG-RT-1 runtime.ts:201 two-part TLD check is a raw endsWith(), so www.costco.kr / www.telecom.my are not reduced", () => {
+  it("BUG-RT-1 runtime.ts:201 two-part TLD check is a raw endsWith(), so www.costco.kr / www.telecom.my are not reduced", () => {
     expect(getRootDomain("www.costco.kr")).toBe("costco.kr");
     expect(getRootDomain("www.telecom.my")).toBe("telecom.my");
   });
@@ -129,21 +129,21 @@ describe("decodeBlob", () => {
     expect(gzip('{"a":1}').length).toBeLessThanOrEqual(50);
   });
 
-  it.fails("BUG-RT-2 runtime.ts:176 base64 gzip payloads of <= 50 bytes are never gunzipped (decoded as {})", () => {
+  it("BUG-RT-2 runtime.ts:176 base64 gzip payloads of <= 50 bytes are never gunzipped (decoded as {})", () => {
     expect(decodeBlob(base64(gzip('{"a":1}')))).toEqual({ a: 1 });
   });
 
-  it.fails("BUG-RT-3 runtime.ts:154-155 a Uint8Array view is decoded from its whole underlying buffer, not the view", () => {
+  it("BUG-RT-3 runtime.ts:154-155 a Uint8Array view is decoded from its whole underlying buffer, not the view", () => {
     const view = new TextEncoder().encode('xx{"a":1}').subarray(2);
     expect(decodeBlob(view)).toEqual({ a: 1 });
   });
 
-  it.fails("BUG-RT-4 runtime.ts:172a JSON primitive string ('42') is returned as a number, not an object", () => {
+  it("BUG-RT-4 runtime.ts:172a JSON primitive string ('42') is returned as a number, not an object", () => {
     const decoded = decodeBlob("42");
     expect(typeof decoded === "object" && decoded !== null && !Array.isArray(decoded)).toBe(true);
   });
 
-  it.fails("BUG-RT-4 runtime.ts:172the string 'null' decodes to null, not an object", () => {
+  it("BUG-RT-4 runtime.ts:172the string 'null' decodes to null, not an object", () => {
     expect(decodeBlob("null")).toEqual({});
   });
 });

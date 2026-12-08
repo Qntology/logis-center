@@ -431,6 +431,44 @@ pub fn fuse_query_tracks_with_nms(
     fuse_query_tracks(&filled, k)
 }
 
+/// Applies raw-score-proportional `AdaptiveScopeBoost` to in-scope documents without allowing
+/// a borderline in-scope floor hit to invert a strongly higher-scoring out-of-scope document (`LC-PD-02`).
+pub fn apply_adaptive_scope_boost(
+    ranked: &[(String, f32)],
+    in_scope_ids: &std::collections::HashSet<String>,
+    boost: premium_discount_nms::scope::AdaptiveScopeBoost,
+) -> Vec<(String, f32)> {
+    let mut out: Vec<(String, f32)> = ranked
+        .iter()
+        .map(|(id, score)| {
+            let boosted = if in_scope_ids.contains(id) {
+                score + boost.boost(*score)
+            } else {
+                *score
+            };
+            (id.clone(), boosted)
+        })
+        .collect();
+    out.sort_by(|a, b| {
+        b.1.total_cmp(&a.1)
+            .then_with(|| a.0.cmp(&b.0))
+    });
+    out
+}
+
+/// Single-stage NMS-normalized RRF + proportional `AdaptiveScopeBoost` fusion (`LC-PD-02`).
+pub fn fuse_query_tracks_with_nms_and_scope(
+    query: &str,
+    docs: &[(String, String)],
+    tracks: FusionTracks<'_>,
+    k: f32,
+    in_scope_ids: &std::collections::HashSet<String>,
+    boost: premium_discount_nms::scope::AdaptiveScopeBoost,
+) -> Vec<(String, f32)> {
+    let fused = fuse_query_tracks_with_nms(query, docs, tracks, k);
+    apply_adaptive_scope_boost(&fused, in_scope_ids, boost)
+}
+
 /// 🌟 [CONDITION GROUNDING] 조건 값이 이 행의 칸에 실제로 있는지 봅니다. 프론트엔드의 contains 와 같이 대소문자를 무시합니다.
 pub fn field_contains(row: &Value, field: &str, value: &str) -> bool {
     let want = value.to_lowercase();
@@ -501,5 +539,26 @@ mod tests {
             FUSION_K,
         );
         assert_eq!(fused, expected_single);
+    }
+
+    #[test]
+    fn adaptive_scope_boost_prevents_floor_inversion_and_boosts_strong_match() {
+        let boost = premium_discount_nms::scope::AdaptiveScopeBoost {
+            full: 0.12,
+            floor: 0.42,
+            ramp: 0.12,
+            min_frac: 0.25,
+        };
+        let in_scope = std::collections::HashSet::from(["weak-in".to_string(), "strong-in".to_string()]);
+        let ranked = vec![
+            ("out-strong".to_string(), 0.52),
+            ("weak-in".to_string(), 0.43),
+            ("strong-in".to_string(), 0.49),
+        ];
+        // weak-in (0.43 + 0.03 = 0.46) < out-strong (0.52), while strong-in (0.49 + 0.09 = 0.58) > out-strong (0.52).
+        let boosted = apply_adaptive_scope_boost(&ranked, &in_scope, boost);
+        assert_eq!(boosted[0].0, "strong-in");
+        assert_eq!(boosted[1].0, "out-strong");
+        assert_eq!(boosted[2].0, "weak-in");
     }
 }

@@ -141,8 +141,12 @@ export function resetSyncBackoff(): void {
 // =====================================================================
 // 🌟 [SHARED BLOB CODEC]
 //  trading(trading.logis.center) Worker 가 내려 주는 gzip/base64 BLOB 포맷을 풉니다.
-//  (구 main.ts 의 BLOB 디코더 원본과 동작이 100% 동일합니다)
+//  (BUG-RT-2/3/4 수정: <= 50B gzip 허용, TypedArray 뷰 오프셋 슬라이싱, 비객체 JSON 가드)
 // =====================================================================
+function asPlainObject(v: unknown): any {
+    return v && typeof v === "object" && !Array.isArray(v) ? v : {};
+}
+
 export function decodeBlob(rawData: any): any {
     const pako = (window as any).pako;
     try {
@@ -151,16 +155,20 @@ export function decodeBlob(rawData: any): any {
             let arr: Uint8Array | null = null;
             if (Array.isArray(raw)) {
                 arr = new Uint8Array(raw);
+            } else if (ArrayBuffer.isView(raw)) {
+                arr = new Uint8Array(raw.buffer, raw.byteOffset, raw.byteLength);
+            } else if (raw instanceof ArrayBuffer) {
+                arr = new Uint8Array(raw);
             } else if (raw.buffer) {
-                arr = new Uint8Array(raw.buffer);
+                arr = new Uint8Array(raw.buffer, raw.byteOffset ?? 0, raw.byteLength ?? raw.buffer.byteLength);
             } else if (Object.keys(raw).length > 0 && !isNaN(Number(Object.keys(raw)[0]))) {
                 arr = new Uint8Array(Object.values(raw) as number[]);
             }
             if (arr) {
                 try {
-                    return JSON.parse(pako ? pako.ungzip(arr, { to: 'string' }) : new TextDecoder('utf-8').decode(arr));
+                    return asPlainObject(JSON.parse(pako ? pako.ungzip(arr, { to: 'string' }) : new TextDecoder('utf-8').decode(arr)));
                 } catch (e) {
-                    return JSON.parse(new TextDecoder('utf-8').decode(arr));
+                    return asPlainObject(JSON.parse(new TextDecoder('utf-8').decode(arr)));
                 }
             }
             return raw;
@@ -169,14 +177,14 @@ export function decodeBlob(rawData: any): any {
             // 🌟 [BASE64 GZIP PATH] Worker 가 BLOB 을 base64 로 직렬화했거나
             //    구버전 Rust upsert_items 가 base64(gzip) 로 저장한 경우를 처리합니다.
             try {
-                return JSON.parse(rawData);
+                return asPlainObject(JSON.parse(rawData));
             } catch (_jsonErr) {
                 try {
                     const rawBytes = Uint8Array.from(atob(rawData), c => c.charCodeAt(0));
-                    if (rawBytes.length > 50 && rawBytes[0] === 0x1f && rawBytes[1] === 0x8b) {
-                        return JSON.parse(pako ? pako.ungzip(rawBytes, { to: 'string' }) : new TextDecoder('utf-8').decode(rawBytes));
+                    if (rawBytes.length >= 2 && rawBytes[0] === 0x1f && rawBytes[1] === 0x8b) {
+                        return asPlainObject(JSON.parse(pako ? pako.ungzip(rawBytes, { to: 'string' }) : new TextDecoder('utf-8').decode(rawBytes)));
                     }
-                    return JSON.parse(new TextDecoder('utf-8').decode(rawBytes));
+                    return asPlainObject(JSON.parse(new TextDecoder('utf-8').decode(rawBytes)));
                 } catch (_b64Err) {
                     return {};
                 }
@@ -198,7 +206,8 @@ export const twoPartDomains = ["co.kr","co.uk","co.jp","com.cn","co.in","com.mx"
 
 export function getRootDomain(hostname: string) {
     const host = hostname.split('.');
-    const isTwoPart = twoPartDomains.some(domain => hostname.endsWith(domain));
+    const lower = hostname.toLowerCase();
+    const isTwoPart = twoPartDomains.some(domain => lower === domain || lower.endsWith("." + domain));
     if (isTwoPart && host.length >= 3) {
         return host[host.length - 3] + "." + host[host.length - 2] + "." + host[host.length - 1];
     } else if (host.length >= 2) {
