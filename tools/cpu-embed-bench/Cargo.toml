@@ -12,7 +12,7 @@ description = "Mac/Linux CPU verification 3-2: profile of the granite embedding 
 [dependencies]
 candle-core = { path = "../../../candle-rocm-vulkan/candle-core", default-features = false }
 candle-nn = { path = "../../../candle-rocm-vulkan/candle-nn", default-features = false }
-premium-discount-cpu-kernels = { git = "https://github.com/Qntology/premium-discount", rev = "584a4558a6750bd7ab0e529305b872c287d40a44" }
+premium-discount-cpu-kernels = { git = "https://github.com/Qntology/premium-discount", rev = "c5564f4d38643d9f7709e72b88f1025f8bf63756" }
 rayon = "1.10"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

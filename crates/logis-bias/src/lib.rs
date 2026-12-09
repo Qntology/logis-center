@@ -13,5 +13,6 @@ pub mod bank;
 pub mod bias_schema;
 pub mod entity;
 pub mod lang_utils;
+pub mod lexicon_export;
 pub mod query_lang;
 pub mod time_guide;

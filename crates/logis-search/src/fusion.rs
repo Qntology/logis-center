@@ -467,6 +467,8 @@ pub fn apply_adaptive_scope_boost(
 }
 
 /// Single-stage NMS-normalized RRF + proportional `AdaptiveScopeBoost` fusion (`LC-PD-02`).
+/// Normalizes fused RRF scores by the top score into `[0, 1]` before applying `AdaptiveScopeBoost`
+/// so rank-compressed RRF values (`~0.047..0.22`) reach the cosine boost floor (`0.42`).
 pub fn fuse_query_tracks_with_nms_and_scope(
     query: &str,
     docs: &[(String, String)],
@@ -475,8 +477,111 @@ pub fn fuse_query_tracks_with_nms_and_scope(
     in_scope_ids: &std::collections::HashSet<String>,
     boost: premium_discount_nms::scope::AdaptiveScopeBoost,
 ) -> Vec<(String, f32)> {
-    let fused = fuse_query_tracks_with_nms(query, docs, tracks, k);
+    let mut fused = fuse_query_tracks_with_nms(query, docs, tracks, k);
+    if let Some(top) = fused.first().map(|(_, s)| *s) {
+        if top > 0.0 && top.is_finite() {
+            let inv = 1.0 / top;
+            for (_, score) in &mut fused {
+                *score *= inv;
+            }
+        }
+    }
     apply_adaptive_scope_boost(&fused, in_scope_ids, boost)
+}
+
+/// Configuration for Hill-2 convex dense+sparse fusion on `[0, 1]` scale.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Hill2FusionConfig {
+    pub alpha: f32,
+    pub k_sparse: f32,
+    pub floor_cosine: f32,
+    pub expected_embed_dim: Option<usize>,
+}
+
+impl Default for Hill2FusionConfig {
+    fn default() -> Self {
+        Self {
+            alpha: 0.65,
+            k_sparse: 1.0,
+            floor_cosine: 0.0,
+            expected_embed_dim: None,
+        }
+    }
+}
+
+/// Per-document signal input for [`fuse_hill2_convex`] and [`fuse_hill2_with_scope_and_guards`].
+#[derive(Debug, Clone, Copy)]
+pub struct Hill2DocInput<'a> {
+    pub id: &'a str,
+    pub dense_cosine: f32,
+    pub sparse_bm25: f32,
+    pub embed_dim: Option<usize>,
+}
+
+/// Computes `alpha * dense + (1 - alpha) * Hill2(sparse_bm25)` while dropping non-finite inputs
+/// and embedding dimension mismatches when `cfg.expected_embed_dim` is set.
+pub fn fuse_hill2_convex(
+    docs: &[Hill2DocInput<'_>],
+    cfg: &Hill2FusionConfig,
+) -> Vec<(String, f32)> {
+    let alpha = if cfg.alpha.is_finite() {
+        cfg.alpha.clamp(0.0, 1.0)
+    } else {
+        0.65
+    };
+    let k_sp = if cfg.k_sparse.is_finite() && cfg.k_sparse > 1e-6 {
+        cfg.k_sparse
+    } else {
+        1.0
+    };
+    let floor = if cfg.floor_cosine.is_finite() {
+        cfg.floor_cosine
+    } else {
+        0.0
+    };
+
+    let mut out: Vec<(String, f32)> = Vec::with_capacity(docs.len());
+    for doc in docs {
+        if !doc.dense_cosine.is_finite() || !doc.sparse_bm25.is_finite() {
+            continue;
+        }
+        if let Some(exp_dim) = cfg.expected_embed_dim {
+            if doc.embed_dim != Some(exp_dim) {
+                continue;
+            }
+        }
+        let dense_clamped = doc.dense_cosine.clamp(0.0, 1.0);
+        let dense_term = if dense_clamped < floor { 0.0 } else { dense_clamped };
+        let sparse_term = if doc.sparse_bm25 > 0.0 {
+            let x = doc.sparse_bm25 / k_sp;
+            let x2 = x * x;
+            x2 / (1.0 + x2)
+        } else {
+            0.0
+        };
+        let score = alpha * dense_term + (1.0 - alpha) * sparse_term;
+        if score.is_finite() {
+            out.push((doc.id.to_string(), score));
+        }
+    }
+    out.sort_by(|a, b| b.1.total_cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    out
+}
+
+/// Applies ledger ghost-ID filtering, [`fuse_hill2_convex`], and proportional [`AdaptiveScopeBoost`].
+pub fn fuse_hill2_with_scope_and_guards(
+    docs: &[Hill2DocInput<'_>],
+    cfg: &Hill2FusionConfig,
+    valid_ledger_ids: Option<&std::collections::HashSet<String>>,
+    in_scope_ids: &std::collections::HashSet<String>,
+    boost: premium_discount_nms::scope::AdaptiveScopeBoost,
+) -> Vec<(String, f32)> {
+    let filtered: Vec<Hill2DocInput<'_>> = match valid_ledger_ids {
+        Some(valid) => docs.iter().copied().filter(|d| valid.contains(d.id)).collect(),
+        None => docs.to_vec(),
+    };
+    let ranked = fuse_hill2_convex(&filtered, cfg);
+    apply_adaptive_scope_boost(&ranked, in_scope_ids, boost)
 }
 
 /// 🌟 [CONDITION GROUNDING] 조건 값이 이 행의 칸에 실제로 있는지 봅니다. 프론트엔드의 contains 와 같이 대소문자를 무시합니다.
@@ -578,5 +683,98 @@ mod tests {
         let domains = query_domains("주문 반품 건", &vocab);
         assert!(domains.contains(&"order".to_string()));
         assert!(domains.contains(&"claim".to_string()));
+    }
+
+    #[test]
+    fn rrf_with_nms_and_scope_normalizes_before_adaptive_boost() {
+        let docs = vec![
+            ("d1".to_string(), "invoice alpha".to_string()),
+            ("d2".to_string(), "invoice beta".to_string()),
+            ("d3".to_string(), "unrelated gamma".to_string()),
+        ];
+        let vec_track = vec!["d1".to_string(), "d2".to_string(), "d3".to_string()];
+        let fts_track = vec!["d2".to_string(), "d1".to_string()];
+        let in_scope = std::collections::HashSet::from(["d2".to_string()]);
+        let boost = premium_discount_nms::scope::AdaptiveScopeBoost {
+            full: 0.12,
+            floor: 0.42,
+            ramp: 0.12,
+            min_frac: 0.25,
+        };
+        let res = fuse_query_tracks_with_nms_and_scope(
+            "invoice",
+            &docs,
+            FusionTracks {
+                vector: &vec_track,
+                fts: &fts_track,
+                ..Default::default()
+            },
+            FUSION_K,
+            &in_scope,
+            boost,
+        );
+        // Without normalization, top RRF ~0.095 < floor (0.42) so boost would be 0.
+        // With top-normalization, d1 & d2 start near 1.0 and in-scope d2 receives full boost (> 1.0).
+        let d2_score = res.iter().find(|(id, _)| id == "d2").unwrap().1;
+        assert!(d2_score > 1.0, "expected normalized RRF + boost > 1.0, got {d2_score}");
+        assert_eq!(res[0].0, "d2");
+    }
+
+    #[test]
+    fn hill2_hybrid_regimes_dim_guard_and_ghost_ledger_filter_work() {
+        let cfg = Hill2FusionConfig {
+            alpha: 0.65,
+            k_sparse: 2.0,
+            floor_cosine: 0.10,
+            expected_embed_dim: Some(256),
+        };
+        let docs = vec![
+            // Regime 1: high dense + high sparse
+            Hill2DocInput { id: "both-strong", dense_cosine: 0.88, sparse_bm25: 4.0, embed_dim: Some(256) },
+            // Regime 2: high dense + zero sparse
+            Hill2DocInput { id: "dense-only", dense_cosine: 0.90, sparse_bm25: 0.0, embed_dim: Some(256) },
+            // Regime 3: zero dense + high sparse
+            Hill2DocInput { id: "sparse-only", dense_cosine: 0.0, sparse_bm25: 6.0, embed_dim: Some(256) },
+            // Regime 4: weak both (dense below floor_cosine -> zeroed)
+            Hill2DocInput { id: "weak-both", dense_cosine: 0.05, sparse_bm25: 0.2, embed_dim: Some(256) },
+            // Guard checks: dim mismatch, NaN, and ghost ledger ID
+            Hill2DocInput { id: "wrong-dim", dense_cosine: 0.99, sparse_bm25: 9.0, embed_dim: Some(768) },
+            Hill2DocInput { id: "nan-doc", dense_cosine: f32::NAN, sparse_bm25: 5.0, embed_dim: Some(256) },
+            Hill2DocInput { id: "ghost-doc", dense_cosine: 0.99, sparse_bm25: 9.0, embed_dim: Some(256) },
+        ];
+        let valid_ledger = std::collections::HashSet::from([
+            "both-strong".to_string(),
+            "dense-only".to_string(),
+            "sparse-only".to_string(),
+            "weak-both".to_string(),
+            "wrong-dim".to_string(),
+            "nan-doc".to_string(),
+        ]);
+        let in_scope = std::collections::HashSet::from(["dense-only".to_string()]);
+        let boost = premium_discount_nms::scope::AdaptiveScopeBoost {
+            full: 0.12,
+            floor: 0.42,
+            ramp: 0.12,
+            min_frac: 0.25,
+        };
+        let ranked = fuse_hill2_with_scope_and_guards(
+            &docs,
+            &cfg,
+            Some(&valid_ledger),
+            &in_scope,
+            boost,
+        );
+        let ids: Vec<&str> = ranked.iter().map(|(id, _)| id.as_str()).collect();
+        assert_eq!(ids.len(), 4, "guards must drop wrong-dim, nan-doc, and ghost-doc: {ranked:?}");
+        assert!(!ids.contains(&"wrong-dim"));
+        assert!(!ids.contains(&"nan-doc"));
+        assert!(!ids.contains(&"ghost-doc"));
+        assert_eq!(ids[3], "weak-both");
+
+        let raw_convex = fuse_hill2_convex(&docs[..4], &cfg);
+        assert_eq!(raw_convex[0].0, "both-strong");
+        assert!(raw_convex[1].0 == "dense-only");
+        assert!(raw_convex[2].0 == "sparse-only");
+        assert!(raw_convex[0].1 <= 1.0 && raw_convex[3].1 >= 0.0);
     }
 }

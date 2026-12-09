@@ -1215,30 +1215,31 @@ pub fn bank_neutral_key_matrix<V: AsRef<Vec<f32>>>(
             if let Some(pv) = pv { raw_p[ki][i] = pv[i]; }
         }
     }
-    // ── ④ 행 기준선 + 전역 pooled σ ──
-    //    뱅크마다 σ 를 쓰면 1구 뱅크의 z 가 무한히 부풀기 때문에 pooled 를 씁니다.
+    // ── ④ 행 기준선 + 전역 pooled σ (n > 2) / 오프라인 등방 프로브 QB-Affine 보정 (n <= 2) ──
     let single = n <= 2;
     let mut pooled_var = 0.0f32;
     let mut pooled_cnt = 0usize;
     let mut mu_b = vec![0.0f32; m];
     let mut mu_p = vec![0.0f32; m];
-    for ki in 0..m {
-        let (mut sb, mut sp, mut c) = (0.0f32, 0.0f32, 0usize);
-        for i in 0..n {
-            if raw_b[ki][i] == f32::MIN { continue; }
-            sb += raw_b[ki][i];
-            if raw_p[ki][i] != f32::MIN { sp += raw_p[ki][i]; }
-            c += 1;
-        }
-        if c == 0 { continue; }
-        mu_b[ki] = sb / c as f32;
-        mu_p[ki] = sp / c as f32;
-        if c > 2 {
+    if !single {
+        for ki in 0..m {
+            let (mut sb, mut sp, mut c) = (0.0f32, 0.0f32, 0usize);
             for i in 0..n {
                 if raw_b[ki][i] == f32::MIN { continue; }
-                let d = raw_b[ki][i] - mu_b[ki];
-                pooled_var += d * d;
-                pooled_cnt += 1;
+                sb += raw_b[ki][i];
+                if raw_p[ki][i] != f32::MIN { sp += raw_p[ki][i]; }
+                c += 1;
+            }
+            if c == 0 { continue; }
+            mu_b[ki] = sb / c as f32;
+            mu_p[ki] = sp / c as f32;
+            if c > 2 {
+                for i in 0..n {
+                    if raw_b[ki][i] == f32::MIN { continue; }
+                    let d = raw_b[ki][i] - mu_b[ki];
+                    pooled_var += d * d;
+                    pooled_cnt += 1;
+                }
             }
         }
     }
@@ -1248,34 +1249,118 @@ pub fn bank_neutral_key_matrix<V: AsRef<Vec<f32>>>(
         1.0
     };
     // ── ⑤ 행 센터링 + 편견 상쇄 ──
-    //    🌟 [SINGLE QUERY GUARD] 질의가 1개뿐이면 열 방향 (col_mu, col_sd) 표준화로
-    //       다수 질의 분기(Zb - Zp)와 동일한 z-스케일을 유지합니다.
-    let mut col_mu = vec![0.0f32; n];
-    let mut col_sd = vec![0.08f32; n];
+    //    🌟 [QB-AFFINE SINGLE/DUAL QUERY GUARD] n <= 2 일 때는 오프라인 등방 프로브 128개로
+    //       각 뱅크 Max-Pool 분포의 (mu_probe, sd_probe) 를 보정해 뱅크 크기 편향을 제거합니다.
+    let mut qb_mu_b = vec![0.0f32; m];
+    let mut qb_sd_b = vec![1.0f32; m];
+    let mut qb_mu_p = vec![0.0f32; m];
+    let mut qb_sd_p = vec![1.0f32; m];
     if single {
-        for i in 0..n {
-            let (mut s, mut c) = (0.0f32, 0usize);
-            for ki in 0..m {
-                if raw_b[ki][i] != f32::MIN {
-                    s += raw_b[ki][i];
-                    c += 1;
+        let dim = queries
+            .iter()
+            .find(|q| q.iter().any(|&x| x != 0.0))
+            .map(|q| q.len())
+            .unwrap_or(0);
+        if dim > 0 {
+            let probes_ref: std::sync::Arc<Vec<Vec<f32>>> = if dim == premium_discount_quant::lvq4::LVQ4_DIM {
+                static PROBES_256: std::sync::OnceLock<std::sync::Arc<Vec<Vec<f32>>>> = std::sync::OnceLock::new();
+                PROBES_256
+                    .get_or_init(|| {
+                        std::sync::Arc::new(premium_discount_quant::lvq4::ProbeSketch128Q8::global().decode_256())
+                    })
+                    .clone()
+            } else {
+                static OTHER_PROBES: std::sync::OnceLock<
+                    std::sync::Mutex<HashMap<usize, std::sync::Arc<Vec<Vec<f32>>>>>,
+                > = std::sync::OnceLock::new();
+                let map_mutex = OTHER_PROBES.get_or_init(|| std::sync::Mutex::new(HashMap::new()));
+                let mut map = map_mutex.lock().unwrap_or_else(|e| e.into_inner());
+                map.entry(dim)
+                    .or_insert_with(|| {
+                        std::sync::Arc::new(premium_discount_quant::lvq4::generate_isotropic_probes(
+                            premium_discount_quant::lvq4::PROBE_SKETCH_COUNT,
+                            dim,
+                            premium_discount_quant::lvq4::PROBE_SEED,
+                        ))
+                    })
+                    .clone()
+            };
+
+            let normalize_indices = |indices: &[usize], src: &[(String, String, V)]| -> Vec<Vec<f32>> {
+                indices
+                    .iter()
+                    .filter_map(|&idx| {
+                        let e = src[idx].2.as_ref();
+                        if e.len() != dim {
+                            return None;
+                        }
+                        let norm_sq: f32 = e.iter().map(|x| x * x).sum();
+                        if norm_sq <= 1e-24 {
+                            return None;
+                        }
+                        let inv = 1.0 / norm_sq.sqrt();
+                        Some(e.iter().map(|x| x * inv).collect::<Vec<f32>>())
+                    })
+                    .collect()
+            };
+
+            let probe_stats_from_indices = |unit_vecs: &[Vec<f32>], raw_indices: &[usize], src: &[(String, String, V)]| -> (f32, f32) {
+                if probes_ref.is_empty() || raw_indices.is_empty() {
+                    return (0.0, 1.0);
                 }
+                let use_fast_unit = unit_vecs.len() == raw_indices.len();
+                let mut sum = 0.0f64;
+                let mut sq = 0.0f64;
+                let mut cnt = 0usize;
+                for q_probe in probes_ref.iter() {
+                    let mut mp = f32::MIN;
+                    if use_fast_unit {
+                        for eu in unit_vecs {
+                            let d: f32 = q_probe.iter().zip(eu.iter()).map(|(a, b)| a * b).sum();
+                            if d > mp { mp = d; }
+                        }
+                    } else {
+                        for &idx in raw_indices {
+                            let e = src[idx].2.as_ref();
+                            if e.iter().all(|&x| x == 0.0) { continue; }
+                            let d = cosine_similarity(q_probe, e);
+                            if d > mp { mp = d; }
+                        }
+                    }
+                    if mp != f32::MIN {
+                        let v = mp as f64;
+                        sum += v;
+                        sq += v * v;
+                        cnt += 1;
+                    }
+                }
+                if cnt == 0 {
+                    return (0.0, 1.0);
+                }
+                let mu = sum / (cnt as f64);
+                let var = (sq / (cnt as f64) - mu * mu).max(0.0);
+                (mu as f32, (var.sqrt() as f32).max(0.02))
+            };
+
+            let mut prej_stats_cache: HashMap<String, (f32, f32)> = HashMap::new();
+            for (gname, list) in prej_idx.iter() {
+                let unit_p = normalize_indices(list, prejudice);
+                prej_stats_cache.insert(gname.clone(), probe_stats_from_indices(&unit_p, list, prejudice));
             }
-            if c > 0 {
-                let mu = s / c as f32;
-                col_mu[i] = mu;
-                if c >= 2 {
-                    let var = (0..m)
-                        .filter(|&ki| raw_b[ki][i] != f32::MIN)
-                        .map(|ki| {
-                            let d = raw_b[ki][i] - mu;
-                            d * d
-                        })
-                        .sum::<f32>()
-                        / c as f32;
-                    col_sd[i] = var.sqrt().max(1e-3);
-                } else {
-                    col_sd[i] = 0.08;
+
+            for (ki, key) in order.iter().enumerate() {
+                let bi = &bias_idx[key];
+                let unit_b = normalize_indices(bi, bias);
+                let (mub, sdb) = probe_stats_from_indices(&unit_b, bi, bias);
+                qb_mu_b[ki] = mub;
+                qb_sd_b[ki] = sdb;
+
+                if let Some(&(mup, sdp)) = prej_stats_cache
+                    .get(key)
+                    .or_else(|| key_cat.get(key).and_then(|c| prej_stats_cache.get(c)))
+                {
+                    qb_mu_p[ki] = mup;
+                    qb_sd_p[ki] = sdp;
                 }
             }
         }
@@ -1285,11 +1370,11 @@ pub fn bank_neutral_key_matrix<V: AsRef<Vec<f32>>>(
         for i in 0..n {
             if raw_b[ki][i] == f32::MIN { continue; }
             if single {
-                let zb = (raw_b[ki][i] - col_mu[i]) / col_sd[i];
+                let zb = (raw_b[ki][i] - qb_mu_b[ki]) / qb_sd_b[ki];
                 let zp = if raw_p[ki][i] == f32::MIN {
                     0.0
                 } else {
-                    ((raw_p[ki][i] - col_mu[i]) / col_sd[i]).max(0.0)
+                    ((raw_p[ki][i] - qb_mu_p[ki]) / qb_sd_p[ki]).max(0.0)
                 };
                 net[ki][i] = zb - zp;
             } else {
@@ -1338,6 +1423,23 @@ pub fn bank_neutral_key_scores<V: AsRef<Vec<f32>>>(
         .collect();
     out.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
     out
+}
+
+/// Returns `true` when one field name is a strict sub-bag of tokens of the other
+/// (e.g. `"amount"` inside `"total_amount"`, but `false` for identical field names).
+pub fn field_name_contains(a: &str, b: &str) -> bool {
+    let toks = |s: &str| -> Vec<String> {
+        s.split(|c: char| c == '_' || c == ' ' || c == '-')
+            .map(|t| t.trim().to_lowercase())
+            .filter(|t| !t.is_empty())
+            .collect()
+    };
+    let (ta, tb) = (toks(a), toks(b));
+    if ta.is_empty() || tb.is_empty() || ta == tb {
+        return false;
+    }
+    let (small, big) = if ta.len() <= tb.len() { (&ta, &tb) } else { (&tb, &ta) };
+    small.iter().all(|t| big.iter().any(|x| x == t))
 }
 // =====================================================================
 // 🌟 [RELATIVE PREJUDICE GATE] 절대 대소 비교를 상대 우위 비교로 교체합니다.
@@ -1804,26 +1906,78 @@ pub fn is_functional_word_chunk(
 //    그 결과 계절 감지 LLM 이 오염된 컨텍스트를 받아 'autumn' 을 환각했습니다.
 //    코사인 경쟁 이전에 완전일치(==)로 확정하면 이 경로가 물리적으로 사라집니다.
 //    부분문자열 포함(contains)이 아니라 배열 원소 완전일치이므로 의미 판정이 아닙니다.
+struct CategoryExactIndex {
+    exact_map: std::collections::HashMap<String, Vec<String>>,
+    /// Sorted by descending `char_len` (stable in `sorted_iter` order within equal lengths).
+    prefix_entries: Vec<(String, usize, String, String)>,
+}
+
+fn exact_match_category_index(category: &str) -> Option<&'static CategoryExactIndex> {
+    static CACHE: std::sync::OnceLock<std::collections::HashMap<String, CategoryExactIndex>> =
+        std::sync::OnceLock::new();
+    let cache = CACHE.get_or_init(|| {
+        let mut by_cat = std::collections::HashMap::new();
+        let Some(root) = crate::parsing::BIAS_DICT.as_object() else {
+            return by_cat;
+        };
+        for (cat, cat_val) in logis_schema::json_order::sorted_iter(root) {
+            let Some(node) = cat_val.as_object() else {
+                continue;
+            };
+            let mut exact_map: std::collections::HashMap<String, Vec<String>> =
+                std::collections::HashMap::new();
+            let mut prefix_entries: Vec<(String, usize, String, String)> = Vec::new();
+            let mut has_any = false;
+            for (key, val) in logis_schema::json_order::sorted_iter(node) {
+                let Some(arr) = val.get("exact_match").and_then(|v| v.as_array()) else {
+                    continue;
+                };
+                has_any = true;
+                for item in arr {
+                    let Some(s) = item.as_str() else {
+                        continue;
+                    };
+                    let sl_raw = s.to_lowercase();
+                    let keys_vec = exact_map.entry(sl_raw).or_default();
+                    if !keys_vec.contains(key) {
+                        keys_vec.push(key.clone());
+                    }
+
+                    let trimmed = s.trim();
+                    if trimmed.is_empty() {
+                        continue;
+                    }
+                    let sl = trimmed.to_lowercase();
+                    let char_len = sl.chars().count();
+                    if char_len >= 2 {
+                        prefix_entries.push((key.clone(), char_len, trimmed.to_string(), sl));
+                    }
+                }
+            }
+            if has_any {
+                prefix_entries.sort_by(|a, b| b.1.cmp(&a.1));
+                by_cat.insert(
+                    cat.clone(),
+                    CategoryExactIndex {
+                        exact_map,
+                        prefix_entries,
+                    },
+                );
+            }
+        }
+        by_cat
+    });
+    cache.get(category)
+}
+
 pub fn exact_match_filter_keys(category: &str, chunk: &str) -> Vec<String> {
     let c = chunk.trim();
     if c.is_empty() { return Vec::new(); }
     let lower = c.to_lowercase();
-
-    let node = match crate::parsing::BIAS_DICT.get(category).and_then(|v| v.as_object()) {
-        Some(n) => n,
-        None => return Vec::new(),
-    };
-    let mut keys: Vec<String> = Vec::new();
-    for (key, val) in logis_schema::json_order::sorted_iter(node) {
-        let arr = match val.get("exact_match").and_then(|v| v.as_array()) { Some(a) => a, None => continue };
-        let hit = arr
-            .iter()
-            .any(|item| item.as_str().map_or(false, |s| s == c || s.to_lowercase() == lower));
-        if hit && !keys.contains(key) {
-            keys.push(key.clone());
-        }
-    }
-    keys
+    exact_match_category_index(category)
+        .and_then(|idx| idx.exact_map.get(&lower))
+        .cloned()
+        .unwrap_or_default()
 }
 
 pub fn exact_match_filter_key(category: &str, chunk: &str) -> Option<String> {
@@ -1848,32 +2002,35 @@ pub fn exact_match_filter_key(category: &str, chunk: &str) -> Option<String> {
 //   Some((필터 키, 매칭된 접두 리터럴)) / 접두 후보가 없으면 None
 pub fn prefix_match_filter_stem(category: &str, chunk: &str) -> Option<(String, String)> {
     let c = chunk.trim();
-    if c.chars().count() < 3 { return None; }
+    let lower_chars = c.chars().count();
+    if lower_chars < 3 { return None; }
     let lower = c.to_lowercase();
 
-    let node = crate::parsing::BIAS_DICT.get(category)?.as_object()?;
+    let idx = exact_match_category_index(category)?;
     let mut best_key = String::new();
     let mut best_stem = String::new();
+    let mut best_len = 0usize;
     let mut tied = false;
 
-    for (key, val) in logis_schema::json_order::sorted_iter(node) {
-        let arr = match val.get("exact_match").and_then(|v| v.as_array()) { Some(a) => a, None => continue };
-        for item in arr {
-            let s = match item.as_str() { Some(x) => x.trim(), None => continue };
-            if s.is_empty() { continue; }
-            let sl = s.to_lowercase();
-            if sl.chars().count() < 2 { continue; }
-            if sl.chars().count() >= lower.chars().count() { continue; }
-            if !lower.starts_with(&sl) { continue; }
-            let n = sl.chars().count();
-            let cur = best_stem.chars().count();
-            if n > cur {
-                best_stem = s.to_string();
-                best_key = key.clone();
-                tied = false;
-            } else if n == cur && *key != best_key {
-                tied = true;
-            }
+    for (key, n, s, sl) in &idx.prefix_entries {
+        let n = *n;
+        if best_len > 0 && n < best_len {
+            break;
+        }
+        if n >= lower_chars {
+            continue;
+        }
+        if !lower.starts_with(sl.as_str()) {
+            continue;
+        }
+        if n > best_len {
+            best_len = n;
+            best_stem = s.clone();
+            best_key = key.clone();
+            tied = false;
+        } else if n == best_len && *key != best_key {
+            tied = true;
+            break;
         }
     }
 
@@ -2319,22 +2476,30 @@ pub const TRADE_TITLE_CJK_RIGHT_EDGE: &[char] = &[
     '编', '編', '金', '总', '總', '日', '项', '項', '条', '條', '开', '開', '一', '也', '是', '有', '列', '数', '數',
 ];
 
+fn trade_title_cjk_index() -> &'static Vec<(Vec<char>, String, Vec<String>)> {
+    static CJK_INDEX: std::sync::OnceLock<Vec<(Vec<char>, String, Vec<String>)>> =
+        std::sync::OnceLock::new();
+    CJK_INDEX.get_or_init(|| {
+        let mut keys: Vec<(Vec<char>, String, Vec<String>)> = trade_title_index()
+            .0
+            .iter()
+            .filter(|(k, _, sp)| *sp && k.chars().count() >= 2 && k.chars().all(trade_title_cjk_char))
+            .map(|(k, codes, _)| (k.chars().collect(), k.clone(), codes.clone()))
+            .collect();
+        keys.sort_by(|a, b| b.0.len().cmp(&a.0.len()));
+        keys
+    })
+}
+
 fn trade_title_cjk_spans(token: &str) -> Vec<(usize, String, Vec<String>, bool)> {
     let norm: Vec<char> = lower_alnum(token).chars().collect();
     if !norm.iter().any(|c| trade_title_cjk_char(*c)) {
         return Vec::new();
     }
-    let mut keys: Vec<(&String, &Vec<String>)> = trade_title_index()
-        .0
-        .iter()
-        .filter(|(k, _, sp)| *sp && k.chars().count() >= 2 && k.chars().all(trade_title_cjk_char))
-        .map(|(k, codes, _)| (k, codes))
-        .collect();
-    keys.sort_by(|a, b| b.0.chars().count().cmp(&a.0.chars().count()));
+    let keys = trade_title_cjk_index();
     let mut used = vec![false; norm.len()];
     let mut out: Vec<(usize, String, Vec<String>, bool)> = Vec::new();
-    for (k, codes) in keys {
-        let kc: Vec<char> = k.chars().collect();
+    for (kc, k, codes) in keys {
         if kc.len() > norm.len() {
             continue;
         }
@@ -8281,5 +8446,82 @@ mod label_surface_tests {
         ];
         let assign = exclusive_assign(&m, 0.10, 0.03);
         assert!(assign[0].is_some() && assign[1].is_some());
+    }
+
+    #[test]
+    fn g4_qb_affine_single_query_neutrality_and_n2_overlap_hold() {
+        use premium_discount_quant::lvq4::{generate_isotropic_probes, LVQ4_DIM};
+
+        let dim = LVQ4_DIM;
+        let bank_a_vecs = generate_isotropic_probes(128, dim, 10_001);
+        let bank_b_vecs = generate_isotropic_probes(6, dim, 20_002);
+        let mut bias = Vec::with_capacity(128 + 6);
+        for v in bank_a_vecs {
+            bias.push(("cat".to_string(), "big_bank".to_string(), v));
+        }
+        for v in bank_b_vecs {
+            bias.push(("cat".to_string(), "small_bank".to_string(), v));
+        }
+        let prej: Vec<(String, String, Vec<f32>)> = Vec::new();
+
+        // n = 1 OOD neutrality: average over multiple probe-independent bank draws to ensure ~50% parity
+        let ood_queries = generate_isotropic_probes(500, dim, 99_999);
+        let mut big_wins = 0usize;
+        for q in &ood_queries {
+            let scores = bank_neutral_key_scores(std::slice::from_ref(q), &bias, &prej);
+            if scores[0].0 == "big_bank" {
+                big_wins += 1;
+            }
+        }
+        let win_rate = (big_wins as f64) / (ood_queries.len() as f64);
+        assert!(
+            (0.40..=0.60).contains(&win_rate),
+            "QB-Affine n=1 OOD win rate should be near 50% (got {win_rate:.3})"
+        );
+
+        // n = 2 overlapping in-domain spans: both target-aligned queries rank target #1 with positive net
+        let target_proto = &bias[128].2;
+        let noise_proto = &bias[0].2;
+        let mut passed = 0usize;
+        for trial in 0..100usize {
+            let orth = &ood_queries[trial];
+            let q1: Vec<f32> = target_proto
+                .iter()
+                .zip(orth.iter())
+                .map(|(a, b)| 0.85 * a + 0.15 * b)
+                .collect();
+            let q2: Vec<f32> = target_proto
+                .iter()
+                .zip(noise_proto.iter())
+                .map(|(a, b)| 0.85 * a + 0.10 * b)
+                .collect();
+            let (keys, net, _) = bank_neutral_key_matrix(&[q1, q2], &bias, &prej);
+            let target_idx = keys.iter().position(|k| k == "small_bank").unwrap();
+            let other_idx = 1 - target_idx;
+            if net[target_idx][0] > net[other_idx][0] && net[target_idx][1] > net[other_idx][1]
+                && net[target_idx][0] > 0.0
+                && net[target_idx][1] > 0.0
+            {
+                passed += 1;
+            }
+        }
+        assert!(passed >= 99, "n=2 overlapping target pass rate must be >= 99% (got {passed}%)");
+    }
+
+    #[test]
+    fn cached_exact_prefix_and_field_name_contains_match_spec() {
+        assert!(field_name_contains("amount", "total_amount"));
+        assert!(field_name_contains("Total-Amount", "amount"));
+        assert!(!field_name_contains("amount", "amount"));
+        assert!(!field_name_contains("incoterms", "container_measurement"));
+
+        let exact = exact_match_filter_keys("analytic_page_filters", "checkout");
+        assert!(exact.contains(&"checkout".to_string()), "exact={exact:?}");
+        assert_eq!(
+            exact_match_filter_key("analytic_page_filters", "CHECKOUT").as_deref(),
+            Some("checkout")
+        );
+        let stem = prefix_match_filter_stem("analytic_event_filters", "클릭한게");
+        assert_eq!(stem.as_ref().map(|(k, _)| k.as_str()), Some("click"), "stem={stem:?}");
     }
 }
