@@ -1225,15 +1225,21 @@ pub async fn cross_mode_lineage_join(
     store: &VectorStore,
     results: &mut Vec<Value>,
     query: &str,
+    cc: &str,
     emit: &(dyn Fn(&str) + Send + Sync),
 ) -> usize {
     let Some(intent) = logis_search::trade_domain::parse_cross_mode_lineage_intent(query) else {
         return 0;
     };
-    let rows = match store
-        .fetch_all_scoped_items(Some("mode IN ('shipping', 'commerce')".to_string()))
-        .await
-    {
+    let filter = if cc.trim().is_empty() {
+        "mode IN ('shipping', 'commerce')".to_string()
+    } else {
+        format!(
+            "mode IN ('shipping', 'commerce') AND cc = '{}'",
+            cc.trim().replace('\'', "''")
+        )
+    };
+    let rows = match store.fetch_all_scoped_items(Some(filter)).await {
         Ok(r) => r,
         Err(_) => return 0,
     };
@@ -1246,7 +1252,11 @@ pub async fn cross_mode_lineage_join(
                 .get("superseded_by")
                 .and_then(|x| x.as_str())
                 .map_or(false, |s| !s.trim().is_empty());
-            if !is_relay_placeholder(&v) && (wants_superseded || !is_sup) {
+            let is_ph = is_relay_placeholder(&v)
+                || v.get(crate::utils::canonical::LEDGER_KEY)
+                    .and_then(|x| x.as_str())
+                    .map_or(false, |s| s.trim() == "placeholder");
+            if !is_ph && (wants_superseded || !is_sup) {
                 modes.insert(r.id.clone(), r.mode.clone());
                 docs.push((r.id, v));
             }
@@ -1308,8 +1318,8 @@ pub async fn cross_mode_lineage_join(
         }
         let doc_mode = modes.get(&doc_id).map(String::as_str).unwrap_or("");
         let direction_ok = match intent.direction {
-            "forward_recall" | "unshipped_inventory" => doc_mode == "commerce" || !path.is_empty(),
-            "reverse_trace" => doc_mode == "shipping" || !path.is_empty(),
+            "forward_recall" | "unshipped_inventory" => doc_mode == "commerce",
+            "reverse_trace" => doc_mode == "shipping",
             _ => true,
         };
         if !direction_ok {

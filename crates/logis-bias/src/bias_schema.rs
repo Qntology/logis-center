@@ -293,7 +293,11 @@ pub fn trade_schema_triples(doc_type: &str) -> Vec<(String, String, String)> {
     }
 
     // 🌟 조건부 : 이 서식의 overlay 만 얹습니다.
-    if let Some(ov) = node.get("overlay").and_then(|o| o.get(doc_type)) {
+    let doc_upper = doc_type.trim().to_ascii_uppercase();
+    if let Some(ov) = node
+        .get("overlay")
+        .and_then(|o| o.get(doc_type).or_else(|| o.get(&doc_upper)))
+    {
         absorb(ov, &mut out);
     }
 
@@ -690,7 +694,14 @@ pub fn get_list_schema_fields(page_type: &str, _href: &str, lang: &str) -> Vec<(
             }
         }
     }
-    match page_type {
+    let page_type_norm = if page_type.eq_ignore_ascii_case("shipping_doc") {
+        "shipping_doc".to_string()
+    } else if is_trade_doc_type(page_type) {
+        page_type.trim().to_ascii_uppercase()
+    } else {
+        page_type.trim().to_ascii_lowercase()
+    };
+    match page_type_norm.as_str() {
         "tracking" => {
             add("id,link", "", "id link tracking", "");
             add("status", "String", "status delivery", "");
@@ -982,7 +993,14 @@ pub fn get_detail_schema_fields(page_type: &str, _href: &str, lang: &str) -> Vec
             }
         }
     }
-    match page_type {
+    let page_type_norm = if page_type.eq_ignore_ascii_case("shipping_doc") {
+        "shipping_doc".to_string()
+    } else if is_trade_doc_type(page_type) {
+        page_type.trim().to_ascii_uppercase()
+    } else {
+        page_type.trim().to_ascii_lowercase()
+    };
+    match page_type_norm.as_str() {
         "tracking" => {
             add("id,link", "", "id link tracking", "");
             add("status", "String", "status delivery", "");
@@ -1171,4 +1189,18 @@ pub fn get_detail_schema_fields(page_type: &str, _href: &str, lang: &str) -> Vec
         }
     }
     fields
+}
+
+#[cfg(test)]
+mod audit_bias_schema_tests {
+    use super::*;
+
+    #[test]
+    fn schema_definitions_handles_lowercase_trade_and_commerce() {
+        let bl = get_detail_schema_fields("bl", "", "en");
+        let bl_upper = get_detail_schema_fields("BL", "", "en");
+        assert_eq!(bl, bl_upper);
+        let goods = get_list_schema_fields("goods", "", "en");
+        assert!(goods.iter().any(|(f, _, _, _)| f == "sale_price" || f == "title"));
+    }
 }

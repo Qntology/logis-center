@@ -1111,6 +1111,12 @@ pub fn extract_data_payload_ranges(user_text: &str) -> Vec<(usize, usize)> {
         "[TEXT TO ANALYZE]",
         "[CANDIDATES]",
         "[SOURCE]",
+        "[JSON CONTEXT]",
+        "[VECTOR MATCH RESULT]",
+        "[DATE CANDIDATES]",
+        "[LINK CANDIDATES]",
+        "[SCHEMA DEFINITIONS]",
+        "[OUTPUT FORMAT]",
     ];
     const ALL_SECTION_HEADERS: &[&str] = &[
         "[TASK]",
@@ -1127,6 +1133,10 @@ pub fn extract_data_payload_ranges(user_text: &str) -> Vec<(usize, usize)> {
         "[TEXT TO ANALYZE]",
         "[CANDIDATES]",
         "[SOURCE]",
+        "[JSON CONTEXT]",
+        "[VECTOR MATCH RESULT]",
+        "[DATE CANDIDATES]",
+        "[LINK CANDIDATES]",
     ];
     fn match_section_header(line: &str, headers: &[&'static str]) -> Option<(&'static str, usize)> {
         let lead_ws = line.len() - line.trim_start().len();

@@ -60,6 +60,69 @@ pub fn turbo_kv_ready(device: &candle_core::Device, head_dim: usize) -> bool {
     turbo_kv_active(device) && accel_check::turbo_quant_ok(device, head_dim)
 }
 
+/// Checks whether `raw` contains a balanced top-level JSON object (`{...}`) or array (`[...]`)
+/// after stripping optional leading whitespace and markdown code fences (` ```json ` / ` ``` `).
+/// Determines the outer container by whichever of `{` or `[` appears first, tracking string
+/// escapes so braces/brackets inside JSON string literals never trigger premature early-stop.
+pub fn is_balanced_json_complete(raw: &str) -> bool {
+    let mut s = raw.trim();
+    if let Some(rest) = s.strip_prefix("```json") {
+        s = rest.trim_start();
+    } else if let Some(rest) = s.strip_prefix("```") {
+        s = rest.trim_start();
+    }
+    if let Some(rest) = s.strip_suffix("```") {
+        s = rest.trim_end();
+    }
+    let obj_at = s.find('{');
+    let arr_at = s.find('[');
+    let (start, open_ch, close_ch) = match (obj_at, arr_at) {
+        (Some(o), Some(a)) if o < a => (o, '{', '}'),
+        (Some(_), Some(a)) => (a, '[', ']'),
+        (Some(o), None) => (o, '{', '}'),
+        (None, Some(a)) => (a, '[', ']'),
+        (None, None) => return false,
+    };
+    let tail = &s[start..];
+    if !tail.ends_with(close_ch) {
+        return false;
+    }
+    let mut depth = 0i32;
+    let mut in_string = false;
+    let mut escape = false;
+    let mut started = false;
+    for c in tail.chars() {
+        if escape {
+            escape = false;
+            continue;
+        }
+        if in_string {
+            if c == '\\' {
+                escape = true;
+            } else if c == '"' {
+                in_string = false;
+            }
+            continue;
+        }
+        match c {
+            '"' => in_string = true,
+            ch if ch == open_ch => {
+                depth += 1;
+                started = true;
+            }
+            ch if ch == close_ch => {
+                depth -= 1;
+                if started && depth == 0 {
+                    // Only complete if this closing delimiter is at the very end.
+                    return true;
+                }
+            }
+            _ => {}
+        }
+    }
+    false
+}
+
 /// 🌟 [TURBO-KV] 이번 forward 에 압축 캐시 경로를 쓸지 (Qwen3 / QwenVL).
 /// - 기본 FP8 형식: 첫 프리필 청크부터 씁니다. (과거 이력은 압축본, 현재 청크는 원본으로 계산)
 /// - 4bit 등 저비트 형식: 프리필은 기존 경로로 계산하고, 디코딩(q_len == 1)부터 이력을 한 번에
@@ -2560,4 +2623,17 @@ pub fn legacy_working_set_trim() {
     unsafe { extern "C" { fn malloc_trim(pad: usize) -> i32; } malloc_trim(0); }
     #[cfg(target_os = "macos")]
     unsafe { extern "C" { fn malloc_zone_pressure_relief(zone: *mut std::ffi::c_void, goal: usize) -> usize; } malloc_zone_pressure_relief(std::ptr::null_mut(), 0); }
+}
+
+#[cfg(test)]
+mod audit_balanced_json_tests {
+    use super::is_balanced_json_complete;
+
+    #[test]
+    fn balanced_json_handles_arrays_fences_and_escapes() {
+        assert!(!is_balanced_json_complete("[{\"a\": 1}"));
+        assert!(is_balanced_json_complete("[{\"a\": 1}, {\"b\": \"x]y\"}]"));
+        assert!(is_balanced_json_complete("```json\n{\"k\": \"v\\\"}\"}\n```"));
+        assert!(!is_balanced_json_complete("{\"k\": \"unclosed"));
+    }
 }

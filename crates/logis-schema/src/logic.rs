@@ -429,7 +429,7 @@ pub fn doc_type_to_code(doc_type: &str) -> String {
         "EXPORT DECLARATION" => "ED".to_string(),
         "IMPORT DECLARATION" => "ID".to_string(),
         "CUSTOMS INVOICE" => "CINV".to_string(),
-        "CERTIFICATE OF ORIGIN" => "CO".to_string(),
+        "CERTIFICATE OF ORIGIN" | "COO" => "CO".to_string(),
         "CUSTOMS CLEARANCE CERTIFICATE" => "CCC".to_string(),
         "CERTIFICATE OF NON-MANIPULATION" => "CNM".to_string(),
         "CONSIGNMENT SUMMARY INVOICE" => "CSI".to_string(),

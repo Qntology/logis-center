@@ -52,7 +52,7 @@ impl DocRequirementSlot {
             Self::CommercialInvoice => &["CI", "CINV", "CSI"],
             Self::PackingList => &["PL"],
             Self::TransportDoc => &["BL", "HBL", "MBL", "SWB", "AWB", "MAWB", "HAWB", "FCR"],
-            Self::CustomsDeclaration => &["ED", "ID", "CCC", "EL"],
+            Self::CustomsDeclaration => &["ED", "ID", "CCC", "EL", "POA", "BIZ_LIC"],
             Self::OriginCertificate => &["CO", "CNM"],
             Self::InspectionQuality => &["IC", "WC", "CA", "COA", "PHYTO", "PC", "HC", "FC", "BEN_CERT", "CDR"],
             Self::DangerousGoods => &["DGD", "MSDS"],
@@ -71,7 +71,7 @@ pub fn slot_of_doc_type(doc_type: &str) -> Option<DocRequirementSlot> {
         "BL" | "HBL" | "MBL" | "SWB" | "AWB" | "MAWB" | "HAWB" | "FCR" | "DO" | "AN" | "SA" | "BC" | "BK" | "SR" | "CM" | "POD" | "WR" => {
             Some(DocRequirementSlot::TransportDoc)
         }
-        "ED" | "ID" | "CCC" | "EL" => Some(DocRequirementSlot::CustomsDeclaration),
+        "ED" | "ID" | "CCC" | "EL" | "POA" | "BIZ_LIC" => Some(DocRequirementSlot::CustomsDeclaration),
         "CO" | "CNM" => Some(DocRequirementSlot::OriginCertificate),
         "IC" | "WC" | "CA" | "COA" | "PHYTO" | "PC" | "HC" | "FC" | "BEN_CERT" | "CDR" => {
             Some(DocRequirementSlot::InspectionQuality)
@@ -133,8 +133,23 @@ fn num_field(doc: &Value, keys: &[&str]) -> Option<f64> {
                     }
                 }
                 Value::String(s) => {
-                    let cleaned: String = s.chars().filter(|c| c.is_ascii_digit() || *c == '.').collect();
-                    if let Ok(f) = cleaned.parse::<f64>() {
+                    let mut token = String::new();
+                    let mut started = false;
+                    let mut seen_dot = false;
+                    for c in s.chars() {
+                        if c.is_ascii_digit() {
+                            started = true;
+                            token.push(c);
+                        } else if c == ',' && started {
+                            continue;
+                        } else if c == '.' && started && !seen_dot {
+                            seen_dot = true;
+                            token.push(c);
+                        } else if started {
+                            break;
+                        }
+                    }
+                    if let Ok(f) = token.parse::<f64>() {
                         if f.is_finite() && f > 0.0 {
                             return Some(f);
                         }
@@ -655,33 +670,28 @@ pub fn materialize_trade_lot(lot_ref: &str, raw_docs: &[Value]) -> LotMaterializ
     let customs_check = verify_korean_customs(&active_docs);
     let switch_bl_detected = detect_switch_bl(&active_docs).is_some();
 
+    let push_ci = |dst: &mut Vec<String>, val: String| {
+        if !dst.iter().any(|existing| existing.eq_ignore_ascii_case(&val)) {
+            dst.push(val);
+        }
+    };
     let mut party_triad = PartyTriad::default();
     for d in &active_docs {
         let t = extract_party_triad(d);
         for x in t.principals_sender {
-            if !party_triad.principals_sender.contains(&x) {
-                party_triad.principals_sender.push(x);
-            }
+            push_ci(&mut party_triad.principals_sender, x);
         }
         for x in t.principals_recipient {
-            if !party_triad.principals_recipient.contains(&x) {
-                party_triad.principals_recipient.push(x);
-            }
+            push_ci(&mut party_triad.principals_recipient, x);
         }
         for x in t.logistics_agents {
-            if !party_triad.logistics_agents.contains(&x) {
-                party_triad.logistics_agents.push(x);
-            }
+            push_ci(&mut party_triad.logistics_agents, x);
         }
         for x in t.financial_intermediaries {
-            if !party_triad.financial_intermediaries.contains(&x) {
-                party_triad.financial_intermediaries.push(x);
-            }
+            push_ci(&mut party_triad.financial_intermediaries, x);
         }
         for x in t.notify_parties {
-            if !party_triad.notify_parties.contains(&x) {
-                party_triad.notify_parties.push(x);
-            }
+            push_ci(&mut party_triad.notify_parties, x);
         }
     }
 
@@ -1345,5 +1355,17 @@ mod tests {
         assert!(mat.missing_slots.is_empty(), "{:?}", mat.missing_slots);
         assert!(mat.audit_flags.is_empty(), "{:?}", mat.audit_flags);
         assert_eq!(mat.audit_class, AuditClass::ClassA);
+    }
+
+    #[test]
+    fn taxonomy_and_num_field_first_token() {
+        assert_eq!(doc_type_to_code("COO"), "CO");
+        assert_eq!(slot_of_doc_type("POA"), Some(DocRequirementSlot::CustomsDeclaration));
+        assert_eq!(slot_of_doc_type("BIZ_LIC"), Some(DocRequirementSlot::CustomsDeclaration));
+        assert!(crate::canonical::is_fallback_auto_id("AUTO-123"));
+        assert!(crate::canonical::is_fallback_auto_id("task_abc"));
+        assert!(!crate::canonical::is_fallback_auto_id("BL-2026-001"));
+        let d = json!({"weight_gross": "10.5 kg (net 9.2 kg)"});
+        assert_eq!(num_field(&d, &["weight_gross"]), Some(10.5));
     }
 }

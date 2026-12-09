@@ -4502,11 +4502,14 @@ impl crate::model::LogisModel {
                             o.insert("canonical_relay_key".to_string(), json!(relay_key));
                         }
                     }
-                    let _vision_verify = crate::model::trade_verify::verify_and_enrich_extracted_trade_doc(
+                    let vision_verify = crate::model::trade_verify::verify_and_enrich_extracted_trade_doc(
                         doc_type,
                         &mut final_data,
                         &hashed_id,
                     );
+                    for w in &vision_verify.warnings {
+                        emit_term(&format!("  ⚠️ [VISION VERIFY] {}", w));
+                    }
                     crate::scheduler::relay_ledger::add_delta(
                         &mut vision_stats,
                         doc_type,
@@ -4866,7 +4869,10 @@ impl crate::model::LogisModel {
                                     obj.insert("type".to_string(), json!(target_type));
                                     obj.insert("index".to_string(), json!(draft_index));
                                     obj.insert(search_key.clone(), json!(link_value.clone()));
-                                    if !reverse_field.is_empty() && reverse_field != search_key.as_str() && !my_number.starts_with("AUTO-") {
+                                    if !reverse_field.is_empty()
+                                        && reverse_field != search_key.as_str()
+                                        && !logis_schema::canonical::is_fallback_auto_id(&my_number)
+                                    {
                                         obj.insert(reverse_field.to_string(), json!(my_number.clone()));
                                     }
                                     obj.insert(crate::logic::trading_index_column(doc_type), json!(index_val));

@@ -1437,7 +1437,14 @@
       "review": ["리뷰", "후기", "bewertung", "rezension", "reseña", "opinión", "avis", "recension", "avaliaç", "beoordeling", "recensie", "recenz", "مراجع", "レビュー", "口コミ", "评价", "评论"],
       "coupon": ["voucher", "쿠폰", "gutschein", "rabattcode", "cupón", "cupon", "cupão", "cupom", "kortingscode", "waardebon", "kupón", "slevov", "قسيمة", "كوبون", "クーポン", "优惠券"],
       "event": ["campaign", "promotion", "이벤트", "기획전", "프로모션", "캠페인", "kampagne", "aktion", "campaña", "promoci", "campagne", "campagn", "promozion", "campanha", "promoç", "kampaň", "akce", "حملة", "حملات", "キャンペーン", "イベント", "活动"],
-      "goods": ["product", "item", "goods", "merchandise", "상품", "제품", "품목", "물건", "商品", "製品", "品物", "产品", "货品", "artikel", "produkt", "producto", "artículo", "articulo", "produit", "prodott", "articol", "produto", "artigo", "zboží", "výrob", "منتج", "سلع", "بضائع"]
+      "goods": ["product", "item", "goods", "merchandise", "상품", "제품", "품목", "물건", "商品", "製品", "品物", "产品", "货品", "artikel", "produkt", "producto", "artículo", "articulo", "produit", "prodott", "articol", "produto", "artigo", "zboží", "výrob", "منتج", "سلع", "بضائع"],
+      "claim": ["return", "refund", "exchange", "claim", "chargeback", "cancel", "반품", "교환", "취소", "환불", "클레임", "회수", "부분취소", "부분환불", "返品", "交換", "返金", "退货", "退款", "storno", "retour", "devolución", "reembolso", "vrácen", "مرتجع"],
+      "settlement": ["settlement", "payout", "commission", "reconciliation", "정산", "수수료", "미지급", "미정산", "대사", "精算", "決済", "结算", "abrechnung", "règlement", "liquidación"],
+      "cs_memo": ["inquiry", "ticket", "cs", "support", "문의", "상담", "고객응대", "메모", "클레임메모", "問い合わせ", "客服", "anfrage"],
+      "order_line": ["order item", "line item", "주문상품", "주문상세", "품목행", "明細", "订单明细"],
+      "sales": ["sales", "revenue", "turnover", "매출", "판매", "판매실적", "売上", "销售额", "umsatz", "ventas"],
+      "receiving": ["receiving", "inbound", "receipt", "입고", "수령", "검수입고", "入庫", "入库", "wareneingang"],
+      "shipping": ["dispatch", "outbound", "fulfillment", "출고", "발송", "선적", "出荷", "发货", "versand"]
     },
     "document_words": ["document", "documents", "docs", "paperwork", "서류", "문서", "書類", "文書", "单据", "文件", "unterlagen", "dokumente", "papiere", "documentos", "documenti", "documentazione", "documentação", "documenten", "dokumenty", "dokumentace", "مستندات", "وثائق"],
     "period_words": ["during", "throughout", "기간", "동안", "期間", "期间", "während", "im zeitraum", "pendant", "durant", "au cours de", "durante", "en el transcurso de", "nel corso di", "no decorrer de", "tijdens", "gedurende", "během", "v průběhu", "po dobu", "خلال", "أثناء", "طوال"],

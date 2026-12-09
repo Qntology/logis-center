@@ -55,28 +55,41 @@ impl crate::model::LogisModel {
         let mut consumed_words: std::collections::HashSet<String> = std::collections::HashSet::new();
 
         for raw_word in query.split_whitespace() {
+            let norm_word: String = raw_word
+                .chars()
+                .map(|c| match c {
+                    '\u{2010}' | '\u{2012}' | '\u{2013}' | '\u{2014}' | '\u{2212}' => '-',
+                    _ => c,
+                })
+                .collect();
             let mut runs: Vec<String> = Vec::new();
             {
                 let mut cur = String::new();
-                for ch in raw_word.chars() {
-                    if ch.is_ascii_alphanumeric() || ch == '-' || ch == '_' {
+                for ch in norm_word.chars() {
+                    if ch.is_ascii_alphanumeric() || ch == '-' || ch == '_' || ch == '/' {
                         cur.push(ch);
-                    } else {
-                        if !cur.is_empty() { runs.push(std::mem::take(&mut cur)); }
+                    } else if !cur.is_empty() {
+                        runs.push(std::mem::take(&mut cur));
                     }
                 }
                 if !cur.is_empty() { runs.push(cur); }
             }
             for core in runs {
-                let core = core.trim_matches(|c| c == '-' || c == '_').to_string();
+                let core = core.trim_matches(|c| c == '-' || c == '_' || c == '/').to_string();
                 if core.chars().count() < 4 { continue; }
-                if !core.contains('-') && !core.contains('_') { continue; }
+                if !core.contains('-') && !core.contains('_') && !core.contains('/') { continue; }
                 if !core.chars().any(|c| c.is_ascii_digit()) { continue; }
-                let prefix: String = core
-                    .chars()
-                    .take_while(|c| c.is_ascii_alphabetic())
-                    .collect::<String>()
-                    .to_uppercase();
+                let upper_core = core.to_uppercase();
+                let prefix = if upper_core.starts_with("BEN_CERT-") || upper_core.starts_with("BEN_CERT_") {
+                    "BEN_CERT".to_string()
+                } else if upper_core.starts_with("BIZ_LIC-") || upper_core.starts_with("BIZ_LIC_") {
+                    "BIZ_LIC".to_string()
+                } else {
+                    upper_core
+                        .chars()
+                        .take_while(|c| c.is_ascii_alphabetic())
+                        .collect::<String>()
+                };
                 if prefix.is_empty() { continue; }
                 if let Some(field) = crate::logic::trade_reference_field_of(&prefix) {
                     if deterministic_refs.iter().any(|(f, _)| f == field) { continue; }
@@ -87,6 +100,7 @@ impl crate::model::LogisModel {
                     deterministic_refs.push((field.to_string(), core.clone()));
                     prefix_hits.push((prefix.clone(), core.clone(), field.to_string()));
                     consumed_words.insert(raw_word.to_string());
+                    consumed_words.insert(core);
                 }
             }
         }
@@ -160,7 +174,7 @@ impl crate::model::LogisModel {
                     }
                 }
 
-                for d in 0..morph_depth {
+                for d in 0..morph_depth.min(4) {
                     let mut changed = false;
                     let mut parts: Vec<String> = Vec::with_capacity(e - s);
                     for i in s..e {
@@ -203,7 +217,7 @@ impl crate::model::LogisModel {
             for (other, other_phrases) in cat_phrases.iter() {
                 if other == cat { continue; }
                 for p in other_phrases.iter() {
-                    if phrases.iter().any(|x| x.eq_ignore_ascii_case(p)) {
+                    if phrases.iter().any(|x| x.to_lowercase() == p.to_lowercase()) {
                         shared_skipped += 1;
                         continue;
                     }
@@ -222,8 +236,9 @@ impl crate::model::LogisModel {
         let mut uniq_d1: Vec<String> = Vec::new();
         let mut d1_index: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
         for (_, _, p) in d1_bias.iter().chain(d1_prej.iter()) {
-            if d1_index.contains_key(p) { continue; }
-            d1_index.insert(p.clone(), uniq_d1.len());
+            let key = p.to_lowercase();
+            if d1_index.contains_key(&key) { continue; }
+            d1_index.insert(key, uniq_d1.len());
             uniq_d1.push(p.clone());
         }
         let mut uniq_d1_embs: Vec<Vec<f32>> = Vec::with_capacity(uniq_d1.len());
@@ -234,7 +249,7 @@ impl crate::model::LogisModel {
         }
         let zero_d1 = vec![0.0f32; logis_schema::embed_space::EMBED_DIM];
         let d1_emb_of = |p: &str| -> Vec<f32> {
-            match d1_index.get(p) {
+            match d1_index.get(&p.to_lowercase()) {
                 Some(&i) => uniq_d1_embs[i].clone(),
                 None => zero_d1.clone(),
             }
@@ -332,19 +347,21 @@ impl crate::model::LogisModel {
             }
         }
 
-        // 🌟 [COVERAGE RESCUE] 게이트를 넘은 후보가 0건이면 최상위 후보를 승격합니다.
+        // 🌟 [COVERAGE RESCUE] 게이트를 넘은 후보가 0건이면 비중복 최상위 후보를 승격합니다.
         if candidates.is_empty() && !rescue_pool.is_empty() {
             rescue_pool.sort_by(|a, b| b.max_cos.partial_cmp(&a.max_cos).unwrap_or(std::cmp::Ordering::Equal));
-            emit_term(&format!(
-                "   🛟 [COVERAGE RESCUE] 게이트 통과 후보가 0건이라 상위 후보 {}건을 승격합니다.",
-                rescue_pool.len().min(4)
-            ));
-            for r in rescue_pool.into_iter().take(4) {
+            let mut promoted = 0usize;
+            for r in rescue_pool.into_iter() {
+                if promoted >= 4 { break; }
+                if candidates.iter().any(|w| r.start < w.end && r.end > w.start) {
+                    continue;
+                }
                 emit_term(&format!(
-                    "      ↳ \"{}\" → {} | Surprisal: {:+.4} | MaxCos: {:.4}",
+                    "      ↳ [RESCUE] \"{}\" → {} | Surprisal: {:+.4} | MaxCos: {:.4}",
                     r.text, r.category, r.score, r.max_cos
                 ));
                 candidates.push(r);
+                promoted += 1;
             }
         }
 
@@ -393,20 +410,23 @@ impl crate::model::LogisModel {
                 }
                 let run_end = i;
                 let gap = all_words[run_start..run_end].join(" ");
-                if let Some(li) = winners.iter().position(|w| w.end == run_start) {
-                    emit_term(&format!("   🧵 [CONTENT BRIDGE] '{}' → LEFT '{}' 에 연결", gap, winners[li].text));
-                    winners[li].end = run_end;
-                    winners[li].text = format!("{} {}", winners[li].text, gap);
-                } else if let Some(ri) = winners.iter().position(|w| w.start == run_end) {
-                    emit_term(&format!("   🧵 [CONTENT BRIDGE] '{}' → RIGHT '{}' 에 연결", gap, winners[ri].text));
-                    winners[ri].start = run_start;
-                    winners[ri].text = format!("{} {}", gap, winners[ri].text);
-                } else {
-                    emit_term(&format!(
-                        "   ⚪ [CONTENT ORPHAN] '{}' 는 붙을 승자 스팬이 없어 조건을 만들지 않습니다.",
-                        gap
-                    ));
+                if run_end - run_start <= 2 {
+                    if let Some(li) = winners.iter().position(|w| w.end == run_start) {
+                        emit_term(&format!("   🧵 [CONTENT BRIDGE] '{}' → LEFT '{}' 에 연결", gap, winners[li].text));
+                        winners[li].end = run_end;
+                        winners[li].text = format!("{} {}", winners[li].text, gap);
+                        continue;
+                    } else if let Some(ri) = winners.iter().position(|w| w.start == run_end) {
+                        emit_term(&format!("   🧵 [CONTENT BRIDGE] '{}' → RIGHT '{}' 에 연결", gap, winners[ri].text));
+                        winners[ri].start = run_start;
+                        winners[ri].text = format!("{} {}", gap, winners[ri].text);
+                        continue;
+                    }
                 }
+                emit_term(&format!(
+                    "   ⚪ [CONTENT ORPHAN] '{}' 는 붙을 승자 스팬이 없어 조건을 만들지 않습니다.",
+                    gap
+                ));
             }
         }
 
@@ -433,7 +453,7 @@ impl crate::model::LogisModel {
             if w.score < d1_gate && !value_near {
                 continue;
             }
-            let tied = w.alts.first().map_or(false, |(_, s)| *s >= w.score * 0.9);
+            let tied = w.alts.first().map_or(false, |(_, s)| (w.score - *s).abs() < 0.15);
             if !tied {
                 continue;
             }
@@ -792,9 +812,8 @@ impl crate::model::LogisModel {
                         winners[*wi].text, g_fields[top.0].0, top.1, g_fields[second.0].0, second.1, gap
                     ));
                 } else if sd > 1e-6 && gap < sd {
-                    crate::utils::score_dynamics::record_confusion(&g_fields[top.0].0, &g_fields[second.0].0, gap);
                     emit_term(&format!(
-                        "   🤝 [D2 VALUE-FIRST CLOSE CALL] \"{}\" | {} ({:.4}) vs {} ({:.4}) | 격차 {:.4} < 후보 {}개의 표준편차 {:.4} — 원점수로 판정하되 다음 회차를 위해 혼동 쌍으로 기록합니다.",
+                        "   🤝 [D2 VALUE-FIRST CLOSE CALL] \"{}\" | {} ({:.4}) vs {} ({:.4}) | 격차 {:.4} < 후보 {}개의 표준편차 {:.4} — 원점수로 판정하며 미검증 혼동 쌍은 기록하지 않습니다.",
                         winners[*wi].text, g_fields[top.0].0, top.1, g_fields[second.0].0, second.1, gap, feas.len(), sd
                     ));
                 } else {
@@ -1417,10 +1436,10 @@ impl crate::model::LogisModel {
                                 best_val[si] = (t_fields[fi].0.clone(), val);
                             }
                             let val_z = if corrected { (val - mean) / sd - val_draw } else { val };
-                            if val > best_val[si].1 || val_z > val_z_of[si] {
-                                val_z_of[si] = val_z_of[si].max(val_z);
+                            if val_z > val_z_of[si] {
+                                val_z_of[si] = val_z;
                             }
-                            let pass = if corrected { val_z > lab_gate } else { val > lab_global };
+                            let pass = val > lab_global && (!corrected || val_z > lab_gate);
                             if !pass { continue; }
                             if !t_prej[fi].is_empty() {
                                 let prej = crate::utils::ai_utils::max_pool_sim(e, &t_prej[fi]);
@@ -1590,8 +1609,9 @@ impl crate::model::LogisModel {
                              format!("자기 분포 이상치 (1위 {:.4} vs 나머지 평균 {:.4} + 표준편차 {:.4})", lab[0].1, mean, sd))
                         }
                     } else {
-                        (lab[0].1 > lab[1].1,
-                         format!("후보가 {}개뿐이라 분포 판정 불가 → 엄격 argmax (1위 {:.4} vs 2위 {:.4})", lab.len(), lab[0].1, lab[1].1))
+                        let decisive_small = lab[0].1 >= 0.65 && (lab[0].1 - lab[1].1) >= 0.08;
+                        (decisive_small,
+                         format!("후보가 {}개뿐이라 보수적 여유 기준 (1위 {:.4} >= 0.65, 격차 {:.4} >= 0.08)", lab.len(), lab[0].1, lab[0].1 - lab[1].1))
                     };
 
                     if !decisive {
@@ -1732,22 +1752,9 @@ impl crate::model::LogisModel {
             "tracking".to_string(), "TRACKING".to_string(),
             "receiving".to_string(), "Receiving".to_string(),
             "shipping".to_string(), "Shipping".to_string(),
-            "shipping_doc".to_string(),
+            "shipping_doc".to_string(), "Unknown".to_string(),
         ];
-        for t in [
-            // 계약 · 결제
-            "PO", "PI", "SC", "LC", "LLC", "CP",
-            // 상거래 · 선적
-            "CI", "CINV", "CSI", "PL", "BL", "HBL", "SWB", "AWB",
-            "BC", "BK", "SA", "DO", "AN", "FCR", "POD", "CM", "FI",
-            // 통관 · 신고
-            "ED", "ID", "CO", "EL", "CCC",
-            // 검사 · 증명
-            "IC", "WC", "CA", "COA", "PHYTO", "PC", "HC", "BEN_CERT", "FC", "CNM",
-            // 특수 · 법무 · 금융
-            "DGD", "MSDS", "POA", "BIZ_LIC", "INS", "IP",
-            "LG", "TR", "CDR", "ICF", "SOA", "DN", "CN", "TI",
-        ] {
+        for t in logis_schema::logic::ALL_TRADE_DOC_CODES.iter().copied() {
             let up = t.to_string();
             let lo = t.to_lowercase();
             if !trade_types.iter().any(|x| x == &up) { trade_types.push(up); }

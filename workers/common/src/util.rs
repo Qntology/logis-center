@@ -63,6 +63,46 @@ pub fn normalize_numeric_homoglyphs(v: &V) -> V {
     V::Str(s.chars().map(homoglyph_digit).collect())
 }
 
+/// `normalizeWaybillHomoglyphs(str)` — 표준 영숫자 운송장/컨테이너/ISO/IATA/SCAC 식별자는 보존하고,
+/// 순수 숫자형 또는 OCR 노이즈만 포함된 번호에 한해 homoglyph 정규화를 적용합니다.
+pub fn normalize_waybill_homoglyphs(v: &V) -> V {
+    let V::Str(s) = v else { return v.clone() };
+    let t = s.trim();
+    if t.is_empty() {
+        return v.clone();
+    }
+    let clean: String = t.chars().filter(|c| c.is_ascii_alphanumeric()).collect();
+    if !clean.is_empty() && clean.chars().all(|c| c.is_ascii_digit()) {
+        return v.clone();
+    }
+    let is_standard_alnum_waybill = {
+        let up = clean.to_ascii_uppercase();
+        let bytes = up.as_bytes();
+        // UPS: 1Z + 16 chars
+        let is_ups = up.starts_with("1Z") && up.len() >= 10;
+        // UPU S10: 2 letters + 9 digits + 2 letters
+        let is_upu_s10 = bytes.len() == 13
+            && bytes[0..2].iter().all(|b| b.is_ascii_uppercase())
+            && bytes[2..11].iter().all(|b| b.is_ascii_digit())
+            && bytes[11..13].iter().all(|b| b.is_ascii_uppercase());
+        // ISO 6346 Container: 4 letters + 7 digits
+        let is_iso_container = bytes.len() == 11
+            && bytes[0..4].iter().all(|b| b.is_ascii_uppercase())
+            && bytes[4..11].iter().all(|b| b.is_ascii_digit());
+        // Standard carrier/doc prefix (2..=5 ASCII uppercase letters followed by >= 4 digits)
+        let alpha_prefix = bytes.iter().take_while(|b| b.is_ascii_uppercase()).count();
+        let rest = &bytes[alpha_prefix..];
+        let is_prefixed = (2..=5).contains(&alpha_prefix)
+            && rest.len() >= 4
+            && rest.iter().filter(|b| b.is_ascii_digit()).count() >= 4;
+        is_ups || is_upu_s10 || is_iso_container || is_prefixed
+    };
+    if is_standard_alnum_waybill {
+        return v.clone();
+    }
+    normalize_numeric_homoglyphs(v)
+}
+
 fn homoglyph_digit(c: char) -> char {
     match c {
         'O' | 'o' | 'Ο' | 'ο' | '○' | '〇' | '０' | 'Ｏ' | 'ｏ' | 'D' => '0',
@@ -226,6 +266,9 @@ mod tests {
         assert_eq!(crc32("hello").unwrap(), 907060870.0);
         assert!(crc32("가").is_err());
         assert_eq!(normalize_numeric_homoglyphs(&V::from("SO-l2B")), V::from("50-128"));
+        assert_eq!(normalize_waybill_homoglyphs(&V::from("1Z999AA10123456784")), V::from("1Z999AA10123456784"));
+        assert_eq!(normalize_waybill_homoglyphs(&V::from("KR123456789KR")), V::from("KR123456789KR"));
+        assert_eq!(normalize_waybill_homoglyphs(&V::from("MSCU1234567")), V::from("MSCU1234567"));
         assert_eq!(get_zero_utc(1_758_824_626_364.0, 1.0), 1_758_672_000_000.0);
     }
 }

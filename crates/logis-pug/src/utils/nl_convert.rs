@@ -61,6 +61,7 @@ pub fn json_to_natural_language(json_val: &serde_json::Value) -> String {
                         "table",
                         "doc_type",
                         "ledger", "relay_origin", "_relay_bound",
+                        "canonical_relay_key", "lot_ref", "contract_ref", "consol_ref",
                     ].contains(&key.as_str()) { continue; }
                     if key.starts_with("rel_") { continue; }
                     if logis_schema::envelope::ENVELOPE_COLUMNS.contains(&key.as_str()) { continue; }
@@ -2768,11 +2769,13 @@ where
     PFut: std::future::Future<Output = ()>,
 {
     let _sds_index_guard = crate::utils::score_dynamics::indexing_guard();
-    const SYSTEM_PROPERTIES: [&str; 17] = [
+    const SYSTEM_PROPERTIES: [&str; 24] = [
         "masked_text", "text", "unclassified", "context_intro", "json_data",
         "updated_at", "created_at", "digest", "index", "views",
         "embed", "node", "item", "detail",
         "table", "doc_type", "mode",
+        "ledger", "relay_origin", "_relay_bound",
+        "canonical_relay_key", "lot_ref", "contract_ref", "consol_ref",
     ];
     const SYSTEM_HASH_PROPERTIES: [&str; 6] = ["id", "ref", "cc", "bcc", "from", "to"];
     let is_system_hash = |t: &str| -> bool {

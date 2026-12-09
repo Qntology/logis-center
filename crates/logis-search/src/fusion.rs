@@ -225,7 +225,19 @@ fn ascii_stem_word_matches(word: &str, term: &str) -> bool {
 ///   주문 · 배송 문서는 상품명을 함께 담아 상품을 찾는 질의에 같이 걸립니다. 합성 평가에서 정답 유형만 놓고 재면 질의 전체 벡터의
 ///   MRR 이 0.47 에서 0.70 으로 오릅니다. 영문 낱말은 어간 경계(orders ✓, orderly ✗), 한글은 합성어(주문번호) 를 고려해 포함 여부로 봅니다.
 pub fn query_domains(query: &str, vocabulary: &[(String, Vec<String>)]) -> Vec<String> {
-    let words: Vec<String> = query.split_whitespace().map(|w| w.to_lowercase()).collect();
+    let words: Vec<String> = query
+        .split_whitespace()
+        .map(|w| {
+            let low = w.to_lowercase();
+            let trimmed = low.trim_matches(|c: char| !c.is_alphanumeric() && c != '\'' && c != '’');
+            trimmed
+                .strip_suffix("'s")
+                .or_else(|| trimmed.strip_suffix("’s"))
+                .unwrap_or(trimmed)
+                .to_string()
+        })
+        .filter(|w| !w.is_empty())
+        .collect();
     let mut out: Vec<String> = Vec::new();
     for (domain, terms) in vocabulary {
         let named = words.iter().any(|w| {
@@ -246,37 +258,35 @@ pub fn query_domains(query: &str, vocabulary: &[(String, Vec<String>)]) -> Vec<S
         }
     }
     let low = query.to_lowercase();
-    if out.is_empty() {
-        const CLAIM_TRIGGERS: &[&str] = &[
-            "반품", "교환", "취소", "환불", "클레임", "회수", "부분취소", "부분환불",
-            "return", "refund", "exchange", "claim", "chargeback", "cancel",
-            "返品", "交換", "返金", "退货", "退款", "storno", "retour", "devolución", "reembolso", "vrácen", "مرتجع",
-        ];
-        const SETTLEMENT_TRIGGERS: &[&str] = &[
-            "정산", "수수료", "미지급", "미정산", "대사",
-            "settlement", "payout", "commission", "reconciliation",
-            "精算", "決済", "结算", "abrechnung", "règlement", "liquidación",
-        ];
-        let has_settlement = SETTLEMENT_TRIGGERS.iter().any(|kw| {
-            if kw.is_ascii() {
-                words.iter().any(|w| ascii_stem_word_matches(w, kw))
-            } else {
-                low.contains(kw)
-            }
-        });
-        let has_claim = CLAIM_TRIGGERS.iter().any(|kw| {
-            if kw.is_ascii() {
-                words.iter().any(|w| ascii_stem_word_matches(w, kw))
-            } else {
-                low.contains(kw)
-            }
-        });
-        if has_settlement {
-            out.push("settlement".to_string());
+    const CLAIM_TRIGGERS: &[&str] = &[
+        "반품", "교환", "취소", "환불", "클레임", "회수", "부분취소", "부분환불",
+        "return", "refund", "exchange", "claim", "chargeback", "cancel",
+        "返品", "交換", "返金", "退货", "退款", "storno", "retour", "devolución", "reembolso", "vrácen", "مرتجع",
+    ];
+    const SETTLEMENT_TRIGGERS: &[&str] = &[
+        "정산", "수수료", "미지급", "미정산", "대사",
+        "settlement", "payout", "commission", "reconciliation",
+        "精算", "決済", "结算", "abrechnung", "règlement", "liquidación",
+    ];
+    let has_settlement = SETTLEMENT_TRIGGERS.iter().any(|kw| {
+        if kw.is_ascii() {
+            words.iter().any(|w| ascii_stem_word_matches(w, kw))
+        } else {
+            low.contains(kw)
         }
-        if has_claim {
-            out.push("claim".to_string());
+    });
+    let has_claim = CLAIM_TRIGGERS.iter().any(|kw| {
+        if kw.is_ascii() {
+            words.iter().any(|w| ascii_stem_word_matches(w, kw))
+        } else {
+            low.contains(kw)
         }
+    });
+    if has_settlement && !out.iter().any(|d| d == "settlement") {
+        out.push("settlement".to_string());
+    }
+    if has_claim && !out.iter().any(|d| d == "claim") {
+        out.push("claim".to_string());
     }
     if out.is_empty() {
         out.push("goods".to_string());
@@ -560,5 +570,13 @@ mod tests {
         assert_eq!(boosted[0].0, "strong-in");
         assert_eq!(boosted[1].0, "out-strong");
         assert_eq!(boosted[2].0, "weak-in");
+    }
+
+    #[test]
+    fn query_domains_captures_claim_alongside_order() {
+        let vocab = vec![("order".to_string(), vec!["주문".to_string()])];
+        let domains = query_domains("주문 반품 건", &vocab);
+        assert!(domains.contains(&"order".to_string()));
+        assert!(domains.contains(&"claim".to_string()));
     }
 }

@@ -855,10 +855,12 @@ pub async fn generate_transliteration_aliases_deferred(
                         }
                     }
                 }
-            } else {
-                // 혼용 모드: "|||" 구분자 포함 문자열은 mixed-script 교정 대상 아님
-                println!("    [MIXED MODE] 언어 통일 문자열이므로 mixed-script 교정 생략");
+            } else if !s1.is_empty() {
+                println!("    [MIXED SCRIPT] 혼용 단어 없음 — PASS-1 결과 유지");
             }
+        } else {
+            // 혼용 모드: "|||" 구분자 포함 문자열은 mixed-script 교정 대상 아님
+            println!("    [MIXED MODE] 언어 통일 문자열이므로 mixed-script 교정 생략");
         }
 
         // 🌟 [MIXED MODE FAST PATH] 혼용 모드에서는 언어 통일 문자열이 이미 생성되어 있으므로

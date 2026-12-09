@@ -119,10 +119,24 @@ impl ChatTemplate {
             }
         }
 
-        let context = context! {
-            messages => flattened_messages,
-            tools => &messages.tools.as_ref(),
-            add_generation_prompt => true,
+        let disable_thinking = flattened_messages.iter().any(|m| {
+            let txt = serde_json::to_string(m).unwrap_or_default();
+            txt.contains("/no_think") || txt.contains("RETURN JSON ONLY")
+        });
+
+        let context = if disable_thinking {
+            context! {
+                messages => flattened_messages,
+                tools => &messages.tools.as_ref(),
+                add_generation_prompt => true,
+                enable_thinking => false,
+            }
+        } else {
+            context! {
+                messages => flattened_messages,
+                tools => &messages.tools.as_ref(),
+                add_generation_prompt => true,
+            }
         };
         let template = self
             .env

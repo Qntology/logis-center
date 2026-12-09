@@ -1217,7 +1217,7 @@ pub fn bank_neutral_key_matrix<V: AsRef<Vec<f32>>>(
     }
     // ── ④ 행 기준선 + 전역 pooled σ ──
     //    뱅크마다 σ 를 쓰면 1구 뱅크의 z 가 무한히 부풀기 때문에 pooled 를 씁니다.
-    let single = n < 2;
+    let single = n <= 2;
     let mut pooled_var = 0.0f32;
     let mut pooled_cnt = 0usize;
     let mut mu_b = vec![0.0f32; m];
@@ -1233,11 +1233,13 @@ pub fn bank_neutral_key_matrix<V: AsRef<Vec<f32>>>(
         if c == 0 { continue; }
         mu_b[ki] = sb / c as f32;
         mu_p[ki] = sp / c as f32;
-        for i in 0..n {
-            if raw_b[ki][i] == f32::MIN { continue; }
-            let d = raw_b[ki][i] - mu_b[ki];
-            pooled_var += d * d;
-            pooled_cnt += 1;
+        if c > 2 {
+            for i in 0..n {
+                if raw_b[ki][i] == f32::MIN { continue; }
+                let d = raw_b[ki][i] - mu_b[ki];
+                pooled_var += d * d;
+                pooled_cnt += 1;
+            }
         }
     }
     let sd = if pooled_cnt > 1 {
@@ -2529,9 +2531,141 @@ pub fn trade_group_title_phrases(group: &str) -> Vec<String> {
 //    NaN · ±inf 칸은 PD 가 후보와 평균에서 뺍니다. 예전 코드는 NaN 이 정렬 비교자로 들어가 Rust 1.81+ 정렬이 패닉했습니다
 //    (NaN 이 섞인 무작위 행렬의 약 2 %, release 는 panic = "abort" 라 앱이 끝남).
 pub use premium_discount_sds::matrix::{
-    double_center as double_center_matrix, exclusive_assign, exclusive_assign_adaptive as exclusive_assign_by_score_adaptive,
-    exclusive_assign_by_score, line_tie_shape, AssignDiag, TieKind,
+    exclusive_assign_adaptive as exclusive_assign_by_score_adaptive,
+    line_tie_shape, AssignDiag, TieKind,
 };
+
+pub fn double_center_matrix(matrix: &[Vec<f32>]) -> Vec<Vec<f32>> {
+    let rows = matrix.len();
+    let cols = matrix.iter().map(|r| r.len()).max().unwrap_or(0);
+    if rows <= 1 || cols <= 1 {
+        return matrix.to_vec();
+    }
+    let is_valid = |v: f32| v.is_finite() && v > -1e30;
+    let active_cols = (0..cols)
+        .filter(|&c| (0..rows).any(|r| matrix[r].get(c).copied().map_or(false, is_valid)))
+        .count();
+    if active_cols <= 1 {
+        return matrix.to_vec();
+    }
+    let mut out = matrix.to_vec();
+    for r in 0..rows {
+        let mut sum = 0.0f32;
+        let mut cnt = 0usize;
+        for &v in &out[r] {
+            if is_valid(v) {
+                sum += v;
+                cnt += 1;
+            }
+        }
+        if cnt >= 2 {
+            let mean = sum / cnt as f32;
+            for v in &mut out[r] {
+                if is_valid(*v) {
+                    *v -= mean;
+                }
+            }
+        }
+    }
+    for c in 0..cols {
+        let mut sum = 0.0f32;
+        let mut cnt = 0usize;
+        for r in 0..rows {
+            if let Some(&v) = out[r].get(c) {
+                if is_valid(v) {
+                    sum += v;
+                    cnt += 1;
+                }
+            }
+        }
+        if cnt >= 2 {
+            let mean = sum / cnt as f32;
+            for r in 0..rows {
+                if let Some(v) = out[r].get_mut(c) {
+                    if is_valid(*v) {
+                        *v -= mean;
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+fn exclusive_assign_impl(
+    matrix: &[Vec<f32>],
+    abs_threshold: f32,
+    min_margin: f32,
+    by_score: bool,
+) -> Vec<Option<(usize, f32, f32)>> {
+    let rows = matrix.len();
+    let cols = matrix.iter().map(|r| r.len()).max().unwrap_or(0);
+    let mut assign = vec![None; rows];
+    if rows == 0 || cols == 0 {
+        return assign;
+    }
+    let is_valid = |v: f32| v.is_finite() && v > -1e30;
+    let mut cands: Vec<(usize, usize, f32, f32)> = Vec::new();
+    for f in 0..rows {
+        for l in 0..matrix[f].len() {
+            let s = matrix[f][l];
+            if !is_valid(s) || s < abs_threshold {
+                continue;
+            }
+            let mut rival = f32::NEG_INFINITY;
+            for f2 in 0..rows {
+                if f2 == f {
+                    continue;
+                }
+                if let Some(&s2) = matrix[f2].get(l) {
+                    if is_valid(s2) && s2 > rival {
+                        rival = s2;
+                    }
+                }
+            }
+            if rival.is_finite() {
+                let margin = s - rival;
+                if margin >= min_margin {
+                    cands.push((f, l, s, margin));
+                }
+            } else {
+                // Lone winner on this column: accept at `own >= abs_threshold`.
+                cands.push((f, l, s, s - abs_threshold));
+            }
+        }
+    }
+    cands.sort_by(|a, b| {
+        if by_score {
+            b.2.total_cmp(&a.2).then_with(|| b.3.total_cmp(&a.3))
+        } else {
+            b.3.total_cmp(&a.3).then_with(|| b.2.total_cmp(&a.2))
+        }
+    });
+    let mut used_cols = vec![false; cols];
+    for (f, l, s, margin) in cands {
+        if assign[f].is_none() && !used_cols[l] {
+            assign[f] = Some((l, s, margin));
+            used_cols[l] = true;
+        }
+    }
+    assign
+}
+
+pub fn exclusive_assign(
+    matrix: &[Vec<f32>],
+    abs_threshold: f32,
+    min_margin: f32,
+) -> Vec<Option<(usize, f32, f32)>> {
+    exclusive_assign_impl(matrix, abs_threshold, min_margin, false)
+}
+
+pub fn exclusive_assign_by_score(
+    matrix: &[Vec<f32>],
+    abs_threshold: f32,
+    min_margin: f32,
+) -> Vec<Option<(usize, f32, f32)>> {
+    exclusive_assign_impl(matrix, abs_threshold, min_margin, true)
+}
 
 
 pub fn residual_assign_blocked(
@@ -2978,7 +3112,7 @@ pub fn detect_field_format(field_name: &str) -> FieldFormat {
     // 🌟 tracking_number 는 위에서 이미 반환되었으므로 여기의 "number" 는 순수 연락처입니다.
     if keys.iter().any(|k| {
         k.ends_with("phone") || k == "tel" || k == "telephone" || k == "mobile"
-            || k == "cellphone" || k == "contact" || k == "number"
+            || k == "cellphone" || k == "contact" || k.ends_with("_contact") || k == "number"
     }) {
         return FieldFormat::Phone;
     }
@@ -3028,7 +3162,7 @@ pub fn field_value_matches(field_name: &str, fmt: FieldFormat, value: &str) -> b
     }
     let lower = field_name.to_lowercase();
     let contact = lower.split(',').map(|s| s.trim()).any(|k| k == "contact" || k.ends_with("_contact"));
-    contact && value_matches_format(FieldFormat::Phone, value)
+    contact && (value_matches_format(FieldFormat::Phone, value) || value_matches_format(FieldFormat::Text, value))
 }
 
 pub fn query_value_format(field_name: &str) -> FieldFormat {
@@ -7339,6 +7473,10 @@ pub fn collect_detail_label_value_pairs(lines: &[&str]) -> Vec<DetailPair> {
     let mut pairs: Vec<DetailPair> = Vec::new();
     let mut table_headers: std::collections::HashMap<usize, std::collections::HashMap<usize, String>> =
         std::collections::HashMap::new();
+    let mut active_header_rowspan: std::collections::HashMap<usize, std::collections::HashMap<usize, usize>> =
+        std::collections::HashMap::new();
+    let mut active_data_rowspan: std::collections::HashMap<usize, std::collections::HashMap<usize, usize>> =
+        std::collections::HashMap::new();
 
     for i in 0..n {
         if lines[i].trim().is_empty() { continue; }
@@ -7356,35 +7494,58 @@ pub fn collect_detail_label_value_pairs(lines: &[&str]) -> Vec<DetailPair> {
             match ci { Some(v) => v, None => continue }
         };
 
-        let mut cells: Vec<(usize, String, usize, usize)> = Vec::new();
+        let table_id = enclosing_table(i);
+        // Peek whether this row is an all-th header row vs data row to pick the right rowspan map
+        let row_all_th = ((i + 1)..=tr_end)
+            .filter(|&j| !lines[j].trim().is_empty() && parts[j].0 == child_indent && (parts[j].1 == "td" || parts[j].1 == "th"))
+            .all(|j| parts[j].1 == "th");
+        let rowspan_map = if row_all_th {
+            active_header_rowspan.entry(table_id).or_insert_with(std::collections::HashMap::new)
+        } else {
+            active_data_rowspan.entry(table_id).or_insert_with(std::collections::HashMap::new)
+        };
+
+        let mut cells: Vec<(usize, String, usize, usize, usize, usize)> = Vec::new();
         let mut col_cursor = 0usize;
         for j in (i + 1)..=tr_end {
             if lines[j].trim().is_empty() { continue; }
             if parts[j].0 != child_indent { continue; }
             let tag = parts[j].1.clone();
             if tag != "td" && tag != "th" { continue; }
+            while rowspan_map.get(&col_cursor).copied().unwrap_or(0) > 0 {
+                col_cursor += 1;
+            }
             let colspan = pug_attr_number(&parts[j].2, "colspan").unwrap_or(1).max(1);
+            let rowspan = pug_attr_number(&parts[j].2, "rowspan").unwrap_or(1).max(1);
             let cell_end = detail_block_end(lines, &parts, j).max(j);
-            cells.push((j, tag, col_cursor, cell_end));
+            cells.push((j, tag, col_cursor, colspan, rowspan, cell_end));
+            if rowspan > 1 {
+                for c in col_cursor..(col_cursor + colspan) {
+                    rowspan_map.insert(c, rowspan);
+                }
+            }
             col_cursor += colspan;
         }
+        // Decrement active rowspans after this row completes
+        rowspan_map.retain(|_, rem| {
+            if *rem > 1 { *rem -= 1; true } else { false }
+        });
         if cells.is_empty() { continue; }
 
-        let table_id = enclosing_table(i);
-        let all_th = cells.iter().all(|(_, t, _, _)| t == "th");
-
-        if all_th {
+        if row_all_th {
             let map = table_headers.entry(table_id).or_insert_with(std::collections::HashMap::new);
-            for (line_idx, _, col, cell_end) in &cells {
+            for (line_idx, _, col, colspan, _, cell_end) in &cells {
                 let txt = detail_cell_label_text(lines, &parts, *line_idx, *cell_end);
                 if txt.is_empty() { continue; }
-                map.insert(*col, txt);
+                for c in *col..(*col + *colspan) {
+                    map.insert(c, txt.clone());
+                }
             }
             continue;
         }
 
         let mut pending_label: Option<(String, usize)> = None;
-        for (line_idx, tag, col, cell_end) in &cells {
+        for (line_idx, tag, col, _, _, cell_end) in &cells {
             if tag == "th" {
                 let txt = detail_cell_label_text(lines, &parts, *line_idx, *cell_end);
                 if !txt.is_empty() { pending_label = Some((txt, *line_idx)); }
@@ -8043,7 +8204,7 @@ mod label_surface_tests {
     #[test]
     fn contact_axes_accept_phone_numbers_and_emails() {
         let fmt = detect_field_format("party_contact");
-        assert_eq!(fmt, FieldFormat::Text);
+        assert_eq!(fmt, FieldFormat::Phone);
         assert!(field_value_matches("party_contact", fmt, "+82-2-1234-5678"));
         assert!(field_value_matches("party_contact", fmt, "ops@pacific-ocean.example"));
         assert!(field_value_matches("emergency_contact", detect_field_format("emergency_contact"), "+1 (800) 424-9300"));
@@ -8103,5 +8264,22 @@ mod label_surface_tests {
         assert_eq!(keys.len(), 2);
         // Column-centered z-scale keeps clear winner positive and runner-up negative.
         assert!(net[0][0] > 0.5 && net[1][0] < -0.5, "net={net:?}");
+    }
+
+    #[test]
+    fn contact_format_and_exclusive_assign_lone_winner() {
+        assert_eq!(detect_field_format("party_contact"), FieldFormat::Phone);
+        assert_eq!(detect_field_format("emergency_contact"), FieldFormat::Phone);
+
+        let single_col = vec![vec![0.8], vec![0.2]];
+        let centered = double_center_matrix(&single_col);
+        assert_eq!(centered, single_col);
+
+        let m = vec![
+            vec![0.11, f32::MIN],
+            vec![f32::MIN, 0.12],
+        ];
+        let assign = exclusive_assign(&m, 0.10, 0.03);
+        assert!(assign[0].is_some() && assign[1].is_some());
     }
 }

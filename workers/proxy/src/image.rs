@@ -3,7 +3,7 @@
 use logis_worker_common::gzip::{decode_utf8, gzip_json, ungzip};
 use logis_worker_common::js::{self, Env};
 use logis_worker_common::jsv::{less_than, parse_float, parse_str, tpl};
-use logis_worker_common::util::{clean_number, crc32, digest, hash_id, merge_node, normalize_numeric_homoglyphs};
+use logis_worker_common::util::{clean_number, crc32, digest, hash_id, merge_node, normalize_waybill_homoglyphs};
 use logis_worker_common::{add, arr, console_log, loose_eq, obj, Throw, R, V};
 
 use crate::ctx::Ctx;
@@ -164,14 +164,14 @@ pub async fn run(ctx: &mut Ctx, env: &Env) -> R<Flow> {
     ctx.item.s_("data", ctx.arr.clone())?;
 
     ctx.item.s_("type", ctx.type_.clone())?;
-    ctx.item.s_("no", normalize_numeric_homoglyphs(&ctx.item.g("tracking_number")?))?;
+    ctx.item.s_("no", normalize_waybill_homoglyphs(&ctx.item.g("tracking_number")?))?;
     ctx.item.s_("no", clean_number(&ctx.item.g("no")?)?)?;
     if logis_schema::logistics_domain::is_korean_safe_number(&ctx.item.g("no")?.to_str()) {
         let mut alt = String::new();
         if let Ok(barcodes) = ctx.item.g("barcodes") {
             if barcodes.is_arr() {
                 for b in barcodes.items() {
-                    let cand = clean_number(&normalize_numeric_homoglyphs(&b))?.to_str();
+                    let cand = clean_number(&normalize_waybill_homoglyphs(&b))?.to_str();
                     if !cand.is_empty() && !logis_schema::logistics_domain::is_korean_safe_number(&cand) {
                         alt = cand;
                         break;

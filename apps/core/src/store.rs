@@ -66,9 +66,9 @@ pub const ANALYTIC_TYPES: [&str; 7] = [
     "click", "hover", "change", "touch", "report", "question", "answer",
 ];
 pub const TALK_TYPES: [&str; 3] = ["talk", "prompt", "ai_search"];
-pub const COMMERCE_TYPES: [&str; 9] = [
+pub const COMMERCE_TYPES: [&str; 13] = [
     "sales", "goods", "order", "tracking", "event", "coupon", "review",
-    "receiving", "shipping",
+    "receiving", "shipping", "claim", "settlement", "cs_memo", "order_line",
 ];
 pub const USER_TYPES: [&str; 3] = ["member", "team", "user"];
 
@@ -1710,7 +1710,11 @@ impl VectorStore {
             Arc::new(StringArray::from(vec![Self::SCHEMA_VERSION])),
         ])?;
         table.add(vec![batch]).execute().await?;
-        let is_relay_draft = updated_ts == 0 && new_digest.is_empty();
+        let is_relay_draft = (updated_ts == 0 && new_digest.is_empty())
+            || matches!(
+                crate::utils::canonical::ledger_prior(Some(&final_data)),
+                crate::utils::canonical::LedgerPrior::Draft | crate::utils::canonical::LedgerPrior::Placeholder
+            );
         if is_relay_draft {
             println!(
                 "[STORE] 🧾 [PRESENCE SKIP] id='{}' type='{}' 은 릴레이가 만든 빈 초안입니다. 저장 사전에 넣지 않습니다. 초안은 '이 서식이 그 축을 보통 갖는가' 라는 관측에 기여할 수 없는데, 문서 1건을 추출할 때마다 10건 이상 생기므로 그대로 두면 껍데기가 다수를 이뤄 실제 문서의 축 보유율을 0 에 가깝게 끌어내립니다.",

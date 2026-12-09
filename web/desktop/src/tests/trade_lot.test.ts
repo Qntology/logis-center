@@ -109,4 +109,23 @@ describe("trade_lot & 58-doc UI rendering", () => {
     expect(nested.lotRef).toBe("PONEST9");
     expect(nested.consolRef).toBe("BKNEST1");
   });
+
+  it("maps POA and BIZ_LIC to CustomsDeclaration slot", () => {
+    const sum = summarizeTradeLotLocal("PO-POA", [
+      { id: "po", type: "PO", data: { doc_number: "PO-POA" } },
+      { id: "ci", type: "CI", data: { doc_number: "CI-POA" } },
+      { id: "pl", type: "PL", data: { doc_number: "PL-POA" } },
+      { id: "bl", type: "BL", data: { doc_number: "BL-POA" } },
+      { id: "poa", type: "POA", data: { doc_number: "POA-1" } },
+    ]);
+    expect(sum.missingDocs).not.toContain("ED");
+    const sum2 = summarizeTradeLotLocal("PO-BIZ", [
+      { id: "po", type: "PO", data: { doc_number: "PO-BIZ" } },
+      { id: "ci", type: "CI", data: { doc_number: "CI-BIZ" } },
+      { id: "pl", type: "PL", data: { doc_number: "PL-BIZ" } },
+      { id: "bl", type: "BL", data: { doc_number: "BL-BIZ" } },
+      { id: "biz", type: "BIZ_LIC", data: { doc_number: "BIZ-1" } },
+    ]);
+    expect(sum2.missingDocs).not.toContain("ED");
+  });
 });

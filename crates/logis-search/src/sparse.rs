@@ -225,7 +225,7 @@ impl SparseIndex {
             for p in &tl.postings {
                 let d = p.doc_id as usize;
                 if d < doc_terms.len() && !self.docs[d].tombstone {
-                    doc_terms[d].push((tid, (p.weight_q8 as u32).max(1)));
+                    doc_terms[d].push((tid, self.dequantize(p.weight_q8).round().max(1.0) as u32));
                 }
             }
         }
@@ -341,7 +341,7 @@ impl SparseIndex {
                 }
             }
             if let Some(types) = type_filter {
-                if !types.is_empty() && !types.iter().any(|t| t == &meta.doc_type) {
+                if !types.is_empty() && !types.iter().any(|t| t.eq_ignore_ascii_case(&meta.doc_type)) {
                     continue;
                 }
             }
@@ -443,6 +443,9 @@ mod tests {
 
         let r1 = idx.search_text("BL-2026-9901", 5, Some("shipping"), None, None);
         assert_eq!(r1.first().map(|x| x.0.as_str()), Some("doc-1"));
+
+        let r1_ci = idx.search_text("BL-2026-9901", 5, Some("shipping"), None, Some(&["bl".to_string()]));
+        assert_eq!(r1_ci.first().map(|x| x.0.as_str()), Some("doc-1"));
 
         let r2 = idx.search_text("東京倉庫", 5, Some("shipping"), None, None);
         assert_eq!(r2.first().map(|x| x.0.as_str()), Some("doc-3"));

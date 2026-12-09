@@ -367,14 +367,39 @@ pub fn verify_claims_v2(
     doc_lang: &str,
     emit: &dyn Fn(&str),
 ) -> Vec<GroundingVerdict> {
+    verify_claims_v2_with_grid(
+        claims,
+        grid_rows,
+        grid_cols,
+        orig_w,
+        orig_h,
+        legibility,
+        doc_lang,
+        None,
+        emit,
+    )
+}
+
+pub fn verify_claims_v2_with_grid(
+    claims: &[GroundingClaim],
+    grid_rows: usize,
+    grid_cols: usize,
+    orig_w: u32,
+    orig_h: u32,
+    legibility: &LegibilityMap,
+    doc_lang: &str,
+    patch_scores: Option<&[f32]>,
+    emit: &dyn Fn(&str),
+) -> Vec<GroundingVerdict> {
     // 🌟 [ROLE FIELD EXEMPT] 값 자체가 '역할 이름' 인 축은 라벨 어휘와 정당하게 겹칩니다.
     //    party_role 의 정답이 "Shipper" / "Consignee" 인데 그 둘은 인쇄 라벨이기도 합니다.
-    let role_field = |f: &str| -> bool { matches!(f.trim(), "party_role" | "doc_type") };
+    let role_field = |f: &str| -> bool { matches!(f.trim(), "party_role") };
     let mut out = Vec::with_capacity(claims.len());
     let mut rejected = 0usize;
-    // 출처 여백 비율의 평소 띠 위쪽(SDS: 이 서식 스코프에 지난 문서들이 남긴 vision.source_blank_ratio). 한 문서의 주장끼리 서로의
-    // 기준선이 되지 않게 판정 전에 한 번만 읽습니다. 표본이 비전 트랙 하한에 못 미치면 None 이고 [SOURCE BLANK SURGE] 는 쉽니다.
-    let blank_bound = logis_sds::adaptive_upper_bound("vision.source_blank_ratio", BLANK_SURGE_SIGMA);
+    // 출처 여백 비율의 평소 띠 위쪽(SDS: 이 서식 스코프에 지난 문서들이 남긴 vision.source_blank_ratio).
+    // 콜드 스타트 구간(n < min_obs)에서도 NIG-Student-t 상한으로 이상치를 탐지합니다.
+    let blank_bound =
+        logis_sds::adaptive_upper_bound_cold_start("vision.source_blank_ratio", BLANK_SURGE_SIGMA);
     for c in claims {
         // 🌟 [LABEL ECHO GATE] 값 자리에 서식의 '박스 라벨' 이 그대로 들어온 경우를 폐기합니다.
         //    "SIGNATORY COMPANY" 는 이미지에 실제로 인쇄되어 있어 판독성 검사는 반드시 통과합니다.
@@ -412,8 +437,9 @@ pub fn verify_claims_v2(
         }
         let (lg, il, bl) = legibility.count_in_bbox(c.bbox, orig_w, orig_h);
         if lg + il + bl == 0 {
+            rejected += 1;
             emit(&format!(
-                "    ⏸️ [SOURCE UNRESOLVED] [{}] '{}' = \"{}\" | bbox px({},{})-({},{}) 에 대응하는 판독성 패치가 0개입니다. 출처가 비어 있다는 관측이 아니라 기하 대응 실패이므로 폐기하지 않고 값을 유지합니다.",
+                "    🚫 [SOURCE UNRESOLVED] [{}] '{}' = \"{}\" | bbox px({},{})-({},{}) 에 대응하는 판독성 패치가 0개입니다. fail-closed 정책으로 출처 미확인 값을 폐기합니다.",
                 c.category, c.field, c.value,
                 c.bbox.0, c.bbox.1, c.bbox.2, c.bbox.3
             ));
@@ -424,10 +450,10 @@ pub fn verify_claims_v2(
                 surprisal_in: 0.0,
                 surprisal_out: 0.0,
                 top_patch: 0,
-                top_legible: true,
-                accepted: true,
-                gate: VerdictGate::Held,
-                reason: "대응 패치 없음 — 검증 보류".to_string(),
+                top_legible: false,
+                accepted: false,
+                gate: VerdictGate::Format,
+                reason: "대응 패치 없음 — 출처 미확인 폐기".to_string(),
             });
             continue;
         }
@@ -455,14 +481,21 @@ pub fn verify_claims_v2(
         //   폐기 건만 모으면 분포가 한쪽 꼬리만 남습니다.
         {
             let total = (lg + il + bl).max(1) as f32;
+            let blank_ratio = bl as f32 / total;
             logis_sds::record_baseline(
                 "vision.source_legible_ratio",
                 lg as f32 / total,
             );
             logis_sds::record_baseline(
-                "vision.source_blank_ratio",
-                bl as f32 / total,
+                "vision.source_blank_ratio.observed_all",
+                blank_ratio,
             );
+            if accepted {
+                logis_sds::record_baseline(
+                    "vision.source_blank_ratio",
+                    blank_ratio,
+                );
+            }
             logis_sds::record_baseline(
                 "vision.source_illegible_ratio",
                 il as f32 / total,
@@ -497,13 +530,46 @@ pub fn verify_claims_v2(
         } else if lg > 0 {
             logis_sds::record_baseline("vision.source_blank_surge", 0.0);
         }
+        let (surprisal_in, surprisal_out, top_patch) = if let Some(scores) = patch_scores {
+            let in_idx = patches_in_bbox(c.bbox, grid_rows, grid_cols, orig_w, orig_h);
+            if !in_idx.is_empty() && scores.len() == grid_rows * grid_cols {
+                let mut best_p = in_idx[0];
+                let mut best_s = f32::NEG_INFINITY;
+                for &idx in &in_idx {
+                    if let Some(&s) = scores.get(idx) {
+                        if s > best_s {
+                            best_s = s;
+                            best_p = idx;
+                        }
+                    }
+                }
+                let mean_in = in_idx.iter().filter_map(|&i| scores.get(i)).sum::<f32>() / in_idx.len() as f32;
+                let out_vals: Vec<f32> = scores
+                    .iter()
+                    .enumerate()
+                    .filter(|(i, _)| !in_idx.contains(i))
+                    .map(|(_, &s)| s)
+                    .collect();
+                let mean_out = if out_vals.is_empty() {
+                    0.0
+                } else {
+                    out_vals.iter().sum::<f32>() / out_vals.len() as f32
+                };
+                let _gz = gumbel_expected_z(scores.len().max(1));
+                (mean_in, mean_out, best_p)
+            } else {
+                (0.0, 0.0, 0)
+            }
+        } else {
+            (0.0, 0.0, 0)
+        };
         out.push(GroundingVerdict {
             category: c.category.clone(),
             field: c.field.clone(),
             value: c.value.clone(),
-            surprisal_in: 0.0,
-            surprisal_out: 0.0,
-            top_patch: 0,
+            surprisal_in,
+            surprisal_out,
+            top_patch,
             top_legible: accepted,
             accepted,
             gate: VerdictGate::Format,
@@ -685,5 +751,34 @@ pub fn resolve_ocr_vlm_line_vote(
             vlm_weight,
             stamp_penalty_lifted: false,
         }
+    }
+}
+
+#[cfg(test)]
+mod audit_value_grounding_tests {
+    use super::*;
+    use crate::doc_vision::legibility::{LegibilityMap, PatchLegibility};
+
+    #[test]
+    fn verify_claims_v2_fails_closed_on_empty_bbox() {
+        let leg = LegibilityMap {
+            rows: 4,
+            cols: 4,
+            ink: vec![1.0; 16],
+            sharpness: vec![1.0; 16],
+            verdict: vec![PatchLegibility::Legible; 16],
+            split_applied: false,
+            ink_gate: 0.1,
+            sharp_gate: 0.1,
+        };
+        let claims = vec![GroundingClaim {
+            category: "header".to_string(),
+            field: "doc_number".to_string(),
+            value: "BL-123".to_string(),
+            bbox: (0, 0, 0, 0),
+        }];
+        let verdicts = verify_claims_v2(&claims, 4, 4, 0, 0, &leg, "en", &|_| {});
+        assert_eq!(verdicts.len(), 1);
+        assert!(!verdicts[0].accepted);
     }
 }

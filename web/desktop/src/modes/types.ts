@@ -37,7 +37,7 @@ export const TRADING_DOC_TYPE_SET = new Set<string>([
 // ── commerce 도메인 타입 : proxy/index.ts 의 Relay 대상 전량 ──
 export const COMMERCE_TYPE_SET = new Set<string>([
     'sales', 'goods', 'order', 'tracking', 'event', 'coupon', 'review',
-    'receiving', 'shipping',
+    'receiving', 'shipping', 'claim', 'settlement', 'cs_memo', 'order_line',
     'member', 'team', 'user', 'users', 'pages', 'page', 'talk', 'prompt', 'ai_search'
 ]);
 
@@ -56,7 +56,7 @@ export const TYPE_SETS: Record<string, string[]> = {
         'Unknown', 'unknown'
     ],
     commerce: ['sales', 'goods', 'order', 'tracking', 'event', 'coupon', 'review',
-        'receiving', 'shipping']
+        'receiving', 'shipping', 'claim', 'settlement', 'cs_memo', 'order_line']
 };
 
 export const MODE_LABEL: Record<string, string> = {

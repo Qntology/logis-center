@@ -252,6 +252,17 @@ pub fn is_relay_placeholder(doc: &serde_json::Value) -> bool {
     updated_zero && digest_empty
 }
 
+/// Returns `true` for synthetic fallback IDs (`AUTO-`, `task_`, `img_`) that must never
+/// be written as real foreign document references in relay edges or placeholders.
+pub fn is_fallback_auto_id(raw: &str) -> bool {
+    let s = raw.trim();
+    s.is_empty()
+        || s.starts_with("AUTO-")
+        || s.starts_with("auto-")
+        || s.starts_with("task_")
+        || s.starts_with("img_")
+}
+
 pub const LEDGER_KEY: &str = "ledger";
 pub const RELAY_BOUND_KEY: &str = "_relay_bound";
 pub const RELAY_ORIGIN_KEY: &str = "relay_origin";

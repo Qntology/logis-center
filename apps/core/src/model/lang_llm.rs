@@ -623,18 +623,18 @@ pub fn prefetch(doc_lang: &str, app: &crate::sink::Sink, task_id: &str) -> Optio
     let st = state(code);
     let line = match phase {
         DlPhase::Queued => format!(
-            "📥 [TRANSLIT ENGINE / PREFETCH] 문서 언어 '{}' 의 음차 엔진 {} 이 아직 없어 지금부터 백그라운드로 받습니다 (저장 위치 {}). 추출은 그대로 진행하고, 음차 단계에 이르렀을 때 준비가 안 되어 있으면 그 자리에서 기다립니다.",
+            "📥 [TRANSLIT ENGINE / PREFETCH] 문서 언어 '{}' 의 음차 엔진 {} 이 아직 없어 지금부터 백그라운드로 받습니다 (저장 위치 {}). 추출과 음차는 Qwen3.5-2B + 발음 게이트로 즉시 진행하며, 4B 준비가 끝나면 다음 캐시 미스부터 자동으로 4B 로 전환합니다.",
             doc_lang,
             repo_id(code),
             model_dir(code).display()
         ),
         DlPhase::Downloading if st.file == CONVERT_LABEL => format!(
-            "🔧 [TRANSLIT ENGINE / PREFETCH] {} 실행용 변환이 진행 중입니다 ({}%). 음차 단계에서 끝날 때까지 기다립니다.",
+            "🔧 [TRANSLIT ENGINE / PREFETCH] {} 실행용 변환이 진행 중입니다 ({}%). 음차는 Qwen3.5-2B 로 즉시 진행하며 완료 시 자동 전환합니다.",
             repo_id(code),
             percent(st.done, st.total)
         ),
         DlPhase::Downloading => format!(
-            "{} — 음차 단계에서 끝날 때까지 기다립니다.",
+            "{} — 음차는 Qwen3.5-2B 로 즉시 진행하며 완료 시 자동 전환합니다.",
             progress_line(code, &st)
         ),
         DlPhase::Failed => format!(
@@ -1290,7 +1290,7 @@ async fn download_repo(code: &str, app: &crate::sink::Sink, task_id: &str) {
         app,
         task_id,
         &format!(
-            "📥 [LANG-LLM] {} 백그라운드 다운로드를 시작합니다. 저장 위치: {} | 필수 파일 {:?} | 추출 단계는 그대로 진행되고, 음차 단계에 이른 태스크는 이 다운로드(와 실행용 변환)가 끝날 때까지 그 자리에서 기다렸다가 4B 로 이어 갑니다. 직접 받을 필요는 없습니다.",
+            "📥 [LANG-LLM] {} 백그라운드 다운로드를 시작합니다. 저장 위치: {} | 필수 파일 {:?} | 추출 및 음차는 Qwen3.5-2B + 발음 게이트로 즉시 진행되며, 다운로드와 변환이 끝나면 다음 음차부터 자동으로 4B 로 전환합니다. 직접 받을 필요는 없습니다.",
             repo_id(code),
             dir.display(),
             LANG_LLM_REQUIRED

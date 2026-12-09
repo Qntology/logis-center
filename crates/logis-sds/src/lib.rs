@@ -1507,6 +1507,17 @@ pub fn record_coverage_loss(category: &str, lost_ratio: f32) {
     });
 }
 
+/// analytic 도메인 전이 기록 ("from>to").
+pub fn record_transition(from: &str, to: &str) {
+    let f = from.trim();
+    let t = to.trim();
+    if f.is_empty() || t.is_empty() { return; }
+    let key = format!("{}>{}", f, t);
+    with_scope_mut(|s, _| {
+        *s.transition.entry(key).or_insert(0) += 1;
+    });
+}
+
 
 /// 🌟 [SDS RESOLVE / ENTRY] 질의한 항목 하나만 병합해서 읽습니다.
 ///
@@ -1580,6 +1591,61 @@ pub fn adaptive_baseline_n(axis: &str) -> Option<(f32, f32, u64)> {
 /// 🌟 [SDS BAND / UPPER] 축 분포의 위쪽 경계: 평균 + k·σ. 표본이 트랙 하한에 못 미치면 None (상수 대신 이 스코프의 평소 띠).
 pub fn adaptive_upper_bound(axis: &str, k: f32) -> Option<f32> {
     adaptive_baseline(axis).map(|(m, sd)| m + k * sd)
+}
+
+/// 콜드 스타트 구간(n < min_obs, 최소 n >= 2)에서도 NIG-Student-t(q=0.99865) 예측 상한을 반환합니다.
+/// 표본이 트랙 하한 이상이면 [`adaptive_upper_bound`] 와 동일합니다.
+pub fn adaptive_upper_bound_cold_start(axis: &str, k: f32) -> Option<f32> {
+    if let Some(v) = adaptive_upper_bound(axis, k) {
+        return Some(v);
+    }
+    let scope = current_scope()?;
+    let bases = BASES.read().ok()?;
+    let runs = RUNS.read().ok()?;
+    let ledger = current_track()?.ledger();
+    for key in [
+        scope.key_secondary(),
+        scope.key_primary(),
+        scope.key_global(),
+        "unscoped||".to_string(),
+    ] {
+        let base = bases.get(&ledger).and_then(|f| f.scopes.get(&key)).and_then(|s| s.baseline.get(axis));
+        let run = runs.get(&ledger).and_then(|r| r.scopes.get(&key)).and_then(|s| s.baseline.get(axis));
+        let merged = match (base, run) {
+            (Some(b), Some(r)) => {
+                let mut m = b.clone();
+                m.merge(r, ring_for_key(&key));
+                Some(m)
+            }
+            (Some(e), None) | (None, Some(e)) => Some(e.clone()),
+            (None, None) => None,
+        };
+        if let Some(w) = merged {
+            if w.n >= 2 {
+                let df = (w.n - 1) as usize;
+                // One-sided Student-t quantile at q = 0.99865 (matching Φ(3.0))
+                let t_q: f32 = match df {
+                    1 => 235.8,
+                    2 => 19.21,
+                    3 => 9.22,
+                    4 => 6.62,
+                    5 => 5.51,
+                    6 => 4.90,
+                    7 => 4.53,
+                    8 => 4.28,
+                    9 => 4.09,
+                    10..=12 => 3.85,
+                    13..=16 => 3.58,
+                    17..=24 => 3.35,
+                    _ => k.max(3.0),
+                };
+                let scale = t_q.max(k);
+                let pred_sd = (w.sd() as f32).max(1e-3) * (1.0f32 + 1.0f32 / (w.n as f32)).sqrt();
+                return Some(w.mean as f32 + scale * pred_sd);
+            }
+        }
+    }
+    None
 }
 
 pub fn adaptive_recent(axis: &str) -> Option<(f32, f32, u64)> {
@@ -1722,7 +1788,7 @@ pub fn report() -> String {
         let field_obs: u64 = f.scopes.values().flat_map(|s| s.field.values()).map(|x| x.seen).sum();
         let confusion_obs: u64 = f.scopes.values().flat_map(|s| s.confusion.values()).map(|c| c.ties).sum();
         let category_obs: u64 = f.scopes.values().flat_map(|s| s.category.values()).map(|c| c.realized_max.n).sum();
-        let spatial_obs: u64 = f.scopes.values().flat_map(|s| s.spatial.values()).map(|s| s.active_ratio.n).sum();
+        let spatial_obs: u64 = f.scopes.values().flat_map(|s| s.spatial.values()).map(|s| s.active_ratio.n + s.coverage_loss.n).sum();
         let transition_obs: u64 = f.scopes.values().flat_map(|s| s.transition.values()).sum();
         let axis_obs: u64 = f.scopes.values().flat_map(|s| s.axis_variance.values()).map(|w| w.n).sum();
         let search_obs: u64 = f.scopes.values().flat_map(|s| s.search_field.values()).map(|x| x.proposed).sum();
@@ -2283,5 +2349,23 @@ mod verdict_v2_decay_tests {
             evaluate_verdict_v2_decay(&obs, now_ms, -3.5),
             premium_discount_verdict::Tier::Discount
         );
+    }
+}
+
+#[cfg(test)]
+mod audit_sds_cold_start_tests {
+    use super::*;
+
+    #[test]
+    fn cold_start_upper_bound_and_transition_work() {
+        let snap = scope_snapshot();
+        enter_scope("t", Track::Vision, "BL", "");
+        record_transition("commerce", "shipping");
+        record_baseline("vision.test_cold_start", 0.01);
+        record_baseline("vision.test_cold_start", 0.03);
+        let bound = adaptive_upper_bound_cold_start("vision.test_cold_start", 3.0);
+        assert!(bound.is_some());
+        assert!(bound.unwrap() > 0.03);
+        restore_scope(snap);
     }
 }

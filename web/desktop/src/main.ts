@@ -1377,7 +1377,7 @@ if (chatForm) {
                 url: url,
                 method: "PUT",
                 headers: { "Content-Type": "application/json" },
-                session_params: { hash: currentSession.hash, token: currentSession.token }
+                sessionParams: { hash: currentSession.hash, token: currentSession.token }
             });
             if (response && response.results && response.results.length > 0) {
                 await invoke("upsert_items", { items: response.results });
@@ -1570,7 +1570,7 @@ function switchTab(tabName: string) {
         if (isShowingSearchResult && !isSearching) {
             if (searchInput) searchInput.value = "";
             if (resultH3) resultH3.innerHTML = `Result <strong class="count"></strong>`;
-            refreshList(); 
+            if (typeof loadMoreDocs === "function") refreshList();
         }
     }
     if (tabName === "automation") initBrowserDropdown();
@@ -1837,7 +1837,7 @@ const handleSearchInteraction = () => {
         renderNavigation();
         if (listScrollContainer) listScrollContainer.scrollTo({ top: 0, behavior: 'smooth' });
     }
-    if (!isSearching && (!searchInput.value || isShowingSearchResult)) {
+    if (!isSearching && (!searchInput.value || isShowingSearchResult) && !isShowingSearchResult) {
         if (searchInput) searchInput.value = "";
         if (resultH3) resultH3.innerHTML = `Result <strong class="count"></strong>`;
         if (docListContainer) docListContainer.innerHTML = "";
@@ -2267,7 +2267,11 @@ async function renderNavigation() {
                     }
                     
                     if (teamData && !teamData.base && teamData.data) {
-                        teamData = typeof teamData.data === "string" ? JSON.parse(teamData.data) : teamData.data;
+                        if (typeof teamData.data === "string") {
+                            try { teamData = JSON.parse(teamData.data); } catch { teamData = {}; }
+                        } else {
+                            teamData = teamData.data;
+                        }
                     }
                     teamData = teamData || teamDoc;
                     console.log("\n=====================================");
@@ -2522,7 +2526,7 @@ async function handleTeamInvite() {
             url: url,
             method: "PUT",
             headers: { "Content-Type": "application/json" },
-            session_params: { hash: currentSession.hash, token: currentSession.token }
+            sessionParams: { hash: currentSession.hash, token: currentSession.token }
         });
         let hookUrl = `${currentSession.hash}.logis.center@oauth.email`;
         if (response.results && response.results.length > 0) {
@@ -2927,7 +2931,7 @@ btnSubmit?.addEventListener("click", async () => {
                     "Content-Encoding": "gzip"
                 },
                 body: { query: query, vector: queryVector },
-                session_params: { hash: currentSession.hash, token: currentSession.token }
+                sessionParams: { hash: currentSession.hash, token: currentSession.token }
             });
 
             let serverTaskId = "";
@@ -3086,7 +3090,7 @@ btnExtract?.addEventListener("click", async () => {
                         "Content-Encoding": "gzip" 
                     },
                     body: requestData,
-                    session_params: { hash: currentSession.hash, token: currentSession.token }
+                    sessionParams: { hash: currentSession.hash, token: currentSession.token }
                 });
 
                 console.log("[SERVER MODE] Task accepted by server:", response);
@@ -4913,7 +4917,7 @@ async function sendSignalingMessage(hash: string, payload: any) {
             headers: { "Content-Type": "application/json" },
             body: payload, // payload is already JSON object or will be stringified
             // 🌟 [RELAY AUTH] 서버는 hash/{hash} 의 토큰이 맞을 때만 offer 를 저장합니다(남이 offer 를 바꿔치기해 연결을 가로채지 못하게).
-            session_params: { hash: currentSession.hash, token: currentSession.token }
+            sessionParams: { hash: currentSession.hash, token: currentSession.token }
         });
     } catch (e) {
         console.error("[WebRTC] Relay send failed:", e);
@@ -5199,6 +5203,7 @@ async function loadMoreDocs(reset: boolean = false, isSync: boolean = false) {
                 rows = rows.filter((r: any) => (r.mode || 'commerce') === currentSearchMode);
                 rows = rows.filter((r: any) => allowedTypes.includes(r.type));
             }
+            rows = rows.filter((r: any) => !(r.data?.ledger === "placeholder" && (r.updated_at || 0) === 0));
             if (isSync && latestUpdateTime > 0) {
                 rows = rows.filter((r: any) => (r.updated_at || 0) > latestUpdateTime);
             }
@@ -5818,13 +5823,13 @@ async function checkAuthStatus() {
         const senderName = currentSession.email || currentSession.name || "";
         if (senderName) queryParams.sender = senderName;
         const params = new URLSearchParams(queryParams);
-        const finalUrl = `${API_HOST}/?${params.toString()}`.toLowerCase();
+        const finalUrl = `${API_HOST}/?${params.toString()}`;
         const sessionParams = hasPairedCredential
             ? { hash: currentSession.hash, token: currentSession.token }
             : null;
         const sentHash = currentSession.hash || "";
         console.log('sessionParams',sessionParams);
-        const data = await invoke<any>("proxy_fetch", { url: finalUrl, method: "GET", headers: { "Content-Type": "application/json" }, session_params: sessionParams });
+        const data = await invoke<any>("proxy_fetch", { url: finalUrl, method: "GET", headers: { "Content-Type": "application/json" }, sessionParams: sessionParams });
         stepQrSpinner();
         let session = data.session || data; 
         if (session && session.hash) {
