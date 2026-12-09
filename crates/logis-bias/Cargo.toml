@@ -15,5 +15,6 @@ anyhow.workspace = true
 chrono = { version = "0.4", features = ["serde"] }
 logis-schema.workspace = true
 once_cell.workspace = true
+premium-discount-nms.workspace = true
 serde_json.workspace = true
 whatlang = "0.18.0"

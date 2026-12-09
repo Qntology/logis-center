@@ -62,12 +62,13 @@ pub fn is_value_example_phrase(p: &str) -> bool {
 pub fn label_phrase_bank(doc_lang: &str, page_type: &str, field_name: &str) -> (Vec<String>, Vec<f32>) {
     let mut phrases: Vec<String> = Vec::new();
     let mut weights: Vec<f32> = Vec::new();
+    let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
     if let Some(node) = bias_node(doc_lang, page_type, field_name) {
         for (key, w) in [("semantic", 1.0f32), ("bias", 0.92f32)] {
             if let Some(raw) = node.get(key).and_then(|v| v.as_str()) {
                 for p in split_bias_phrases(raw) {
                     if is_value_example_phrase(&p) { continue; }
-                    if phrases.iter().any(|e| e == &p) { continue; }
+                    if !seen.insert(p.clone()) { continue; }
                     phrases.push(p);
                     weights.push(w);
                 }
@@ -113,10 +114,11 @@ pub fn bank_lang_coverage() -> (Vec<&'static str>, Vec<&'static str>) {
 pub fn label_phrase_bank_multilingual(primary_lang: &str, page_type: &str, field_name: &str) -> (Vec<String>, Vec<f32>) {
     let mut phrases: Vec<String> = Vec::new();
     let mut weights: Vec<f32> = Vec::new();
+    let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
     for lk in bank_lang_order(primary_lang).into_iter() {
         let (ph, wt) = label_phrase_bank(&lk, page_type, field_name);
         for (p, w) in ph.into_iter().zip(wt.into_iter()) {
-            if phrases.iter().any(|e| e == &p) { continue; }
+            if !seen.insert(p.clone()) { continue; }
             phrases.push(p);
             weights.push(w);
         }
@@ -126,9 +128,10 @@ pub fn label_phrase_bank_multilingual(primary_lang: &str, page_type: &str, field
 
 pub fn prejudice_phrase_bank_multilingual(primary_lang: &str, page_type: &str, field_name: &str) -> Vec<String> {
     let mut phrases: Vec<String> = Vec::new();
+    let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
     for lk in bank_lang_order(primary_lang).into_iter() {
         for p in prejudice_phrase_bank(&lk, page_type, field_name) {
-            if phrases.iter().any(|e| e == &p) { continue; }
+            if !seen.insert(p.clone()) { continue; }
             phrases.push(p);
         }
     }
@@ -140,11 +143,12 @@ pub fn prejudice_phrase_bank_multilingual(primary_lang: &str, page_type: &str, f
 //    헤더 '주문번호' 가 운송장번호로 오매핑되는 사고를 코사인 1.0 으로 즉시 차단합니다.
 pub fn prejudice_phrase_bank(doc_lang: &str, page_type: &str, field_name: &str) -> Vec<String> {
     let mut phrases: Vec<String> = Vec::new();
+    let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
     if let Some(node) = bias_node(doc_lang, page_type, field_name) {
         if let Some(raw) = node.get("prejudice").and_then(|v| v.as_str()) {
             for p in split_bias_phrases(raw) {
                 if is_value_example_phrase(&p) { continue; }
-                if phrases.iter().any(|e| e == &p) { continue; }
+                if !seen.insert(p.clone()) { continue; }
                 phrases.push(p);
             }
         }

@@ -215,11 +215,23 @@ pub const TRADE_DOC_TYPES: &[&str] = &[
 ///  ── 왜 여기서 흡수하는가 ──
 ///   저장 경로를 통일해도(아래 수정 ②) 이미 소문자로 저장된 기존 행이 남습니다.
 ///   판정 함수가 두 형태를 모두 받아 주는 편이 마이그레이션과 무관하게 안전합니다.
+static TRADE_DOC_CODE_MAP: std::sync::OnceLock<std::collections::HashMap<String, &'static str>> =
+    std::sync::OnceLock::new();
+
+fn trade_doc_code_map() -> &'static std::collections::HashMap<String, &'static str> {
+    TRADE_DOC_CODE_MAP.get_or_init(|| {
+        TRADE_DOC_TYPES
+            .iter()
+            .map(|&code| (code.to_ascii_lowercase(), code))
+            .collect()
+    })
+}
+
 pub fn is_trade_doc_type(page_type: &str) -> bool {
     let t = page_type.trim();
     if t.is_empty() { return false; }
     if t.eq_ignore_ascii_case("shipping_doc") { return true; }
-    TRADE_DOC_TYPES.iter().any(|c| c.eq_ignore_ascii_case(t))
+    trade_doc_code_map().contains_key(&t.to_ascii_lowercase())
 }
 
 /// 🌟 무역 서식 코드를 저장 표준형(대문자)으로 정규화합니다.
@@ -228,7 +240,7 @@ pub fn is_trade_doc_type(page_type: &str) -> bool {
 pub fn canonical_trade_doc_code(page_type: &str) -> Option<&'static str> {
     let t = page_type.trim();
     if t.is_empty() { return None; }
-    TRADE_DOC_TYPES.iter().find(|c| c.eq_ignore_ascii_case(t)).copied()
+    trade_doc_code_map().get(&t.to_ascii_lowercase()).copied()
 }
 
 pub fn canonical_bias_type(page_type: &str) -> &str {
@@ -415,21 +427,36 @@ pub fn is_trade_array_category(category: &str) -> bool {
     logis_schema::logic::is_trade_array_category(category)
 }
 
-pub fn canonical_field_name(raw: &str) -> String {
-    let k = raw.trim();
-    if let Some(alias_obj) = BIAS_DICT
-        .get("search_bridge")
-        .and_then(|sb| sb.get("path_alias"))
-        .and_then(|v| v.as_object())
-    {
-        for (canonical, list) in logis_schema::json_order::sorted_iter(alias_obj) {
-            if canonical == k { return canonical.clone(); }
-            if let Some(arr) = list.as_array() {
-                if arr.iter().any(|a| a.as_str().map_or(false, |s| s == k)) {
-                    return canonical.clone();
+static PATH_ALIAS_MAP: std::sync::OnceLock<std::collections::HashMap<String, String>> =
+    std::sync::OnceLock::new();
+
+fn path_alias_map() -> &'static std::collections::HashMap<String, String> {
+    PATH_ALIAS_MAP.get_or_init(|| {
+        let mut map = std::collections::HashMap::new();
+        if let Some(alias_obj) = BIAS_DICT
+            .get("search_bridge")
+            .and_then(|sb| sb.get("path_alias"))
+            .and_then(|v| v.as_object())
+        {
+            for (canonical, list) in logis_schema::json_order::sorted_iter(alias_obj) {
+                map.entry(canonical.clone()).or_insert_with(|| canonical.clone());
+                if let Some(arr) = list.as_array() {
+                    for a in arr {
+                        if let Some(s) = a.as_str() {
+                            map.entry(s.to_string()).or_insert_with(|| canonical.clone());
+                        }
+                    }
                 }
             }
         }
+        map
+    })
+}
+
+pub fn canonical_field_name(raw: &str) -> String {
+    let k = raw.trim();
+    if let Some(canon) = path_alias_map().get(k) {
+        return canon.clone();
     }
     k.to_string()
 }
@@ -597,7 +624,7 @@ pub fn get_page_type_classification_bias(page_type: &str, lang: &str) -> String 
         // title bias의 시맨틱 키워드만 포함 (예시값 제외)
         if let Some(title_obj) = localized_obj.get("title") {
             if let Some(b) = title_obj.get("bias").and_then(|v| v.as_str()) {
-                for kw in b.split(',').take(3) {
+                for kw in logis_schema::text::split_phrase_list(b).into_iter().take(3) {
                     let kw_trimmed = kw.trim();
                     if kw_trimmed.is_empty() { continue; }
                     if crate::bank::is_value_example_phrase(kw_trimmed) { continue; }
@@ -640,7 +667,8 @@ pub fn get_list_schema_fields(page_type: &str, _href: &str, lang: &str) -> Vec<(
     let mut add = |key: &str, field_type: &str, en_bias: &str, en_prejudice: &str| {
         let inject_domain = |text: &str, domain: &str| -> String {
             if text.trim().is_empty() { return String::new(); }
-            text.split(',')
+            logis_schema::text::split_phrase_list(text)
+                .into_iter()
                 .map(|s| format!("{} {}", domain, s.trim()))
                 .collect::<Vec<_>>()
                 .join(", ")
@@ -820,7 +848,8 @@ pub fn get_multi_pass_contexts(page_type: &str, lang: &str) -> Vec<(String, Stri
     let localized_type = get_localized_page_type(page_type, lang);
     let inject_domain = |text: &str| -> String {
         if text.trim().is_empty() { return String::new(); }
-        text.split(',')
+        logis_schema::text::split_phrase_list(text)
+            .into_iter()
             .map(|s| format!("{} {} {}", page_type, localized_type, s.trim()))
             .collect::<Vec<_>>()
             .join(", ")
@@ -911,14 +940,15 @@ pub fn get_detail_schema_fields(page_type: &str, _href: &str, lang: &str) -> Vec
         let inject_domain = |text: &str, domain: &str| -> String {
             if text.trim().is_empty() { return String::new(); }
             if domain.is_empty() {
-                return text
-                    .split(',')
-                    .map(|s| s.trim())
+                return logis_schema::text::split_phrase_list(text)
+                    .into_iter()
+                    .map(|s| s.trim().to_string())
                     .filter(|s| !s.is_empty())
                     .collect::<Vec<_>>()
                     .join(", ");
             }
-            text.split(',')
+            logis_schema::text::split_phrase_list(text)
+                .into_iter()
                 .map(|s| format!("{} {}", domain, s.trim()))
                 .collect::<Vec<_>>()
                 .join(", ")
@@ -1202,5 +1232,56 @@ mod audit_bias_schema_tests {
         assert_eq!(bl, bl_upper);
         let goods = get_list_schema_fields("goods", "", "en");
         assert!(goods.iter().any(|(f, _, _, _)| f == "sale_price" || f == "title"));
+    }
+
+    #[test]
+    fn cached_trade_doc_and_path_alias_caches_preserve_exact_semantics() {
+        assert!(is_trade_doc_type("shipping_doc"));
+        assert_eq!(canonical_trade_doc_code("shipping_doc"), None);
+        for &code in TRADE_DOC_TYPES {
+            assert!(is_trade_doc_type(&code.to_ascii_lowercase()));
+            assert_eq!(canonical_trade_doc_code(&code.to_ascii_lowercase()), Some(code));
+        }
+        assert!(!is_trade_doc_type("orders"));
+        assert_eq!(canonical_field_name("unknown_field_xyz"), "unknown_field_xyz");
+        if let Some(alias_obj) = BIAS_DICT
+            .get("search_bridge")
+            .and_then(|sb| sb.get("path_alias"))
+            .and_then(|v| v.as_object())
+        {
+            if let Some((canon, arr)) = alias_obj.iter().next() {
+                assert_eq!(canonical_field_name(canon), *canon);
+                if let Some(first_alias) = arr.as_array().and_then(|a| a.first()).and_then(|v| v.as_str()) {
+                    assert!(!canonical_field_name(first_alias).is_empty());
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn arabic_comma_splitting_breaks_phrases_cleanly() {
+        let ar_phrases = logis_schema::text::split_phrase_list("فاتورة تجارية، قائمة تعبئة، بوليصة شحن");
+        assert_eq!(ar_phrases.len(), 3);
+        let ctxs = get_multi_pass_contexts("orders", "ar");
+        for (_, bias, prej) in &ctxs {
+            assert!(
+                !bias.contains('\u{060C}') && !prej.contains('\u{060C}'),
+                "Arabic comma must be split cleanly: bias={bias:?} prej={prej:?}"
+            );
+        }
+        let detail = get_detail_schema_fields("orders", "", "ar");
+        for (_, _, bias, prej) in &detail {
+            assert!(
+                !bias.contains('\u{060C}') && !prej.contains('\u{060C}'),
+                "Arabic comma must not remain in schema fields: bias={bias:?} prej={prej:?}"
+            );
+        }
+        let list = get_list_schema_fields("orders", "", "ar");
+        for (_, _, bias, prej) in &list {
+            assert!(
+                !bias.contains('\u{060C}') && !prej.contains('\u{060C}'),
+                "Arabic comma must not remain in list schema fields: bias={bias:?} prej={prej:?}"
+            );
+        }
     }
 }

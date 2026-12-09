@@ -578,6 +578,10 @@ fn get_field_bias_phrases(doc_lang: &str, page_type: &str, field_name: &str) -> 
         crate::utils::ai_utils::prejudice_phrase_bank_multilingual(doc_lang, canon, field_name);
 
     if bias_phrases.is_empty() {
+        let mut seen_bias: std::collections::HashSet<String> =
+            bias_phrases.iter().cloned().collect();
+        let mut seen_prej: std::collections::HashSet<String> =
+            prejudice_phrases.iter().cloned().collect();
         let dict: &serde_json::Value = &crate::parsing::BIAS_DICT;
         let mut stack: Vec<&serde_json::Value> = vec![dict];
         let mut hops = 0usize;
@@ -589,7 +593,7 @@ fn get_field_bias_phrases(doc_lang: &str, page_type: &str, field_name: &str) -> 
                     for key in ["semantic", "bias"] {
                         if let Some(b) = child.get(key).and_then(|v| v.as_str()) {
                             for p in crate::utils::ai_utils::split_bias_phrases_full(b) {
-                                if !bias_phrases.iter().any(|e| e == &p) {
+                                if seen_bias.insert(p.clone()) {
                                     bias_phrases.push(p);
                                 }
                             }
@@ -597,7 +601,7 @@ fn get_field_bias_phrases(doc_lang: &str, page_type: &str, field_name: &str) -> 
                     }
                     if let Some(p) = child.get("prejudice").and_then(|v| v.as_str()) {
                         for ph in crate::utils::ai_utils::split_bias_phrases_full(p) {
-                            if !prejudice_phrases.iter().any(|e| e == &ph) {
+                            if seen_prej.insert(ph.clone()) {
                                 prejudice_phrases.push(ph);
                             }
                         }
@@ -713,132 +717,191 @@ pub fn enrich_chunks_with_metadata(
 }
 
 pub fn nms_battle_for_indexing(chunks: Vec<ChunkMetadata>) -> Vec<ChunkMetadata> {
+    use std::collections::{HashMap, HashSet};
+
     if chunks.len() <= 1 {
         return chunks;
     }
 
-    let mut survivors: Vec<ChunkMetadata> = Vec::with_capacity(chunks.len());
+    let n = chunks.len();
+    let mut store: Vec<Option<ChunkMetadata>> = Vec::with_capacity(n);
+    let mut alive: Vec<bool> = Vec::with_capacity(n);
+    let mut has_id_vec: Vec<bool> = Vec::with_capacity(n);
+    let mut char_len_vec: Vec<usize> = Vec::with_capacity(n);
+    let mut byte_len_vec: Vec<usize> = Vec::with_capacity(n);
+
+    let mut alive_texts: HashSet<String> = HashSet::with_capacity(n);
+    let mut by_prop: HashMap<String, Vec<usize>> = HashMap::new();
+    let mut alive_all: Vec<usize> = Vec::with_capacity(n);
+    let mut alive_non_id: Vec<usize> = Vec::with_capacity(n);
     let mut removed_count = 0usize;
+
+    let has_ident = |text: &str| -> bool {
+        text.contains("http") || text.contains('/') || text.chars().any(|c| c.is_ascii_digit())
+    };
 
     for chunk in chunks {
         // ── D1: 완전 동일 텍스트 ──
-        let is_exact_dup = survivors.iter().any(|s| s.chunk_text == chunk.chunk_text);
-        if is_exact_dup {
+        if alive_texts.contains(&chunk.chunk_text) {
             removed_count += 1;
             continue;
         }
 
-        // ── D2: 동일 property + 동일 value_part ──
-        let is_prop_val_dup = survivors.iter().any(|s| {
-            s.property == chunk.property && s.value_part == chunk.value_part
-        });
-        if is_prop_val_dup {
-            removed_count += 1;
-            continue;
-        }
-
-        // ── D3: 동일 property + value_part 포함 관계 ──
-        // confirmed 청크는 비confirmed 청크에 의해 절대 폐기되지 않음
-        let same_prop_absorbed = survivors.iter().any(|s| {
-            if s.property != chunk.property { return false; }
-            // confirmed 보호: 기존 survivor가 confirmed이면 현재 청크가 폐기 대상
-            if s.confirmed && !chunk.confirmed { return true; }
-            // 현재 청크가 confirmed이면 기존 survivor를 폐기해야 하므로 여기서는 false
-            if chunk.confirmed && !s.confirmed { return false; }
-            // 둘 다 confirmed 또는 둘 다 비confirmed: value_part 포함 관계로 판정
-            if s.value_part.is_empty() || chunk.value_part.is_empty() { return false; }
-            s.value_part.contains(&chunk.value_part) || chunk.value_part.contains(&s.value_part)
-        });
-        if same_prop_absorbed {
-            removed_count += 1;
-            continue;
-        }
-
-        // ── D3 역방향: 기존 survivor 중 동일 property이면서 현재 청크에 포함되는
-        //            비confirmed 청크가 있으면 폐기 ──
-        let mut to_remove_prop: Vec<usize> = Vec::new();
-        for (si, survivor) in survivors.iter().enumerate() {
-            if survivor.property != chunk.property { continue; }
-            if survivor.confirmed && !chunk.confirmed { continue; }
-            if survivor.value_part.is_empty() || chunk.value_part.is_empty() { continue; }
-            if chunk.value_part.contains(&survivor.value_part)
-                && chunk.value_part != survivor.value_part
-            {
-                to_remove_prop.push(si);
+        // ── D2 + D3 정방향: 동일 property bucket 안에서만 검사 ──
+        if let Some(prop_bucket) = by_prop.get(&chunk.property) {
+            let mut drop_prop = false;
+            for &si in prop_bucket {
+                if !alive[si] {
+                    continue;
+                }
+                let Some(s) = store[si].as_ref() else {
+                    continue;
+                };
+                if s.value_part == chunk.value_part {
+                    drop_prop = true;
+                    break;
+                }
+                if s.confirmed && !chunk.confirmed {
+                    drop_prop = true;
+                    break;
+                }
+                if chunk.confirmed && !s.confirmed {
+                    continue;
+                }
+                if !s.value_part.is_empty()
+                    && !chunk.value_part.is_empty()
+                    && (s.value_part.contains(&chunk.value_part)
+                        || chunk.value_part.contains(&s.value_part))
+                {
+                    drop_prop = true;
+                    break;
+                }
             }
-        }
-        if !to_remove_prop.is_empty() {
-            removed_count += to_remove_prop.len();
-            to_remove_prop.sort_unstable();
-            to_remove_prop.dedup();
-            for &idx in to_remove_prop.iter().rev() {
-                survivors.remove(idx);
+            if drop_prop {
+                removed_count += 1;
+                continue;
             }
         }
 
-        // ── D4: 텍스트 부분문자열 포함 (기존 규칙) ──
-        // confirmed 보호: confirmed 청크는 비confirmed에 의해 폐기되지 않음
-        let has_identifier = chunk.chunk_text.contains("http")
-            || chunk.chunk_text.contains('/')
-            || chunk.chunk_text.chars().any(|c| c.is_ascii_digit());
+        // ── D3 역방향: 기존 survivor 중 동일 property이면서 현재 청크에 포함되는 비confirmed 폐기 ──
+        if !chunk.value_part.is_empty() {
+            if let Some(prop_bucket) = by_prop.get_mut(&chunk.property) {
+                let mut any_killed = false;
+                for &si in prop_bucket.iter() {
+                    if !alive[si] {
+                        continue;
+                    }
+                    let Some(s) = store[si].as_ref() else {
+                        continue;
+                    };
+                    if s.confirmed && !chunk.confirmed {
+                        continue;
+                    }
+                    if !s.value_part.is_empty()
+                        && chunk.value_part.contains(&s.value_part)
+                        && chunk.value_part != s.value_part
+                    {
+                        alive[si] = false;
+                        alive_texts.remove(&s.chunk_text);
+                        removed_count += 1;
+                        any_killed = true;
+                    }
+                }
+                if any_killed {
+                    prop_bucket.retain(|&si| alive[si]);
+                }
+            }
+        }
+
+        // ── D4: 텍스트 부분문자열 포함 (길이 선행 필터) ──
+        let has_identifier = has_ident(&chunk.chunk_text);
+        let chunk_byte_len = chunk.chunk_text.len();
 
         if !has_identifier && !chunk.confirmed {
-            let is_substring_of_existing = survivors.iter().any(|s| {
-                s.chunk_text.contains(&chunk.chunk_text)
-                    && s.chunk_text != chunk.chunk_text
+            let is_sub = alive_all.iter().any(|&si| {
+                if !alive[si] || byte_len_vec[si] <= chunk_byte_len {
+                    return false;
+                }
+                store[si]
+                    .as_ref()
+                    .map_or(false, |s| s.chunk_text.contains(&chunk.chunk_text))
             });
-            if is_substring_of_existing {
+            if is_sub {
                 removed_count += 1;
                 continue;
             }
         }
 
         // ── D4 역방향: 기존 survivor 중 현재 청크에 포함되는 짧은 비confirmed 청크 폐기 ──
-        let mut to_remove_indices: Vec<usize> = Vec::new();
-        for (si, survivor) in survivors.iter().enumerate() {
-            if survivor.confirmed && !chunk.confirmed { continue; }
-            let survivor_has_id = survivor.chunk_text.contains("http")
-                || survivor.chunk_text.contains('/')
-                || survivor.chunk_text.chars().any(|c| c.is_ascii_digit());
-            if !survivor_has_id
-                && chunk.chunk_text.contains(&survivor.chunk_text)
-                && chunk.chunk_text != survivor.chunk_text
-            {
-                to_remove_indices.push(si);
+        {
+            let mut any_killed = false;
+            for &si in &alive_non_id {
+                if !alive[si] || byte_len_vec[si] >= chunk_byte_len {
+                    continue;
+                }
+                let Some(s) = store[si].as_ref() else {
+                    continue;
+                };
+                if s.confirmed && !chunk.confirmed {
+                    continue;
+                }
+                if chunk.chunk_text.contains(&s.chunk_text) {
+                    alive[si] = false;
+                    alive_texts.remove(&s.chunk_text);
+                    removed_count += 1;
+                    any_killed = true;
+                }
             }
-        }
-        if !to_remove_indices.is_empty() {
-            removed_count += to_remove_indices.len();
-            to_remove_indices.sort_unstable();
-            to_remove_indices.dedup();
-            for &idx in to_remove_indices.iter().rev() {
-                survivors.remove(idx);
+            if any_killed {
+                alive_all.retain(|&si| alive[si]);
+                alive_non_id.retain(|&si| alive[si]);
             }
         }
 
         // ── D5: 동일 property 내 confirmed 청크 간 정보량 경쟁 ──
-        // 현재 청크가 confirmed이고, 기존 survivor에 동일 property confirmed가 있으면
-        // 텍스트 길이(정보량)가 더 긴 쪽만 생존
-        let mut to_remove_d5: Vec<usize> = Vec::new();
-        for (si, survivor) in survivors.iter().enumerate() {
-            if survivor.property != chunk.property { continue; }
-            if !survivor.confirmed || !chunk.confirmed { continue; }
-            // 둘 다 confirmed + 동일 property: 정보량(텍스트 길이) 비교
-            if survivor.chunk_text.chars().count() < chunk.chunk_text.chars().count() {
-                to_remove_d5.push(si);
-            }
-        }
-        if !to_remove_d5.is_empty() {
-            removed_count += to_remove_d5.len();
-            to_remove_d5.sort_unstable();
-            to_remove_d5.dedup();
-            for &idx in to_remove_d5.iter().rev() {
-                survivors.remove(idx);
+        let chunk_char_len = chunk.chunk_text.chars().count();
+        if chunk.confirmed {
+            if let Some(prop_bucket) = by_prop.get_mut(&chunk.property) {
+                let mut any_killed = false;
+                for &si in prop_bucket.iter() {
+                    if !alive[si] {
+                        continue;
+                    }
+                    let Some(s) = store[si].as_ref() else {
+                        continue;
+                    };
+                    if s.confirmed && char_len_vec[si] < chunk_char_len {
+                        alive[si] = false;
+                        alive_texts.remove(&s.chunk_text);
+                        removed_count += 1;
+                        any_killed = true;
+                    }
+                }
+                if any_killed {
+                    prop_bucket.retain(|&si| alive[si]);
+                }
             }
         }
 
-        survivors.push(chunk);
+        let idx = store.len();
+        alive_texts.insert(chunk.chunk_text.clone());
+        by_prop.entry(chunk.property.clone()).or_default().push(idx);
+        alive_all.push(idx);
+        if !has_identifier {
+            alive_non_id.push(idx);
+        }
+        alive.push(true);
+        has_id_vec.push(has_identifier);
+        char_len_vec.push(chunk_char_len);
+        byte_len_vec.push(chunk_byte_len);
+        store.push(Some(chunk));
     }
+
+    let survivors: Vec<ChunkMetadata> = store
+        .into_iter()
+        .enumerate()
+        .filter_map(|(i, c)| if alive[i] { c } else { None })
+        .collect();
 
     if removed_count > 0 {
         println!(
@@ -849,6 +912,12 @@ pub fn nms_battle_for_indexing(chunks: Vec<ChunkMetadata>) -> Vec<ChunkMetadata>
     }
 
     survivors
+}
+
+/// Embedding-vector cosine NMS deduplication over chunk embeddings (`lazy_sparse_dag_cosine_nms`).
+/// Separate from the string/property deduplicator [`nms_battle_for_indexing`].
+pub fn nms_battle_for_chunk_vectors(vectors: &[&[f32]], scores: &[f32], tau: f32) -> Vec<usize> {
+    premium_discount_nms::semantic::lazy_sparse_dag_cosine_nms(vectors, scores, tau)
 }
 
 /// [PHASE B - FORMAT GATE] 형식 검증 게이트입니다.
@@ -3046,4 +3115,151 @@ pub fn extract_row_scoped_chunks(json_val: &serde_json::Value) -> Vec<RowScopedC
         }
     }
     out
+}
+
+#[cfg(test)]
+mod nms_battle_tests {
+    use super::*;
+
+    fn ref_nms_battle_for_indexing(chunks: Vec<ChunkMetadata>) -> Vec<ChunkMetadata> {
+        if chunks.len() <= 1 {
+            return chunks;
+        }
+        let mut survivors: Vec<ChunkMetadata> = Vec::with_capacity(chunks.len());
+        for chunk in chunks {
+            if survivors.iter().any(|s| s.chunk_text == chunk.chunk_text) {
+                continue;
+            }
+            if survivors
+                .iter()
+                .any(|s| s.property == chunk.property && s.value_part == chunk.value_part)
+            {
+                continue;
+            }
+            let same_prop_absorbed = survivors.iter().any(|s| {
+                if s.property != chunk.property { return false; }
+                if s.confirmed && !chunk.confirmed { return true; }
+                if chunk.confirmed && !s.confirmed { return false; }
+                if s.value_part.is_empty() || chunk.value_part.is_empty() { return false; }
+                s.value_part.contains(&chunk.value_part) || chunk.value_part.contains(&s.value_part)
+            });
+            if same_prop_absorbed {
+                continue;
+            }
+            let mut to_remove_prop = Vec::new();
+            for (si, survivor) in survivors.iter().enumerate() {
+                if survivor.property != chunk.property { continue; }
+                if survivor.confirmed && !chunk.confirmed { continue; }
+                if survivor.value_part.is_empty() || chunk.value_part.is_empty() { continue; }
+                if chunk.value_part.contains(&survivor.value_part)
+                    && chunk.value_part != survivor.value_part
+                {
+                    to_remove_prop.push(si);
+                }
+            }
+            to_remove_prop.sort_unstable();
+            to_remove_prop.dedup();
+            for &idx in to_remove_prop.iter().rev() {
+                survivors.remove(idx);
+            }
+
+            let has_identifier = chunk.chunk_text.contains("http")
+                || chunk.chunk_text.contains('/')
+                || chunk.chunk_text.chars().any(|c| c.is_ascii_digit());
+            if !has_identifier && !chunk.confirmed {
+                if survivors
+                    .iter()
+                    .any(|s| s.chunk_text.contains(&chunk.chunk_text) && s.chunk_text != chunk.chunk_text)
+                {
+                    continue;
+                }
+            }
+            let mut to_remove_indices = Vec::new();
+            for (si, survivor) in survivors.iter().enumerate() {
+                if survivor.confirmed && !chunk.confirmed { continue; }
+                let survivor_has_id = survivor.chunk_text.contains("http")
+                    || survivor.chunk_text.contains('/')
+                    || survivor.chunk_text.chars().any(|c| c.is_ascii_digit());
+                if !survivor_has_id
+                    && chunk.chunk_text.contains(&survivor.chunk_text)
+                    && chunk.chunk_text != survivor.chunk_text
+                {
+                    to_remove_indices.push(si);
+                }
+            }
+            to_remove_indices.sort_unstable();
+            to_remove_indices.dedup();
+            for &idx in to_remove_indices.iter().rev() {
+                survivors.remove(idx);
+            }
+
+            let mut to_remove_d5 = Vec::new();
+            for (si, survivor) in survivors.iter().enumerate() {
+                if survivor.property != chunk.property || !survivor.confirmed || !chunk.confirmed {
+                    continue;
+                }
+                if survivor.chunk_text.chars().count() < chunk.chunk_text.chars().count() {
+                    to_remove_d5.push(si);
+                }
+            }
+            to_remove_d5.sort_unstable();
+            to_remove_d5.dedup();
+            for &idx in to_remove_d5.iter().rev() {
+                survivors.remove(idx);
+            }
+            survivors.push(chunk);
+        }
+        survivors
+    }
+
+    fn mk(chunk_text: &str, property: &str, value_part: &str, confirmed: bool) -> ChunkMetadata {
+        ChunkMetadata {
+            chunk_text: chunk_text.to_string(),
+            property: property.to_string(),
+            property_format: "Text".to_string(),
+            bias_phrases: Vec::new(),
+            prejudice_phrases: Vec::new(),
+            value_part: value_part.to_string(),
+            confirmed,
+        }
+    }
+
+    #[test]
+    fn nms_battle_for_indexing_indexed_fast_path_matches_reference_bit_for_bit() {
+        let corpus = vec![
+            mk("short val", "p1", "val", false),
+            mk("short val", "p2", "other", false), // D1 exact text
+            mk("longer short val details", "p1", "val_extra", true), // D3 reverse + D4 reverse
+            mk("unconfirmed after confirmed", "p1", "anything", false), // D3 forward
+            mk("alpha", "p3", "x", false),
+            mk("beta", "p3", "x", false), // D2 prop+val dup
+            mk("contains alpha inside text", "p4", "y", false), // D4 reverse removes "alpha" -> allows later "alpha"
+            mk("alpha", "p5", "z", false), // allowed after "alpha" was killed from D1 set
+            mk("http://id/123 short", "p6", "123", false), // identifier protected from D4
+            mk("wrapper http://id/123 short extended", "p7", "w", false),
+            mk("confirmed short", "p8", "c1", true),
+            mk("confirmed much longer text", "p8", "c2", true), // D5 removes "confirmed short"
+            mk("confirmed short", "p9", "c3", true), // allowed again after D5 killed earlier one
+        ];
+        let got = nms_battle_for_indexing(corpus.clone());
+        let expected = ref_nms_battle_for_indexing(corpus);
+        let got_tuples: Vec<_> = got
+            .iter()
+            .map(|c| (&c.chunk_text, &c.property, &c.value_part, c.confirmed))
+            .collect();
+        let exp_tuples: Vec<_> = expected
+            .iter()
+            .map(|c| (&c.chunk_text, &c.property, &c.value_part, c.confirmed))
+            .collect();
+        assert_eq!(got_tuples, exp_tuples);
+    }
+
+    #[test]
+    fn nms_battle_for_chunk_vectors_dedups_near_duplicate_embeddings() {
+        let v0 = vec![1.0f32, 0.0, 0.0, 0.0];
+        let v1 = vec![0.99f32, 0.14, 0.0, 0.0]; // high cosine (> 0.90) with v0
+        let v2 = vec![0.0f32, 0.0, 1.0, 0.0]; // orthogonal
+        let keep = nms_battle_for_chunk_vectors(&[&v0, &v1, &v2], &[0.9, 0.85, 0.7], 0.90);
+        assert_eq!(keep, vec![0, 2]);
+    }
 }
