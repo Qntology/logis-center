@@ -32,6 +32,7 @@ const DOC_SLOT: Record<string, string> = {
     DO: "TransportDoc", AN: "TransportDoc", SA: "TransportDoc", BC: "TransportDoc",
     BK: "TransportDoc", SR: "TransportDoc", CM: "TransportDoc", POD: "TransportDoc", WR: "TransportDoc",
     ED: "CustomsDeclaration", ID: "CustomsDeclaration", CCC: "CustomsDeclaration", EL: "CustomsDeclaration",
+    POA: "CustomsDeclaration", BIZ_LIC: "CustomsDeclaration",
     CO: "OriginCertificate", CNM: "OriginCertificate",
     IC: "InspectionQuality", WC: "InspectionQuality", CA: "InspectionQuality", COA: "InspectionQuality",
     PHYTO: "InspectionQuality", PC: "InspectionQuality", HC: "InspectionQuality", FC: "InspectionQuality",

@@ -328,7 +328,12 @@ fn query_has_bridge_word(query: &str, key: &str) -> bool {
         if w.chars().any(glued_script) {
             return text.contains(w.as_str());
         }
-        text.match_indices(w.as_str()).any(|(a, _)| text[..a].chars().last().map_or(true, |c| !latin_alnum(c)))
+        text.match_indices(w.as_str()).any(|(a, _)| {
+            let end = a + w.len();
+            let before_ok = text[..a].chars().last().map_or(true, |c| !latin_alnum(c));
+            let after_ok = text[end..].chars().next().map_or(true, |c| !latin_alnum(c));
+            before_ok && after_ok
+        })
     })
 }
 
@@ -378,22 +383,30 @@ fn document_words() -> Vec<String> {
 /// (bills ↔ bill · polizze ↔ polizza · comerciais ↔ comercial · Konnossemente ↔ Konnossement).
 /// 한국어/한중일 조사가 바로 붙은 라틴 약어(`CI랑`, `PL과`, `B/L에서`, `L/C의`)도 조사 꼬리를 떼고 대조합니다.
 fn word_matches(query_word: &str, title_word: &str) -> bool {
+    let base_q = query_word
+        .strip_suffix("'s")
+        .or_else(|| query_word.strip_suffix("’s"))
+        .unwrap_or(query_word);
     let stripped: String = {
-        let ascii_len = query_word
+        let ascii_len = base_q
             .char_indices()
             .find(|&(_, c)| !(c.is_ascii_alphanumeric() || c == '/'))
             .map(|(idx, _)| idx)
-            .unwrap_or(query_word.len());
-        let (head, tail) = query_word.split_at(ascii_len);
+            .unwrap_or(base_q.len());
+        let (head, tail) = base_q.split_at(ascii_len);
         if !head.is_empty() && !tail.is_empty() && tail.chars().all(glued_script) {
             head.to_string()
         } else {
-            query_word.to_string()
+            base_q.to_string()
         }
     };
+    let qn = stripped.chars().count();
     let n = title_word.chars().count();
     if n <= 3 {
         return stripped == title_word;
+    }
+    if qn > n + 4 {
+        return false;
     }
     let need = 4.max(n.saturating_sub(2));
     stripped.chars().zip(title_word.chars()).take_while(|(a, b)| a == b).count() >= need

@@ -61,8 +61,17 @@ fn build_json_starter_ids(tokenizer: &TokenizerModel) -> std::collections::HashS
             || tok_str.starts_with('\u{0120}')
         {
             if let Ok(piece) = tokenizer.token_decode(vec![id]) {
-                let trimmed = piece.trim_start_matches(|c: char| c == ' ' || c == '\t');
-                if (trimmed.starts_with('{') || trimmed.starts_with('[')) && !trimmed.contains("//") {
+                let trimmed = piece.trim_start_matches(|c: char| c == ' ' || c == '\t' || c == '\n' || c == '\r');
+                if trimmed.contains("//")
+                    || trimmed.starts_with("[:")
+                    || trimmed.starts_with("{}")
+                    || trimmed.starts_with("[]")
+                {
+                    continue;
+                }
+                if trimmed.starts_with('{') {
+                    starters.insert(id);
+                } else if trimmed == "[" || trimmed == "[\n" || trimmed.starts_with("[{") || trimmed.starts_with("[\"") || trimmed.starts_with("[ ") {
                     starters.insert(id);
                 }
             }
@@ -924,6 +933,8 @@ impl Qwen3GenerateModel {
         gen_text: &str,
         enter_id: u32,
         think_token_id: u32,
+        end_think_token_id: u32,
+        expects_object_only: bool,
         open_bracket_id: u32,
         slash_id: u32,
         double_slash_id: u32,
@@ -936,6 +947,9 @@ impl Qwen3GenerateModel {
     ) -> Result<u32> {
         scratch.banned_ids.clear();
         scratch.banned_ids.push(think_token_id);
+        if is_strict_json {
+            scratch.banned_ids.push(end_think_token_id);
+        }
         if is_strict_json {
             let is_url_single = gen_text.ends_with("http:/") || gen_text.ends_with("https:/");
             let is_url_double = gen_text.ends_with("http:") || gen_text.ends_with("https:");
@@ -978,6 +992,20 @@ impl Qwen3GenerateModel {
                     for &vid in head.kept.iter() {
                         if !self.json_starter_ids.contains(&vid) {
                             scratch.banned_ids.push(vid);
+                        } else if expects_object_only {
+                            if let Ok(p) = self.tokenizer.token_decode(vec![vid]) {
+                                if p.trim_start().starts_with('[') {
+                                    scratch.banned_ids.push(vid);
+                                }
+                            }
+                        }
+                    }
+                } else if expects_object_only {
+                    for &vid in &self.json_starter_ids {
+                        if let Ok(p) = self.tokenizer.token_decode(vec![vid]) {
+                            if p.trim_start().starts_with('[') {
+                                scratch.banned_ids.push(vid);
+                            }
                         }
                     }
                 }
@@ -1131,7 +1159,22 @@ impl Qwen3GenerateModel {
 
         // 🌟 [JSON Enforcement Prep] 프롬프트를 기반으로 JSON 모드 여부를 판단하고 특수 토큰을 준비합니다.
         let is_strict_json = mes_render.contains("/no_think") || mes_render.contains("RETURN JSON ONLY");
+        let expects_object_only = is_strict_json && {
+            if let Some(pos) = user_text.find("[OUTPUT FORMAT]").or_else(|| mes_render.find("[OUTPUT FORMAT]")) {
+                let slice = user_text.get(pos..).or_else(|| mes_render.get(pos..)).unwrap_or("");
+                let o = slice.find('{');
+                let a = slice.find('[');
+                match (o, a) {
+                    (Some(oi), Some(ai)) => oi < ai,
+                    (Some(_), None) => true,
+                    _ => false,
+                }
+            } else {
+                false
+            }
+        };
         let think_token_id = self.tokenizer.text_encode_vec("<think>".to_string(), false).unwrap_or_default().into_iter().next().unwrap_or(999999);
+        let end_think_token_id = self.tokenizer.text_encode_vec("</think>".to_string(), false).unwrap_or_default().into_iter().next().unwrap_or(999999);
         let open_bracket_id = self.tokenizer.text_encode_vec("{".to_string(), false).unwrap_or_default().into_iter().next().unwrap_or(123);
         let enter_id = self.tokenizer.text_encode_vec("\n".to_string(), false).unwrap_or_default().into_iter().next().unwrap_or(999999);
         
@@ -1208,6 +1251,8 @@ impl Qwen3GenerateModel {
             &gen_text,
             enter_id,
             think_token_id,
+            end_think_token_id,
+            expects_object_only,
             open_bracket_id,
             slash_id,
             double_slash_id,
@@ -1252,6 +1297,8 @@ impl Qwen3GenerateModel {
                 &gen_text,
                 enter_id,
                 think_token_id,
+                end_think_token_id,
+                expects_object_only,
                 open_bracket_id,
                 slash_id,
                 double_slash_id,
@@ -1272,26 +1319,8 @@ impl Qwen3GenerateModel {
             }
 
             // 🌟 JSON 닫힘 감지 조기 종료 (추론 속도 향상)
-            if is_strict_json && gen_text.contains('{') {
-                let mut depth = 0;
-                let mut has_started = false;
-                for c in gen_text.chars() {
-                    if c == '{' { depth += 1; has_started = true; }
-                    else if c == '}' { depth -= 1; }
-                }
-                if has_started && depth == 0 && gen_text.trim_end().ends_with('}') {
-                    break;
-                }
-            } else if is_strict_json && gen_text.trim_start().starts_with('[') {
-                let mut depth = 0;
-                let mut has_started = false;
-                for c in gen_text.chars() {
-                    if c == '[' { depth += 1; has_started = true; }
-                    else if c == ']' { depth -= 1; }
-                }
-                if has_started && depth == 0 && gen_text.trim_end().ends_with(']') {
-                    break;
-                }
+            if is_strict_json && crate::models::common::is_balanced_json_complete(&gen_text) {
+                break;
             }
 
             seqlen_offset += 1;
@@ -1342,7 +1371,22 @@ impl Qwen3GenerateModel {
 
         // 🌟 [JSON Enforcement Prep] 프롬프트를 기반으로 JSON 모드 여부를 판단하고 특수 토큰을 준비합니다.
         let is_strict_json = mes_render.contains("/no_think") || mes_render.contains("RETURN JSON ONLY");
+        let expects_object_only = is_strict_json && {
+            if let Some(pos) = user_text.find("[OUTPUT FORMAT]").or_else(|| mes_render.find("[OUTPUT FORMAT]")) {
+                let slice = user_text.get(pos..).or_else(|| mes_render.get(pos..)).unwrap_or("");
+                let o = slice.find('{');
+                let a = slice.find('[');
+                match (o, a) {
+                    (Some(oi), Some(ai)) => oi < ai,
+                    (Some(_), None) => true,
+                    _ => false,
+                }
+            } else {
+                false
+            }
+        };
         let think_token_id = self.tokenizer.text_encode_vec("<think>".to_string(), false).unwrap_or_default().into_iter().next().unwrap_or(999999);
+        let end_think_token_id = self.tokenizer.text_encode_vec("</think>".to_string(), false).unwrap_or_default().into_iter().next().unwrap_or(999999);
         let open_bracket_id = self.tokenizer.text_encode_vec("{".to_string(), false).unwrap_or_default().into_iter().next().unwrap_or(123);
         let enter_id = self.tokenizer.text_encode_vec("\n".to_string(), false).unwrap_or_default().into_iter().next().unwrap_or(999999);
         
@@ -1462,6 +1506,8 @@ impl Qwen3GenerateModel {
             &gen_text,
             enter_id,
             think_token_id,
+            end_think_token_id,
+            expects_object_only,
             open_bracket_id,
             slash_id,
             double_slash_id,
@@ -1510,6 +1556,8 @@ impl Qwen3GenerateModel {
                 &gen_text,
                 enter_id,
                 think_token_id,
+                end_think_token_id,
+                expects_object_only,
                 open_bracket_id,
                 slash_id,
                 double_slash_id,
@@ -1530,26 +1578,8 @@ impl Qwen3GenerateModel {
             }
 
             // 🌟 JSON 닫힘 감지 조기 종료 (추론 속도 향상)
-            if is_strict_json && gen_text.contains('{') {
-                let mut depth = 0;
-                let mut has_started = false;
-                for c in gen_text.chars() {
-                    if c == '{' { depth += 1; has_started = true; }
-                    else if c == '}' { depth -= 1; }
-                }
-                if has_started && depth == 0 && gen_text.trim_end().ends_with('}') {
-                    break;
-                }
-            } else if is_strict_json && gen_text.trim_start().starts_with('[') {
-                let mut depth = 0;
-                let mut has_started = false;
-                for c in gen_text.chars() {
-                    if c == '[' { depth += 1; has_started = true; }
-                    else if c == ']' { depth -= 1; }
-                }
-                if has_started && depth == 0 && gen_text.trim_end().ends_with(']') {
-                    break;
-                }
+            if is_strict_json && crate::models::common::is_balanced_json_complete(&gen_text) {
+                break;
             }
 
             seqlen_offset += 1;

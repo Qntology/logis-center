@@ -13,7 +13,12 @@ Based on the provided Pug template, identify the primary trade document category
   - "CI": Commercial Invoice, seller bills buyer for goods.
   - "PL": Packing List, carton details and weights.
   - "BL": Bill of Lading, ocean carrier document.
+  - "MBL": Master Bill of Lading, ocean carrier master B/L.
+  - "HBL": House Bill of Lading, forwarder house B/L.
+  - "SWB": Sea Waybill, non-negotiable ocean transport document.
   - "AWB": Air Waybill, airline transport document.
+  - "MAWB": Master Air Waybill, airline master AWB.
+  - "HAWB": House Air Waybill, forwarder house AWB.
   - "SA": Shipping Advice, shipment notification to buyer.
   - "DO": Delivery Order, release cargo to consignee.
   - "AN": Arrival Notice, cargo arrival notification.
@@ -522,9 +527,12 @@ fn trade_doc_identity_context(doc_type: &str) -> (Vec<&'static str>, Vec<(&'stat
         "FI"       => vec!["FREIGHT INVOICE NO", "INVOICE NO."],
         "PL"       => vec!["PACKING LIST NO.", "P/L NO.", "PACKING LIST NUMBER"],
         "BL"       => vec!["B/L NO.", "BILL OF LADING NO.", "B/L NUMBER", "OCEAN B/L NO."],
+        "MBL"      => vec!["MASTER B/L NO.", "MBL NO.", "OCEAN B/L NO.", "MASTER BILL OF LADING NO."],
         "HBL"      => vec!["HOUSE B/L NO.", "HBL NO.", "HOUSE BILL OF LADING NO."],
         "SWB"      => vec!["SEA WAYBILL NO.", "WAYBILL NO.", "SWB NO."],
         "AWB"      => vec!["AIR WAYBILL NO.", "AWB NO.", "AIRWAYBILL NUMBER"],
+        "MAWB"     => vec!["MASTER AIR WAYBILL NO.", "MAWB NO.", "MASTER AWB NO."],
+        "HAWB"     => vec!["HOUSE AIR WAYBILL NO.", "HAWB NO.", "HOUSE AWB NO."],
         "PO"       => vec!["P/O NO.", "PURCHASE ORDER NO.", "ORDER NO.", "PO NUMBER"],
         "PI"       => vec!["PROFORMA INVOICE NO.", "PI NO.", "PROFORMA NO."],
         "SC"       => vec!["CONTRACT NO.", "SALES CONTRACT NO.", "S/C NO."],
@@ -594,7 +602,7 @@ fn trade_doc_identity_context(doc_type: &str) -> (Vec<&'static str>, Vec<(&'stat
             try_add("reference_bl", vec!["B/L NO.", "BILL OF LADING NO."]);
             try_add("reference_po", vec!["P/O NO.", "ORDER NO."]);
         },
-        "BL" => {
+        "MBL" | "BL" => {
             try_add("reference_invoice", vec!["INVOICE NO.", "COMMERCIAL INVOICE NO."]);
             try_add("reference_booking", vec!["BOOKING NO.", "BKG NO."]);
             try_add("reference_po", vec!["P/O NO.", "ORDER NO."]);
@@ -610,10 +618,15 @@ fn trade_doc_identity_context(doc_type: &str) -> (Vec<&'static str>, Vec<(&'stat
             try_add("reference_bl", vec!["B/L NO."]);
             try_add("reference_lc", vec!["L/C NO."]);
         },
-        "AWB" => {
+        "MAWB" | "AWB" => {
             try_add("reference_invoice", vec!["INVOICE NO."]);
             try_add("reference_po", vec!["P/O NO.", "ORDER NO."]);
             try_add("reference_lc", vec!["L/C NO."]);
+        },
+        "HAWB" => {
+            try_add("reference_master_awb", vec!["MASTER AWB NO.", "MAWB NO.", "MASTER AIR WAYBILL NO."]);
+            try_add("reference_invoice", vec!["INVOICE NO."]);
+            try_add("reference_po", vec!["P/O NO.", "ORDER NO."]);
         },
         "PO" => {
             try_add("reference_lc", vec!["L/C NO.", "LETTER OF CREDIT NO."]);
@@ -2912,14 +2925,17 @@ pub fn transliteration_prompt(source_value: &str, target_language: &str) -> Stri
     let transliteration_obj = format!("{{ {} }}", word_keys.join(", "));
     let template = r###"[TASK]
 You are a sound-based respelling engine.
-write how that word sounds in the [TARGET LANGUAGE] writing system.
+Write ONLY the phonetic respelling in {TARGET_LANGUAGE} script. Never repeat these instructions.
 
 [TARGET LANGUAGE]
 {TARGET_LANGUAGE}
 
+[SOURCE]
+{SOURCE}
+
 [RULES]
 - Digits inside a word must be copied exactly as they appear.
-- Fill BOTH keys. "transliteration" must contain every word key listed in [OUTPUT FORMAT], each with its respelling.
+- Fill BOTH keys. "transliteration" must contain every word key listed in [OUTPUT FORMAT], each with its respelling in {TARGET_LANGUAGE} script.
 
 [OUTPUT FORMAT]
 { "language": "{TARGET_LANGUAGE}", "transcription": { "{SOURCE}" : String }, "transliteration": {TRANSLITERATION_OBJ} }

@@ -667,18 +667,26 @@ async fn body(ctx: &mut Ctx, env: &Env) -> R<Flow> {
         // for(var i = 0; i < items.length; i++) — 몸통은 네 구역. continue 여도 i++ 은 돈다
         ctx.i = V::Num(0.0);
         while less_than(&ctx.i, &ctx.items.length()?) == Some(true) {
-            let mut flow = crate::item1::run(ctx, env).await?;
-            if flow == Flow::Next {
-                flow = crate::item2::run(ctx, env).await?;
+            let item_res: R<Flow> = async {
+                let mut flow = crate::item1::run(ctx, env).await?;
+                if flow == Flow::Next {
+                    flow = crate::item2::run(ctx, env).await?;
+                }
+                if flow == Flow::Next {
+                    flow = crate::item3::run(ctx, env).await?;
+                }
+                if flow == Flow::Next {
+                    flow = crate::item4::run(ctx, env).await?;
+                }
+                Ok(flow)
             }
-            if flow == Flow::Next {
-                flow = crate::item3::run(ctx, env).await?;
-            }
-            if flow == Flow::Next {
-                flow = crate::item4::run(ctx, env).await?;
-            }
-            if flow == Flow::Break {
-                break;
+            .await;
+            match item_res {
+                Ok(Flow::Break) => break,
+                Ok(_) => {}
+                Err(err) => {
+                    console_log!("[SCAN] item error isolated (skipping item)", ctx.i.clone(), err);
+                }
             }
             ctx.i = V::Num(ctx.i.to_num() + 1.0);
         }

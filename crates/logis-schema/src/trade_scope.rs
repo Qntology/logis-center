@@ -265,8 +265,7 @@ pub fn resolve_consol_key(doc_type: &str, data: &Value) -> Option<String> {
             return Some(v);
         }
     }
-    let code = doc_type_to_code(doc_type);
-    if matches!(code.as_str(), "MBL" | "MAWB" | "BK" | "BC" | "CM") {
+    if is_consolidation_doc_type(doc_type) {
         return find_relay_value_sorted(data, "doc_number")
             .or_else(|| find_relay_value_sorted(data, "document_number"));
     }
@@ -407,14 +406,18 @@ pub fn extract_party_triad(data: &Value) -> PartyTriad {
     triad
 }
 
-/// Detects whether `sender_name` or `recipient_name` was contaminated by a forwarder/bank keyword.
+/// Detects whether `sender_name` or `recipient_name` was contaminated by a forwarder/bank/placeholder
+/// or duplicated in `other_parties` under a conflicting third-party role on contract docs.
 pub fn detect_party_contamination(data: &Value) -> bool {
     let check_name = |key: &str| -> bool {
         let Some(name) = data.get(key).and_then(|v| v.as_str()) else {
             return false;
         };
-        let low = name.to_ascii_lowercase();
-        let looks_like_intermediary = [
+        let low = name.trim().to_ascii_lowercase();
+        if matches!(low.as_str(), "전체" | "all" | "none" | "n/a") {
+            return true;
+        }
+        [
             "bank",
             "nvocc",
             "freight forwarder",
@@ -424,10 +427,31 @@ pub fn detect_party_contamination(data: &Value) -> bool {
             "포워딩",
         ]
         .iter()
-        .any(|kw| low.contains(kw));
-        looks_like_intermediary
+        .any(|kw| low.contains(kw))
     };
-    check_name("sender_name") || check_name("recipient_name")
+    if check_name("sender_name") || check_name("recipient_name") {
+        return true;
+    }
+    let doc_type = data.get("doc_type").and_then(|v| v.as_str()).unwrap_or("").trim().to_ascii_uppercase();
+    let is_contract = matches!(doc_type.as_str(), "SC" | "PO" | "PI" | "SALES CONTRACT" | "PURCHASE ORDER" | "PROFORMA INVOICE");
+    if is_contract {
+        let sender = data.get("sender_name").and_then(|v| v.as_str()).map(|s| s.trim()).unwrap_or("");
+        let recip = data.get("recipient_name").and_then(|v| v.as_str()).map(|s| s.trim()).unwrap_or("");
+        if let Some(arr) = data.get("other_parties").and_then(|v| v.as_array()) {
+            for entry in arr {
+                let role = entry.get("party_role").and_then(|v| v.as_str()).unwrap_or("").to_ascii_lowercase();
+                let name = entry.get("party_name").and_then(|v| v.as_str()).unwrap_or("").trim();
+                let conflict_role = matches!(
+                    role.as_str(),
+                    "carrier" | "forwarder" | "freight forwarder" | "customs broker" | "bank" | "drawee" | "insurer"
+                );
+                if conflict_role && !name.is_empty() && (name.eq_ignore_ascii_case(sender) || name.eq_ignore_ascii_case(recip)) {
+                    return true;
+                }
+            }
+        }
+    }
+    false
 }
 
 /// Switch B/L metadata connecting primary ocean/forwarder B/L and re-issued switch B/L.

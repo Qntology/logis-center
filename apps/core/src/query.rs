@@ -1064,6 +1064,9 @@ pub async fn probe_trade_query<E: Fn(&str)>(
             if code.len() < 2 || !t.starts_with(code) { continue; }
             let rest = &t[code.len()..];
             let stripped = rest.trim_start_matches(|c: char| matches!(c, '-' | '/' | ':' | '#' | '.' | '_'));
+            if code.len() <= 2 && stripped.len() == rest.len() {
+                continue;
+            }
             if stripped.len() == rest.len() && !stripped.starts_with(|c: char| c.is_ascii_digit()) {
                 continue;
             }
@@ -2079,10 +2082,15 @@ pub async fn ai_search_complex(
                 //       테넌트 스코프는 폴백에서도 반드시 유지합니다.
                 let final_results = if final_results.is_empty() {
                     // 🌟 shipping 은 위와 동일한 이유로 cc 를 걸지 않습니다.
-                    let mode_only = if cc.trim().is_empty() || search_mode == "shipping" {
-                        format!("mode = '{}'", search_mode)
+                    let mode_sql = if search_mode == "all" {
+                        "mode IN ('commerce', 'shipping')".to_string()
                     } else {
-                        format!("mode = '{}' AND `cc` = '{}'", search_mode, cc.replace('\'', "''"))
+                        format!("mode = '{}'", search_mode)
+                    };
+                    let mode_only = if cc.trim().is_empty() || search_mode == "shipping" {
+                        mode_sql
+                    } else {
+                        format!("{} AND `cc` = '{}'", mode_sql, cc.replace('\'', "''"))
                     };
                     println!("[AI-SEARCH] 🛟 [SCOPE FALLBACK] 0 hit with full scope. Retrying with '{}'.", mode_only);
                     store
@@ -2136,11 +2144,16 @@ pub async fn ai_search_complex(
                         }
                         if list.is_empty() { list.push(ctx_type.to_string()); }
 
+                        let mode_sql = if search_mode == "all" {
+                            "mode IN ('commerce', 'shipping')".to_string()
+                        } else {
+                            format!("mode = '{}'", search_mode)
+                        };
                         if list.len() == 1 {
-                            format!("item_type = '{}' AND mode = '{}'", list[0], search_mode)
+                            format!("item_type = '{}' AND {}", list[0], mode_sql)
                         } else {
                             let quoted: Vec<String> = list.iter().map(|t| format!("'{}'", t)).collect();
-                            format!("item_type IN ({}) AND mode = '{}'", quoted.join(", "), search_mode)
+                            format!("item_type IN ({}) AND {}", quoted.join(", "), mode_sql)
                         }
                     };
                     // 🌟 [CHUNK TENANT SCOPE] 문서 트랙과 같은 사이트 범위를 청크 트랙에도 겁니다. 없으면 다른 쇼핑몰의 청크가
@@ -2606,13 +2619,14 @@ pub async fn ai_search_complex(
                 }
                 // 🌟 [RELATION] 고정점(식별자 · 사람 이름 · 제목 · 상태 · 서식 번호)에서 질의가 묻는 유형으로 건너간 문서를 맨 앞으로
                 //    (search_relation 설명 참조). 기간 조인이 적용된 질의는 건드리지 않습니다.
-                if search_mode == "commerce" {
+                if search_mode == "commerce" || search_mode == "all" {
                     crate::search_relation::relation_join(store, &model, &mut ranked_results, &mut dexie_plans, &query, &language, &cc, &emit_term).await;
-                } else if search_mode == "shipping" {
+                }
+                if search_mode == "shipping" || search_mode == "all" {
                     crate::search_relation::trade_relation_join(store, &mut ranked_results, &mut dexie_plans, &query, &language, &emit_term).await;
                 }
                 if search_mode == "all" || logis_search::trade_domain::parse_cross_mode_lineage_intent(&query).is_some() {
-                    let cross_hits = crate::search_relation::cross_mode_lineage_join(store, &mut ranked_results, &query, &emit_term).await;
+                    let cross_hits = crate::search_relation::cross_mode_lineage_join(store, &mut ranked_results, &query, &cc, &emit_term).await;
                     if cross_hits > 0 {
                         ranked_results.sort_by(|a, b| {
                             let sa = a.get("score").and_then(|v| v.as_f64()).unwrap_or(0.0);

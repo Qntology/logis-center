@@ -97,8 +97,8 @@ describe("syncCommerceData: request", () => {
     expect(workerParams().cc).toBe("CTX");
   });
 
-  it.fails(
-    "BUG-COM-3 commerce.ts:63,271 (+8 other call sites) send `session_params`, but Rust proxy_fetch (lib.rs:4226, no rename_all) only reads camelCase `sessionParams`, so they are dropped",
+  it(
+    "FIX-COM-3 commerce.ts sends camelCase `sessionParams` matching Rust proxy_fetch",
     async () => {
       respond({ results: [] });
       await syncCommerceData();
@@ -197,7 +197,7 @@ describe("syncCommerceData: storing server rows", () => {
     expect(callsOf(invokeMock, "delete_document")).toEqual([{ uuid: "pending_invite_1" }]);
   });
 
-  it.fails("BUG-COM-2 commerce.ts:477-481 the pending-invite placeholder is deleted only in Rust; the Dexie users row (which Select.users reads first) survives", async () => {
+  it("FIX-COM-2 commerce.ts deletes pending-invite placeholder from both Rust and Dexie users", async () => {
     setup({}, { users: [{ id: "pending_invite_1", type: "user", from: "0xme", to: "T", data: { email: "new@x.com", is_pending: true } }] });
     respond({ results: [{ id: "0xm1", type: "member", to: "T", data: { email: "new@x.com" } }] });
     await syncCommerceData();
@@ -269,5 +269,11 @@ describe("syncCommerceInBackground", () => {
     setup({ session: { hash: "h", token: "t" } });
     await syncCommerceInBackground();
     expect(invokeMock).not.toHaveBeenCalled();
+  });
+
+  it("recovers data.flag in normalizeCommerceRows even when sessionFlag is empty", () => {
+    const rows: any[] = [{ id: "g2", type: "goods", data: { flag: "JP", title: "item" } }];
+    normalizeCommerceRows(rows, "");
+    expect(rows[0].flag).toBe("JP");
   });
 });

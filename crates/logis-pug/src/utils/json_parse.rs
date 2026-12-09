@@ -325,7 +325,7 @@ fn salvage_partial_json(src: &str) -> Option<serde_json::Value> {
 }
 
 pub fn parse_json_from_llm(text: &str) -> serde_json::Value {
-    // [CLEANUP] Remove <think>...</think> tags if they exist
+    // [CLEANUP] Remove <think>...</think> tags (and orphan </think> when <think> was suppressed)
     let mut clean_text = text.to_string();
     if let Some(start_think) = clean_text.find("<think>") {
         if let Some(end_think) = clean_text.find("</think>") {
@@ -336,21 +336,34 @@ pub fn parse_json_from_llm(text: &str) -> serde_json::Value {
             clean_text.replace_range(start_think.., " ");
         }
     }
+    if let Some(end_think) = clean_text.rfind("</think>") {
+        clean_text = clean_text[end_think + 8..].to_string();
+    }
     let clean_text = clean_text.trim();
     // 1. First attempt: Direct parse
     if let Ok(v) = serde_json::from_str(clean_text) { return v; }
-    // 2. Extract JSON part and attempt direct parse
+    // 2. Extract JSON part (preserving whichever of '{' or '[' appears first)
     let mut extracted = String::new();
-    if let Some(start) = clean_text.find("{") {
-        if let Some(end) = clean_text.rfind("}") {
+    let obj_at = clean_text.find('{');
+    let arr_at = clean_text.find('[');
+    let first_is_obj = match (obj_at, arr_at) {
+        (Some(o), Some(a)) => Some(o < a),
+        (Some(_), None) => Some(true),
+        (None, Some(_)) => Some(false),
+        (None, None) => None,
+    };
+    if first_is_obj == Some(true) {
+        let start = obj_at.unwrap();
+        if let Some(end) = clean_text.rfind('}') {
             if start < end {
                 let attempt = clean_text[start..=end].to_string();
                 if let Ok(v) = serde_json::from_str(&attempt) { return v; }
             }
         }
         extracted = clean_text[start..].to_string();
-    } else if let Some(start) = clean_text.find("[") {
-        if let Some(end) = clean_text.rfind("]") {
+    } else if first_is_obj == Some(false) {
+        let start = arr_at.unwrap();
+        if let Some(end) = clean_text.rfind(']') {
             if start < end {
                 let attempt = clean_text[start..=end].to_string();
                 if let Ok(v) = serde_json::from_str(&attempt) { return v; }
@@ -365,14 +378,31 @@ pub fn parse_json_from_llm(text: &str) -> serde_json::Value {
         println!("[Parsing] Success: JSON successfully repaired and parsed!");
         return v;
     } else {
-        // Final fallback: try extracting from repaired string again
-        if let Some(start) = repaired.find("{") {
-            if let Some(end) = repaired.rfind("}") {
-                if let Ok(v) = serde_json::from_str(&repaired[start..=end]) {
-                    println!("[Parsing] Success: JSON successfully repaired and parsed on final fallback!");
-                    return v;
+        // Final fallback: try extracting from repaired string again (first delimiter wins)
+        let r_obj = repaired.find('{');
+        let r_arr = repaired.find('[');
+        match (r_obj, r_arr) {
+            (Some(s), a) if a.map_or(true, |ai| s < ai) => {
+                if let Some(e) = repaired.rfind('}') {
+                    if s < e {
+                        if let Ok(v) = serde_json::from_str(&repaired[s..=e]) {
+                            println!("[Parsing] Success: JSON successfully repaired and parsed on final fallback!");
+                            return v;
+                        }
+                    }
                 }
             }
+            (_, Some(s)) => {
+                if let Some(e) = repaired.rfind(']') {
+                    if s < e {
+                        if let Ok(v) = serde_json::from_str(&repaired[s..=e]) {
+                            println!("[Parsing] Success: JSON array successfully repaired and parsed on final fallback!");
+                            return v;
+                        }
+                    }
+                }
+            }
+            _ => {}
         }
         if let Some(v) = salvage_partial_json(&repaired) {
             return v;
@@ -393,4 +423,17 @@ pub fn parse_json_from_llm(text: &str) -> serde_json::Value {
     }
     println!("[Parsing] Warning: Failed to repair dirty JSON: {}", clean_text);
     serde_json::json!({})
+}
+
+#[cfg(test)]
+mod audit_json_parse_tests {
+    use super::*;
+
+    #[test]
+    fn strips_orphan_end_think_and_picks_outer_array() {
+        let raw = "reasoning</think>\n[{\"a\": 1}, {\"b\": 2}]";
+        let v = parse_json_from_llm(raw);
+        assert!(v.is_array());
+        assert_eq!(v.as_array().unwrap().len(), 2);
+    }
 }

@@ -699,22 +699,38 @@ pub struct LineageQueryIntent {
 /// Detects cross-mode logistics-to-commerce or commerce-to-logistics lineage/recall queries.
 pub fn parse_cross_mode_lineage_intent(query: &str) -> Option<LineageQueryIntent> {
     let low = query.to_lowercase();
+    let ascii_words: Vec<&str> = low
+        .split(|c: char| !c.is_ascii_alphanumeric() && c != '/')
+        .filter(|w| !w.is_empty())
+        .collect();
+    let has_token = |k: &str| -> bool {
+        if k.is_ascii() {
+            ascii_words.iter().any(|w| {
+                *w == k
+                    || (k.len() >= 4
+                        && w.starts_with(k)
+                        && w.len() <= k.len() + 3)
+            })
+        } else {
+            low.contains(k)
+        }
+    };
     let has_shipping = [
         "hbl", "mbl", "b/l", "선하증권", "입항", "수입", "로트", "배치", "화물관리번호", "sscc", "보세", "컨테이너", "import", "lot", "batch",
     ]
     .iter()
-    .any(|k| low.contains(k));
+    .any(|k| has_token(k));
     let has_commerce = [
         "주문", "택배", "운송장", "소비자", "쇼핑몰", "미출고", "출고", "배송", "order", "courier", "parcel", "recall", "리콜", "역추적",
     ]
     .iter()
-    .any(|k| low.contains(k));
+    .any(|k| has_token(k));
     if !has_shipping || !has_commerce {
         return None;
     }
-    if low.contains("미출고") || low.contains("아직 출고되지") || low.contains("unshipped") {
+    if low.contains("미출고") || low.contains("아직 출고되지") || has_token("unshipped") {
         Some(LineageQueryIntent { direction: "unshipped_inventory" })
-    } else if low.contains("역추적") || low.contains("어느 선적") || low.contains("which shipment") || low.contains("reverse") {
+    } else if low.contains("역추적") || low.contains("어느 선적") || low.contains("which shipment") || has_token("reverse") {
         Some(LineageQueryIntent { direction: "reverse_trace" })
     } else {
         Some(LineageQueryIntent { direction: "forward_recall" })
@@ -744,7 +760,19 @@ pub fn parse_nested_line_predicates(
         }
     }
 
-    if let Some(pos) = low.find("hs").or_else(|| low.find("세번")) {
+    let hs_pos = low
+        .match_indices("hs")
+        .find(|&(idx, _)| {
+            let before_ok = low[..idx].chars().last().map_or(true, |c| !c.is_ascii_alphanumeric());
+            let after_ok = low[idx + 2..]
+                .chars()
+                .next()
+                .map_or(true, |c| !c.is_ascii_alphabetic());
+            before_ok && after_ok
+        })
+        .map(|(idx, _)| idx)
+        .or_else(|| low.find("세번"));
+    if let Some(pos) = hs_pos {
         let after = &low[pos..];
         let digits: String = after
             .chars()
@@ -758,7 +786,7 @@ pub fn parse_nested_line_predicates(
         }
     }
 
-    let price_cue = ["단가", "가격", "달러", "원", "$", "usd", "price", "under", "below", "이하", "이상"]
+    let price_cue = ["단가", "가격", "달러", "원", "$", "usd", "price", "under", "below", "이하", "미만", "이상", "초과", "over", "above"]
         .iter()
         .any(|k| low.contains(k));
     if price_cue {
@@ -770,8 +798,8 @@ pub fn parse_nested_line_predicates(
                 .collect();
             if let Ok(val) = clean.parse::<f64>() {
                 // Skip HS codes or years/doc IDs
-                if val > 0.0 && val < 10000.0 && pred.hs_prefix.as_deref() != Some(clean.as_str()) {
-                    if low.contains("이상") || low.contains("over") || low.contains("above") {
+                if val > 0.0 && val < 1_000_000_000.0 && pred.hs_prefix.as_deref() != Some(clean.as_str()) {
+                    if low.contains("이상") || low.contains("초과") || low.contains("over") || low.contains("above") {
                         pred.min_unit_price = Some(val);
                     } else {
                         pred.max_unit_price = Some(val);
@@ -804,5 +832,18 @@ mod tests {
         assert_eq!(intent.missing_codes, vec!["CO"]);
         assert!(deterministic_lexicon_grounds_value("부산발 화물", "pol", "KRPUS"));
         assert!(compile_forwarding_slang("솔라스 중량 미스매치").contains(&"weight_vgm"));
+    }
+
+    #[test]
+    fn lineage_and_line_predicates_respect_word_boundaries() {
+        assert!(parse_cross_mode_lineage_intent("pilot order tracking").is_none());
+        assert!(parse_cross_mode_lineage_intent("border order summary").is_none());
+        assert!(parse_cross_mode_lineage_intent("HBL-123 주문 역추적").is_some());
+
+        assert!(parse_nested_line_predicates("cash payment 5000").is_none());
+        let p = parse_nested_line_predicates("베트남산 HS 8542 단가 50,000원 이하").unwrap();
+        assert_eq!(p.origin_country.as_deref(), Some("VN"));
+        assert_eq!(p.hs_prefix.as_deref(), Some("8542"));
+        assert_eq!(p.max_unit_price, Some(50000.0));
     }
 }

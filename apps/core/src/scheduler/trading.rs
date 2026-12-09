@@ -912,14 +912,36 @@ pub fn trade_structural_evidence(pug: &str) -> (bool, Vec<String>) {
         }
     }
 
-    // 3) HS Code 6 / 8 / 10자리 (날짜/전화/계좌 네거티브 필터)
+    // 3) HS Code 6 / 8 / 10자리 (WCO 유효 류·호 + 날짜/전화/계좌/타임스탬프 네거티브 필터)
+    // WCO HS 2022 Chapter 01..=97 최대 호(heading) 번호 (77류는 유보이므로 0)
+    const WCO_HS_MAX_HEADING: [u8; 98] = [
+        0,
+        6, 10, 9, 10, 11, 4, 14, 14, 10, 8,    // 01..10
+        9, 14, 2, 4, 22, 5, 4, 6, 5, 9,        // 11..20
+        6, 9, 9, 4, 30, 21, 16, 52, 42, 6,     // 21..30
+        5, 15, 7, 7, 7, 6, 7, 27, 26, 17,      // 31..40
+        15, 6, 4, 21, 4, 2, 7, 23, 11, 7,      // 41..50
+        13, 12, 11, 8, 16, 9, 5, 11, 11, 6,    // 51..60
+        17, 17, 10, 6, 7, 3, 4, 15, 14, 20,    // 61..70
+        18, 29, 26, 19, 8, 16, 0, 11, 7, 7,    // 71..80
+        13, 15, 11, 87, 52, 9, 16, 10, 10, 33, // 81..90
+        14, 9, 7, 6, 8, 20, 6,                 // 91..97
+    ];
+    let is_valid_wco_hs_4 = |four: &str| -> bool {
+        if four.len() != 4 || !four.bytes().all(|b| b.is_ascii_digit()) {
+            return false;
+        }
+        let chap: usize = four[..2].parse().unwrap_or(0);
+        let head: u8 = four[2..4].parse().unwrap_or(0);
+        (1..=97).contains(&chap) && head >= 1 && head <= WCO_HS_MAX_HEADING[chap]
+    };
+
     let mut hs_pushed = false;
     if let Ok(re) = regex::Regex::new(r"\b(\d{4})[.\-](\d{2})(?:[.\-]?(\d{2,4}))?\b") {
         for cap in re.captures_iter(&masked) {
             let m = cap.get(0).unwrap();
-            let sep = cap.get(0).map(|s| s.as_str()).unwrap_or("");
-            let chap: u32 = cap[1][..2].parse().unwrap_or(0);
-            if !(1..=97).contains(&chap) {
+            let sep = m.as_str();
+            if !is_valid_wco_hs_4(&cap[1]) {
                 continue;
             }
             let g2: u32 = cap[2].parse().unwrap_or(99);
@@ -927,8 +949,21 @@ pub fn trade_structural_evidence(pug: &str) -> (bool, Vec<String>) {
             if sep.contains('-') && (1..=12).contains(&g2) && g3.map_or(false, |d| (1..=31).contains(&d)) {
                 continue;
             }
-            let win = window_around(&masked, m.start(), m.end(), 12);
-            if ["TEL", "FAX", "PHONE", "전화", "연락"].iter().any(|w| win.contains(w)) {
+            // 국제전화/지역전화 접두어(+82-2-, -2-, 02-) 직후의 4자리-4자리 패턴 차단
+            let prefix_slice = &masked[m.start().saturating_sub(10)..m.start()];
+            if prefix_slice.contains('+') || prefix_slice.ends_with('-') {
+                let before_dash = prefix_slice.trim_end_matches('-');
+                if before_dash.chars().rev().take_while(|c| c.is_ascii_digit()).count() >= 1
+                    && (prefix_slice.contains('+') || prefix_slice.matches('-').count() >= 1)
+                {
+                    continue;
+                }
+            }
+            let win = window_around(&masked, m.start(), m.end(), 24);
+            if ["TEL", "FAX", "PHONE", "CONTACT", "MOBILE", "CELL", "CALL", "전화", "연락", "휴대"]
+                .iter()
+                .any(|w| win.contains(w))
+            {
                 continue;
             }
             found.push(format!("hs:{}", m.as_str()));
@@ -939,22 +974,25 @@ pub fn trade_structural_evidence(pug: &str) -> (bool, Vec<String>) {
     if !hs_pushed {
         if let Ok(re) = regex::Regex::new(r"\b(\d{8}|\d{10})\b") {
             const NOT_HS: &[&str] = &[
-                "BANK", "ACCOUNT", "계좌", "환불", "TEL", "FAX", "PHONE", "전화", "주문", "송장", "TRACKING",
+                "BANK", "ACCOUNT", "계좌", "환불", "TEL", "FAX", "PHONE", "CONTACT",
+                "전화", "연락", "주문", "송장", "TRACKING", "상품코드", "재고", "GOODS", "PRODUCT",
+            ];
+            const HS_CONTEXT: &[&str] = &[
+                "HS", "HSK", "TARIFF", "HTS", "CN CODE", "세번", "품목번호", "관세", "税番", "税号",
             ];
             for m in re.find_iter(&masked) {
                 let s = m.as_str();
                 if s.starts_with("010") || s.starts_with("050") || s.starts_with("19") || s.starts_with("20") {
                     continue;
                 }
-                let chap: u32 = s[..2].parse().unwrap_or(0);
-                if !(1..=97).contains(&chap) {
+                if !is_valid_wco_hs_4(&s[..4]) {
                     continue;
                 }
-                let win = window_around(&masked, m.start(), m.end(), 16);
+                let win = window_around(&masked, m.start(), m.end(), 24);
                 if NOT_HS.iter().any(|w| win.contains(w)) {
                     continue;
                 }
-                if s.len() == 10 || win.contains("HS") || win.contains("세번") {
+                if HS_CONTEXT.iter().any(|w| win.contains(w)) {
                     found.push(format!("hs:{}", s));
                     break;
                 }
@@ -1575,7 +1613,12 @@ fn reconcile_party_sections(
                     let mut updates: Vec<(&str, String)> = Vec::new();
                     if has("party_role") {
                         let ck = lower_alnum(o.get("party_role").and_then(|x| x.as_str()).unwrap_or(""));
-                        if ck != skey && (ck.is_empty() || ck.contains(&skey)) {
+                        let role_conflict = verdict != PartyRole::Other
+                            && matches!(
+                                ck.as_str(),
+                                "carrier" | "forwarder" | "freightforwarder" | "drawee" | "drawer" | "notify" | "notifyparty" | "insurer"
+                            );
+                        if ck != skey && (ck.is_empty() || ck.contains(&skey) || role_conflict) {
                             updates.push(("party_role", ev.sections[k].clone()));
                         }
                     }
@@ -1634,6 +1677,21 @@ fn reconcile_party_sections(
                     ev.sections[k]
                 ));
                 rows.push(Value::Object(row));
+            }
+        }
+        // Remove orphan single-field party_contact-only rows (e.g. from PLINKO) once a full row holds that contact
+        if let Some(c) = contact.as_ref() {
+            let ck = lower_alnum(c);
+            let has_full_row = rows.iter().any(|r| {
+                r.get("party_name").and_then(|x| x.as_str()).map_or(false, |s| !s.trim().is_empty())
+                    && r.get("party_contact").and_then(|x| x.as_str()).map_or(false, |s| lower_alnum(s) == ck)
+            });
+            if has_full_row {
+                rows.retain(|r| {
+                    let no_name = r.get("party_name").and_then(|x| x.as_str()).map_or(true, |s| s.trim().is_empty());
+                    let same_c = r.get("party_contact").and_then(|x| x.as_str()).map_or(false, |s| lower_alnum(s) == ck);
+                    !(no_name && same_c && r.as_object().map_or(false, |m| m.len() <= 2))
+                });
             }
         }
     }
@@ -2590,12 +2648,7 @@ fn assign_continuation_pairs(
             let mut closed: Vec<String> = Vec::new();
             for f in 0..nf {
                 if !row_cat[f] || matrix[f][h] < 0.0 { continue; }
-                let has_total_axis = (0..nf).any(|s| {
-                    !row_cat[s]
-                        && matrix[s][h] >= 0.0
-                        && crate::model::merge::row_axis_aggregate_related(&banks.names[f], &banks.names[s])
-                });
-                if !has_total_axis { continue; }
+                // 행 섹션 밖(gkey == "")의 총계 라벨(total_quantity 등)은 행 배열(items/containers)에 절대 배정하지 않습니다.
                 closed_row[f][h] = true;
                 matrix[f][h] = -1.0;
                 closed.push(banks.names[f].clone());
@@ -2636,7 +2689,7 @@ fn assign_continuation_pairs(
     use crate::logic::trade_field_category;
     let mut assigned = 0usize;
     // (행 묶음 키, 앞 페이지에서 이어받았는지, items 행, containers 행)
-    let mut rows: Vec<(bool, serde_json::Map<String, Value>, serde_json::Map<String, Value>)> = Vec::new();
+    let mut rows: Vec<(bool, bool, serde_json::Map<String, Value>, serde_json::Map<String, Value>)> = Vec::new();
     for (gi, (gkey, gcarried)) in group_keys.iter().enumerate() {
         let members: Vec<usize> = (0..nl).filter(|&h| group_of[h] == gi).collect();
         // 🌟 [ROW TABLE VOTE] 행 섹션 하나는 한 표의 한 행입니다. 섹션 라벨마다 가장 잘 맞는 행 축의 표(items /
@@ -2711,8 +2764,13 @@ fn assign_continuation_pairs(
             let line = d.line;
             if assign.iter().any(|a| a.map_or(false, |(l, _, _)| l == line)) { continue; }
             let h = members[line];
+            let is_doc_aggregate = gkey.is_empty() && crate::model::merge::label_has_aggregate_marker(&labels[h]);
             let band: Vec<usize> = (0..nf)
-                .filter(|&g| sub[g][line] >= 0.0 && sub[g][line] >= d.own - d.noise_margin)
+                .filter(|&g| {
+                    sub[g][line] >= 0.0
+                        && sub[g][line] >= d.own - d.noise_margin
+                        && (!is_doc_aggregate || !matches!(trade_field_category(&banks.names[g]), "items" | "containers"))
+                })
                 .collect();
             let (bi, words) = match label_token_evidence(&labels[h], &band, &banks.label_texts) {
                 Some(v) => v,
@@ -2879,11 +2937,11 @@ fn assign_continuation_pairs(
                 }
             }
         }
-        rows.push((*gcarried, item_row, container_row));
+        rows.push((*gcarried, gkey.is_empty(), item_row, container_row));
     }
     // 행 출력: 이어받은 행은 '__carry_rows' 로 따로 넘겨 앞 페이지 마지막 행을 채웁니다(merge_trading_page_map).
     let mut carry_rows = serde_json::Map::new();
-    for (is_carry, item_row, container_row) in rows.into_iter() {
+    for (is_carry, is_doc_level, item_row, container_row) in rows.into_iter() {
         for (arr_key, row) in [("line_items", item_row), ("containers", container_row)] {
             if row.is_empty() { continue; }
             let n = row.len();
@@ -2895,6 +2953,9 @@ fn assign_continuation_pairs(
                 emit_term(&format!(
                     "    🧾 [CONTINUATION CARRY ROW] {} 필드 {}개를 앞 페이지 마지막 행에 채웁니다.", arr_key, n
                 ));
+            } else if is_doc_level && n < 2 {
+                // 행 섹션 밖(문서 수준)에서 1개 필드만 남은 경우는 총계 오배정 유령 행을 막기 위해 추가하지 않습니다.
+                continue;
             } else if let Some(arr) = out.get_mut(arr_key).and_then(|v| v.as_array_mut()) {
                 arr.push(Value::Object(row));
                 emit_term(&format!(
@@ -3491,24 +3552,35 @@ pub async fn process_trading_task(
         .find(|(g, _)| *g == best_group)
         .map(|(_, c)| c.to_vec())
         .unwrap_or_else(|| vec!["Unknown"]);
-    let expand_gate = {
-        let pos: Vec<f32> = group_scores.iter().map(|(_, s)| *s).filter(|s| *s > 0.0).collect();
+    // 🌟 [LEAVE-TOP-1-OUT + BACKGROUND SNR] 1위 그룹이 참조 코드 누적 등으로 급등해
+    //    평균+표준편차를 팽창시켜 2위 유효 그룹을 가리는 자기 마스킹(z1 > 2.0381)을 방지합니다.
+    let (expand_gate, bg_mean, bg_sd) = {
+        let mut pos: Vec<f32> = group_scores.iter().map(|(_, s)| *s).filter(|s| *s > 0.0).collect();
+        pos.sort_by(|a, b| b.partial_cmp(a).unwrap_or(std::cmp::Ordering::Equal));
         if pos.len() < 4 {
-            0.0f32
+            (0.0f32, 0.0f32, 0.0f32)
         } else {
-            let n = pos.len() as f32;
-            let mean = pos.iter().sum::<f32>() / n;
-            let var = pos.iter().map(|s| (s - mean) * (s - mean)).sum::<f32>() / n;
-            mean + var.sqrt()
+            let tail = &pos[1..];
+            let nt = tail.len() as f32;
+            let mu_t = tail.iter().sum::<f32>() / nt;
+            let sd_t = (tail.iter().map(|s| (s - mu_t) * (s - mu_t)).sum::<f32>() / nt).sqrt();
+            let bg = &pos[2..];
+            let nb = bg.len() as f32;
+            let mu_b = bg.iter().sum::<f32>() / nb;
+            let sd_b = (bg.iter().map(|s| (s - mu_b) * (s - mu_b)).sum::<f32>() / nb).sqrt();
+            (mu_t + 1.50 * sd_t, mu_b, sd_b)
         }
     };
     emit_term(&format!(
-        "  🚧 [GROUP EXPANSION GATE] 확장 임계 = 양수 그룹 점수의 (평균 + 표준편차) = {:+.4}",
-        expand_gate
+        "  🚧 [GROUP EXPANSION GATE] Top-1 제외 임계 = {:+.4} (배경 μ={:+.4}, σ={:.4}, SNR>3.0 보조 개방)",
+        expand_gate, bg_mean, bg_sd
     ));
+    let mut rank_idx = 0usize;
     for (g, s) in group_scores.iter() {
         if g == &best_group { continue; }
-        if *s <= expand_gate {
+        rank_idx += 1;
+        let snr_pass = rank_idx == 1 && bg_sd > 1e-4 && ((*s - bg_mean) / bg_sd) > 3.00;
+        if *s <= expand_gate && !snr_pass {
             emit_term(&format!(
                 "    ⚪ [GROUP EXPANSION SKIP] '{}' ({:+.4}) 는 임계 이하라 코드 후보를 열지 않습니다.",
                 g, s
@@ -3543,6 +3615,10 @@ pub async fn process_trading_task(
                 &[
                     (TRADE_TITLE_LABEL_ANCHOR, crate::logic::TRADE_TITLE_LABEL_ANCHOR_ML),
                     (TRADE_REFERENCE_LABEL_ANCHOR, crate::logic::TRADE_REFERENCE_LABEL_ANCHOR_ML),
+                    (TRADE_ITEM_ATTRIBUTE_ANCHOR, crate::logic::TRADE_ITEM_ATTRIBUTE_ANCHOR_ML),
+                    (TRADE_ROW_MARKER_ANCHOR, crate::logic::TRADE_ROW_MARKER_ANCHOR_ML),
+                    (SITE_CHROME_ANCHOR, crate::logic::SITE_CHROME_ANCHOR_ML),
+                    (crate::logic::UI_ACTION_ANCHOR, crate::logic::UI_ACTION_ANCHOR_ML),
                 ],
             )
             .await;
@@ -3557,30 +3633,21 @@ pub async fn process_trading_task(
             for (li, lt) in label_texts.iter().enumerate() {
                 let ts = crate::utils::ai_utils::max_pool_sim(&label_embs[li], &anchor_embs[0]);
                 let rs = crate::utils::ai_utils::max_pool_sim(&label_embs[li], &anchor_embs[1]);
-                let keep = ts > rs;
+                let is = crate::utils::ai_utils::max_pool_sim(&label_embs[li], &anchor_embs[2]);
+                let ch = crate::utils::ai_utils::max_pool_sim(&label_embs[li], &anchor_embs[4]);
+                let ac = crate::utils::ai_utils::max_pool_sim(&label_embs[li], &anchor_embs[5]);
+                let rival = rs.max(is).max(ch).max(ac);
+                let keep = ts > rival;
                 label_is_title.insert(lt.clone(), keep);
                 emit_term(&format!(
-                    "     🏷️ [TITLE LABEL GATE] '{}' | 자기선언 {:.4} vs 타문서참조 {:.4} → {}",
-                    lt, ts, rs,
-                    if keep { "표제 후보 유지" } else { "참조 라벨 → 제외" }
+                    "     🏷️ [TITLE LABEL GATE] '{}' | 자기선언 {:.4} vs 경쟁축 {:.4} (참조 {:.4}) → {}",
+                    lt, ts, rival, rs,
+                    if keep { "표제 후보 유지" } else { "참조/비표제 라벨 → 제외" }
                 ));
             }
             // 🌟 [T-1] 값 축 후보를 강가중군과 약가중군으로 나눕니다.
-            //
-            //  ── 왜 나누는가 ──
-            //   bank_neutral_key_scores 는 뱅크 중립화(행/열 센터링)를 내부에서
-            //   수행합니다. 강한 값과 약한 값을 한 배열에 섞으면 약한 값이
-            //   기준선을 끌어내려, 정작 정확한 후보의 대비까지 깎입니다.
-            //   따라서 각각 독립적으로 채점한 뒤 가중 합성해야
-            //   '약한 후보를 살리되 강한 후보를 해치지 않는다' 가 성립합니다.
-            //
-            //  ── 이 함수의 로컬 판정을 그대로 두는 이유 ──
-            //   여기의 label_is_title / cands 는 resolve_title_values_weighted 와
-            //   별개로 이 스코프에서 이미 산출되어 있습니다.
-            //   그 판정을 버리고 함수를 다시 부르면 임베딩이 중복되므로,
-            //   가중치만 동일 규칙으로 여기서 유도합니다.
-            let mut value_texts: Vec<String> = Vec::new();
-            let mut value_is_headless: Vec<bool> = Vec::new();
+            let mut raw_value_texts: Vec<String> = Vec::new();
+            let mut raw_value_is_headless: Vec<bool> = Vec::new();
             for c in cands.iter() {
                 let keep = if c.label.trim().is_empty() {
                     true
@@ -3588,21 +3655,49 @@ pub async fn process_trading_task(
                     label_is_title.get(&humanize(&c.label)).copied().unwrap_or(false)
                 };
                 if !keep { continue; }
-                if !value_texts.iter().any(|e| e == &c.value) {
-                    value_texts.push(c.value.clone());
-                    value_is_headless.push(c.label.trim().is_empty());
+                if !raw_value_texts.iter().any(|e| e == &c.value) {
+                    raw_value_texts.push(c.value.clone());
+                    raw_value_is_headless.push(c.label.trim().is_empty());
                 }
             }
+            // 라벨 없는 후보는 6축 경쟁(껍데기·UI액션·품목속성·행구분자·참조)을 통과한 것만 표제 축에 넣습니다.
+            let raw_val_embs = if raw_value_texts.is_empty() {
+                Vec::new()
+            } else {
+                model.get_embedding_batch(raw_value_texts.clone()).await
+                    .unwrap_or_else(|_| vec![vec![0.0; logis_schema::embed_space::EMBED_DIM]; raw_value_texts.len()])
+            };
+            let mut value_texts: Vec<String> = Vec::new();
+            let mut value_is_headless: Vec<bool> = Vec::new();
+            let mut val_embs: Vec<Vec<f32>> = Vec::new();
+            for (vi, vt) in raw_value_texts.iter().enumerate() {
+                if raw_value_is_headless[vi] && !raw_val_embs[vi].iter().all(|&x| x == 0.0) {
+                    let ts = crate::utils::ai_utils::max_pool_sim(&raw_val_embs[vi], &anchor_embs[0]);
+                    let rs = crate::utils::ai_utils::max_pool_sim(&raw_val_embs[vi], &anchor_embs[1]);
+                    let is = crate::utils::ai_utils::max_pool_sim(&raw_val_embs[vi], &anchor_embs[2]);
+                    let rw = crate::utils::ai_utils::max_pool_sim(&raw_val_embs[vi], &anchor_embs[3]);
+                    let ch = crate::utils::ai_utils::max_pool_sim(&raw_val_embs[vi], &anchor_embs[4]);
+                    let ac = crate::utils::ai_utils::max_pool_sim(&raw_val_embs[vi], &anchor_embs[5]);
+                    if ts <= rs.max(is).max(rw).max(ch).max(ac) {
+                        emit_term(&format!(
+                            "     🧹 [HEADLESS DROP] '{}' | 자기선언 {:.4} <= 경쟁축(껍데기 {:.4} / 액션 {:.4}) → 사이트 껍데기/비표제",
+                            vt, ts, ch, ac
+                        ));
+                        continue;
+                    }
+                }
+                value_texts.push(vt.clone());
+                value_is_headless.push(raw_value_is_headless[vi]);
+                val_embs.push(raw_val_embs[vi].clone());
+            }
             if value_texts.is_empty() {
-                emit_term("  ⚪ [TITLE AXIS] 표제 후보가 전부 참조 라벨로 판정되어 제목 축을 사용하지 않습니다.");
+                emit_term("  ⚪ [TITLE AXIS] 표제 후보가 전부 참조/껍데기 라벨로 판정되어 제목 축을 사용하지 않습니다.");
             } else {
                 emit_term(&format!(
                     "  🪪 [TITLE AXIS] 표제 후보 값 {}개: {:?}",
                     value_texts.len(),
                     value_texts.iter().take(8).collect::<Vec<_>>()
                 ));
-                let val_embs = model.get_embedding_batch(value_texts.clone()).await
-                    .unwrap_or_else(|_| vec![vec![0.0; logis_schema::embed_space::EMBED_DIM]; value_texts.len()]);
                 let (t_bias, t_prej) = crate::logic::trade_title_bank_defs("title");
                 emit_term(&format!(
                     "  📖 [TITLE BANK / ML] 서식 전문 {}구 · 교차 편견 {}구 — 12개 언어 전문을 합치고, 같은 전문을 공유하는 쌍둥이 코드(BC↔BK, CA↔COA, PHYTO↔PC, INS↔IP)에서 자기 전문이 자기 편견으로도 들어가 상쇄되던 결함을 함께 막았습니다.",

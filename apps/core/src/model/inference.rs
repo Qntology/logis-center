@@ -600,6 +600,10 @@ impl crate::model::LogisModel {
         {
             let mut seen: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
             for (i, (t, c)) in texts.iter().zip(cached.into_iter()).enumerate() {
+                if t.trim().is_empty() {
+                    out[i] = Some(vec![0.0; EMBED_DIM]);
+                    continue;
+                }
                 if let Some(v) = c {
                     out[i] = Some(v.to_vec());
                     continue;

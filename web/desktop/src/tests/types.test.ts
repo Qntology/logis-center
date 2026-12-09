@@ -86,4 +86,12 @@ describe("type taxonomy invariants", () => {
       expect(modeOfType(t)).toBe(expected);
     }
   });
+
+  it("COMMERCE_TYPE_SET includes claim, settlement, cs_memo, and order_line", () => {
+    for (const t of ["claim", "settlement", "cs_memo", "order_line"]) {
+      expect(COMMERCE_TYPE_SET.has(t)).toBe(true);
+      expect(TYPE_SETS.commerce).toContain(t);
+      expect(modeOfType(t)).toBe("commerce");
+    }
+  });
 });

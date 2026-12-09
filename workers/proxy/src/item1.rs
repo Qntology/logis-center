@@ -6,7 +6,7 @@
 use logis_worker_common::gzip::{decode_utf8, gzip_json, ungzip};
 use logis_worker_common::js::{self, Env};
 use logis_worker_common::jsv::{js_trim, less_than, parse_float, parse_int, stringify_checked, to_lower, to_upper, tpl, Throw};
-use logis_worker_common::util::{clean_number, crc32, digest, hash_id, merge_node, normalize_numeric_homoglyphs};
+use logis_worker_common::util::{clean_number, crc32, digest, hash_id, merge_node, normalize_waybill_homoglyphs};
 use logis_worker_common::{add, arr, console_log, date, loose_eq, obj, parse, stringify_str, R, V};
 
 use crate::ctx::Ctx;
@@ -336,7 +336,7 @@ pub async fn run(ctx: &mut Ctx, env: &Env) -> R<Flow> {
 
     let tracking_number = item.g("tracking_number")?;
     if tracking_number.truthy() {
-        ctx.tracking_number = normalize_numeric_homoglyphs(&tracking_number);
+        ctx.tracking_number = normalize_waybill_homoglyphs(&tracking_number);
         ctx.tracking_number = clean_number(&ctx.tracking_number)?;
         item.s_("tracking", crc_hid(&cat(&[V::from("tracking"), team.g("id")?, ctx.tracking_number.clone()]))?)?;
     }

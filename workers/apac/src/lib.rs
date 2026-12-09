@@ -54,6 +54,7 @@ mod worker_main {
         let mut len = V::Undef;
         let mut models = models;
         let mut limits = limits;
+        let mut backed_off = false;
 
         let body: R<()> = async {
             let results = js::query_bound(
@@ -86,7 +87,15 @@ mod worker_main {
                         tasks = V::new_arr();
                         break;
                     }
-                    let task = gzip::ungzip_json(&cron.g("data")?)?;
+                    let task = match gzip::ungzip_json(&cron.g("data")?) {
+                        Ok(t) => t,
+                        Err(err) => {
+                            console_log!("[APAC] corrupt task payload skipped", cron.g("id")?, err);
+                            let _ = js::run_bound(env, &region, r#"DELETE FROM tasks WHERE "id" = ?1"#, &[cron.g("id")?]).await;
+                            i += 1;
+                            continue;
+                        }
+                    };
                     if task.g("method")?.truthy() {
                         task.del("method")?;
                     }
@@ -98,6 +107,7 @@ mod worker_main {
                     let mut t = 0usize;
                     while t < tasks.len() {
                         let task = tasks.at(t);
+                        let loop_now = now_ms();
 
                         sleep(timeout.g("value")?.to_num() * timeout.g("delay")?.to_num()).await;
 
@@ -110,7 +120,7 @@ mod worker_main {
                         let results = js::query_bound(
                             env,
                             &region,
-                            r#"SELECT * FROM tasks WHERE "created_at" <= ?1 AND "updated_at" > 0 ORDER BY created_at ASC LIMIT 1"#,
+                            r#"SELECT * FROM tasks WHERE "created_at" <= ?1 AND "updated_at" > 0 AND "id" != 'lock' ORDER BY created_at ASC LIMIT 1"#,
                             &[task.g("created_at")?],
                         )
                         .await?;
@@ -123,14 +133,22 @@ mod worker_main {
 
                             if results.length()?.truthy() {
                                 cron_prev = results.gi(0)?;
-                                let prev_task = gzip::ungzip_json(&cron_prev.g("data")?)?;
+                                let prev_task = match gzip::ungzip_json(&cron_prev.g("data")?) {
+                                    Ok(pt) => pt,
+                                    Err(err) => {
+                                        console_log!("[APAC] corrupt prev_task skipped", cron_prev.g("id")?, err);
+                                        let _ = js::run_bound(env, &region, r#"DELETE FROM tasks WHERE "id" = ?1"#, &[cron_prev.g("id")?]).await;
+                                        t += 1;
+                                        continue;
+                                    }
+                                };
                                 let before = prev_task.g("team")?;
                                 let logis_region = lookup(LOGIS_REGION, &prev_task.g("flag")?);
                                 let users = js::query_bound(
                                     env,
                                     &logis_region.to_key(),
                                     r#"SELECT * FROM users WHERE "type" = 'team' AND "id" = ?1 AND "created_at" < ?2 LIMIT 1"#,
-                                    &[before.g("id")?, V::Num(now)],
+                                    &[before.g("id")?, V::Num(loop_now)],
                                 )
                                 .await?;
                                 let after = users.gi(0)?;
@@ -142,6 +160,7 @@ mod worker_main {
 
                                 if diff {
                                     timeout.s_("delay", V::Num(timeout.g("delay")?.to_num() + 0.5))?;
+                                    backed_off = true;
                                     break;
                                 } else {
                                     console_log!("1.remove 2.통과 진입");
@@ -159,6 +178,7 @@ mod worker_main {
                             } else if cron_prev.truthy() {
                                 if !limits.gk(&cron_prev.g("id")?)?.truthy() {
                                     timeout.s_("delay", V::Num(timeout.g("delay")?.to_num() + 0.5))?;
+                                    backed_off = true;
                                     console_log!("stop 진입");
                                     break;
                                 } else {
@@ -168,6 +188,7 @@ mod worker_main {
                             } else if t + 1 == tasks.len() && limits.get(&upper(&task.g("id")?)?).truthy() {
                                 console_log!("미정");
                                 timeout.s_("delay", V::Num(timeout.g("delay")?.to_num() + 0.5))?;
+                                backed_off = true;
                                 break;
                             }
 
@@ -209,13 +230,13 @@ mod worker_main {
                                     V::from(""),
                                     V::Null,
                                     V::Num(1.0),
-                                    V::Num(now),
+                                    V::Num(loop_now),
                                 ],
                             )?;
                             js::run(&stmt).await?;
 
                             let payload = obj! {
-                                "now" => now,
+                                "now" => loop_now,
                                 "id" => task.g("id")?,
                                 "ref" => task.g("ref")?,
                                 "region" => env.get("region"),
@@ -237,8 +258,12 @@ mod worker_main {
                                 )
                                 .await?;
                                 let reply = js::response_json(&res).await?;
-                                models = reply.g("models")?;
-                                limits = reply.g("limits")?;
+                                if reply.g("models")?.truthy() {
+                                    models = reply.g("models")?;
+                                }
+                                if reply.g("limits")?.truthy() {
+                                    limits = reply.g("limits")?;
+                                }
                                 Ok(())
                             }
                             .await;
@@ -262,7 +287,7 @@ mod worker_main {
             console_log!("batch err", err);
         }
 
-        obj! { "length" => len, "models" => models, "limits" => limits }
+        obj! { "length" => len, "models" => models, "limits" => limits, "backed_off" => backed_off }
     }
 
     fn now_ms() -> f64 {
@@ -309,7 +334,7 @@ mod worker_main {
             limits = results.get("limits");
             models = results.get("models");
 
-            if results.get("length").truthy() {
+            if results.get("length").truthy() && !results.get("backed_off").truthy() {
                 timeout.put("delay", V::Num(0.5));
             } else {
                 timeout.put("delay", V::Num(timeout.get("delay").to_num() + 0.5));

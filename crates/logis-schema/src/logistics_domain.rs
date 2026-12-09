@@ -182,7 +182,8 @@ pub fn is_fully_voided_order(order_doc: &Value) -> bool {
                 "cancel" | "cancelled" | "refund" | "refunded" | "return" | "returned" | "배송전취소" | "반품완료" | "환불완료"
             );
             let net_shipped = ln.qty_shipped.saturating_sub(ln.qty_returned);
-            if !(voided_qty >= ln.qty_ordered && net_shipped == 0) && !line_explicit_void {
+            let qty_voided = ln.qty_ordered > 0 && voided_qty >= ln.qty_ordered && net_shipped == 0;
+            if !qty_voided && !line_explicit_void {
                 has_active_line = true;
                 break;
             }
@@ -190,6 +191,16 @@ pub fn is_fully_voided_order(order_doc: &Value) -> bool {
         return !has_active_line;
     }
 
+    if let Some(s) = order_doc.get("status").and_then(|v| v.as_str()) {
+        let low = s.trim().to_ascii_lowercase();
+        if matches!(
+            low.as_str(),
+            "cancel" | "cancelled" | "canceled" | "refund" | "refunded" | "return" | "returned"
+                | "배송전취소" | "반품완료" | "환불완료" | "취소완료"
+        ) {
+            return true;
+        }
+    }
     let code = match order_doc.get("status") {
         Some(Value::Number(n)) => n.as_i64().unwrap_or(0),
         Some(Value::String(s)) => parse_status(s.trim()) as i64,
@@ -201,7 +212,7 @@ pub fn is_fully_voided_order(order_doc: &Value) -> bool {
             .any(|s| parse_status(s) as i64 == code)
 }
 
-/// Detects Korean disposable virtual safe-numbers (`0502`–`0508`, `050`, 11-12 digits)
+/// Detects Korean disposable virtual safe-numbers (`0502`–`0508`, 11-12 digits)
 /// printed on parcel/return waybills so they are NEVER mis-indexed as courier tracking numbers.
 pub fn is_korean_safe_number(raw: &str) -> bool {
     let digits: String = raw.chars().filter(|c| c.is_ascii_digit()).collect();
@@ -215,7 +226,6 @@ pub fn is_korean_safe_number(raw: &str) -> bool {
         || digits.starts_with("0506")
         || digits.starts_with("0507")
         || digits.starts_with("0508")
-        || digits.starts_with("050")
 }
 
 fn normalize_road_address(raw: &str) -> String {
@@ -302,17 +312,28 @@ pub fn resolve_return_tracking_to_order(tracking_doc: &Value, orders: &[(String,
         {
             continue;
         }
-        if let (Some(td), Some(od)) = (
-            t_date,
-            parse_date_prefix(
-                odoc.get("order_date")
-                    .or_else(|| odoc.get("created_at_str"))
-                    .and_then(|v| v.as_str()),
-            ),
-        ) {
-            if (td - od).num_days().abs() > 30 {
-                continue;
+        let ts_date = |doc: &Value, keys: &[&str]| -> Option<chrono::NaiveDate> {
+            for k in keys {
+                if let Some(d) = parse_date_prefix(doc.get(*k).and_then(|v| v.as_str())) {
+                    return Some(d);
+                }
+                if let Some(ms) = doc.get(*k).and_then(|v| v.as_i64()).filter(|m| *m > 100_000_000_000) {
+                    if let Some(dt) = chrono::DateTime::from_timestamp_millis(ms) {
+                        return Some(dt.date_naive());
+                    }
+                }
             }
+            None
+        };
+        let eff_t_date = t_date.or_else(|| ts_date(tracking_doc, &["created_at", "updated_at"]));
+        let eff_o_date = ts_date(odoc, &["order_date", "created_at_str", "created_at", "updated_at"]);
+        match (eff_t_date, eff_o_date) {
+            (Some(td), Some(od)) => {
+                if (td - od).num_days().abs() > 30 {
+                    continue;
+                }
+            }
+            _ => continue,
         }
         return Some(oid.clone());
     }
@@ -1199,5 +1220,19 @@ mod tests {
         let fmc = eval_fmc541_invoice("inv1", &late_inv);
         assert!(fmc.payment_obligation_eliminated);
         assert!(fmc.violations.iter().any(|v| v.contains("FMC-541.7-LateInvoice30d")));
+    }
+
+    #[test]
+    fn safe_number_and_voided_order_guards() {
+        assert!(is_korean_safe_number("0502-1234-5678"));
+        assert!(is_korean_safe_number("0508-123-4567"));
+        assert!(!is_korean_safe_number("0500-1234-5678"));
+        assert!(!is_korean_safe_number("0501-1234-5678"));
+        assert!(!is_korean_safe_number("0509-1234-5678"));
+
+        let unparsed_qty_order = json!({
+            "items": [{"sku": "SKU-1", "qty_ordered": 0, "qty_cancelled": 0}]
+        });
+        assert!(!is_fully_voided_order(&unparsed_qty_order));
     }
 }

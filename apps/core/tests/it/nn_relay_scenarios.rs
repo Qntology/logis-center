@@ -890,13 +890,16 @@ async fn layer_c_e2e_4_cross_mode_shipping_commerce_forward_recall_and_reverse_c
 
     // 1) Forward Recall: shipping HBL-XM-100 / container MSCU1234566 -> commerce orders & claims
     let mut fwd = Vec::new();
-    let fwd_hits = cross_mode_lineage_join(&store, &mut fwd, "컨테이너 MSCU1234566 수입 LOT 리콜 대상 주문 추적해줘", &noop_emit).await;
+    let fwd_hits = cross_mode_lineage_join(&store, &mut fwd, "컨테이너 MSCU1234566 수입 LOT 리콜 대상 주문 추적해줘", "", &noop_emit).await;
     assert!(fwd_hits >= 2, "expected downstream commerce recall hits: {fwd:?}");
     assert!(fwd.iter().any(|r| r["id"] == "xm-order"), "missing xm-order in forward recall: {fwd:?}");
+    let mut iso_fwd = Vec::new();
+    let iso_hits = cross_mode_lineage_join(&store, &mut iso_fwd, "컨테이너 MSCU1234566 수입 LOT 리콜 대상 주문 추적해줘", "other-tenant", &noop_emit).await;
+    assert_eq!(iso_hits, 0, "other tenant must be isolated");
 
     // 2) Reverse Root-Cause: commerce claim CLM-7781 -> upstream shipping HBL-XM-100 / WR
     let mut rev = Vec::new();
-    let rev_hits = cross_mode_lineage_join(&store, &mut rev, "클레임 CLM-7781 원본 수입 B/L 로트 역추적해줘", &noop_emit).await;
+    let rev_hits = cross_mode_lineage_join(&store, &mut rev, "클레임 CLM-7781 원본 수입 B/L 로트 역추적해줘", "", &noop_emit).await;
     assert!(rev_hits >= 2, "expected upstream shipping trace hits: {rev:?}");
     assert!(rev.iter().any(|r| r["id"] == "xm-hbl"), "missing xm-hbl in reverse claim trace: {rev:?}");
 }

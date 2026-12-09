@@ -359,28 +359,79 @@ pub enum AmendmentRelationVerdict {
     CoexistDistinct,
 }
 
+fn is_split_ordinal_or_qualifier(up: &str) -> bool {
+    if matches!(
+        up,
+        "FIRST" | "SECOND" | "THIRD" | "FOURTH" | "FIFTH" | "SIXTH" | "SEVENTH" | "EIGHTH"
+            | "NINTH" | "TENTH" | "ELEVENTH" | "TWELFTH" | "THIRTEENTH" | "FOURTEENTH"
+            | "FIFTEENTH" | "SIXTEENTH" | "SEVENTEENTH" | "EIGHTEENTH" | "NINETEENTH" | "TWENTIETH"
+            | "PARTIAL" | "LOT" | "PHASE" | "INSTALMENT" | "INSTALLMENT" | "SPLIT"
+            | "분할선적" | "선적분" | "할부선적" | "分批" | "TEILLIEFERUNG"
+    ) {
+        return true;
+    }
+    // ^\d+(ST|ND|RD|TH)$
+    if let Some(num) = up
+        .strip_suffix("ST")
+        .or_else(|| up.strip_suffix("ND"))
+        .or_else(|| up.strip_suffix("RD"))
+        .or_else(|| up.strip_suffix("TH"))
+    {
+        if !num.is_empty() && num.bytes().all(|b| b.is_ascii_digit()) {
+            return true;
+        }
+    }
+    // ^\d+차(분)?$
+    if let Some(num) = up.strip_suffix("차분").or_else(|| up.strip_suffix('차')) {
+        if !num.is_empty() && num.bytes().all(|b| b.is_ascii_digit()) {
+            return true;
+        }
+    }
+    // ^第\d+[回批]?$
+    if let Some(rest) = up.strip_prefix('第') {
+        let core = rest.strip_suffix('回').or_else(|| rest.strip_suffix('批')).unwrap_or(rest);
+        if !core.is_empty() && core.bytes().all(|b| b.is_ascii_digit()) {
+            return true;
+        }
+    }
+    false
+}
+
 fn to_relay_sentence(text: &str) -> Sentence {
-    let tokens = text
-        .split_whitespace()
+    let raw_parts: Vec<String> = text
+        .split(|c: char| c.is_whitespace() || c == '-' || c == '/' || c == '(' || c == ')' || c == '[' || c == ']' || c == '#')
+        .map(|s| s.trim_matches(|c: char| matches!(c, ',' | '.' | ':' | ';' | '"' | '\'')))
+        .filter(|s| !s.is_empty())
+        .map(|s| s.to_string())
+        .collect();
+    let root_idx = raw_parts
+        .iter()
+        .position(|w| {
+            let up = w.to_ascii_uppercase();
+            !is_split_ordinal_or_qualifier(&up)
+                && !w.chars().all(|c| c.is_ascii_digit() || c == '.' || c == ',')
+        })
+        .unwrap_or(0);
+    let tokens = raw_parts
+        .iter()
         .enumerate()
         .map(|(i, w)| {
             let up = w.to_ascii_uppercase();
-            let upos = if w.chars().all(|c| c.is_ascii_digit() || c == '.') {
+            let is_num = w.chars().any(|c| c.is_ascii_digit())
+                && w.chars().all(|c| c.is_ascii_digit() || c == '.' || c == ',');
+            let upos = if is_num && !is_split_ordinal_or_qualifier(&up) {
                 "NUM"
-            } else if matches!(
-                up.as_str(),
-                "1ST" | "2ND" | "3RD" | "FIRST" | "SECOND" | "PARTIAL" | "LOT" | "PHASE"
-            ) {
+            } else if is_split_ordinal_or_qualifier(&up) {
                 "ADJ"
             } else {
                 "NOUN"
             };
             Token {
-                text: w.to_string(),
-                lemma: up,
+                text: w.clone(),
+                lemma: w.to_lowercase(),
                 upos: upos.to_string(),
-                deprel: if i == 0 { "root".into() } else { "compound".into() },
-                head: 0,
+                deprel: if i == root_idx { "root".into() } else { "compound".into() },
+                head: if i == root_idx { 0 } else { root_idx + 1 },
             }
         })
         .collect();
@@ -392,18 +443,19 @@ fn to_relay_sentence(text: &str) -> Sentence {
 
 /// Distinguishes partial/split shipments (coexisting Active) vs amendments (Supersedes).
 pub fn classify_split_vs_supersede(old_text: &str, new_text: &str) -> AmendmentRelationVerdict {
-    let old_claim = claim(&to_relay_sentence(old_text));
-    let new_claim = claim(&to_relay_sentence(new_text));
+    let old_sent = to_relay_sentence(old_text);
+    let new_sent = to_relay_sentence(new_text);
+    let old_claim = claim(&old_sent);
+    let new_claim = claim(&new_sent);
     if condition_disjoint(&old_claim, &new_claim) {
         return AmendmentRelationVerdict::SplitShipmentActive;
     }
-    let old_up = old_text.to_ascii_uppercase();
-    let new_up = new_text.to_ascii_uppercase();
-    let ordinal_split = (old_up.contains("1ST SHIPMENT") && new_up.contains("2ND SHIPMENT"))
-        || (old_up.contains("FIRST SHIPMENT") && new_up.contains("SECOND SHIPMENT"));
-    if ordinal_split {
+    let old_quals: Vec<&str> = old_sent.tokens.iter().filter(|t| t.upos == "ADJ").map(|t| t.lemma.as_str()).collect();
+    let new_quals: Vec<&str> = new_sent.tokens.iter().filter(|t| t.upos == "ADJ").map(|t| t.lemma.as_str()).collect();
+    if !old_quals.is_empty() && !new_quals.is_empty() && old_quals != new_quals {
         return AmendmentRelationVerdict::SplitShipmentActive;
     }
+    let new_up = new_text.to_ascii_uppercase();
     if ["AMENDMENT", "REVISED", "CORRECTION", "SWITCH B/L", ":26E:", "MT707"]
         .iter()
         .any(|kw| new_up.contains(kw))

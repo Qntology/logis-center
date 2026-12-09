@@ -1202,38 +1202,14 @@ impl Qwen3_5GenerateModel {
                     print_buffer.clear(); 
                 }
 
-                if gen_text_buffer.contains('{') {
-                    let mut depth = 0;
-                    let mut has_started = false;
-                    for c in gen_text_buffer.chars() {
-                        if c == '{' { depth += 1; has_started = true; }
-                        else if c == '}' { depth -= 1; }
+                if crate::models::common::is_balanced_json_complete(&gen_text_buffer) {
+                    print_buffer.push_str(&utf8_stream.finish(&self.tokenizer));
+                    if !print_buffer.is_empty() {
+                        print!("{}", print_buffer);
+                        let _ = std::io::stdout().flush();
                     }
-                    if has_started && depth == 0 && gen_text_buffer.trim_end().ends_with('}') {
-                        print_buffer.push_str(&utf8_stream.finish(&self.tokenizer));
-                        if !print_buffer.is_empty() {
-                            print!("{}", print_buffer);
-                            let _ = std::io::stdout().flush();
-                        }
-                        println!("\n[DEBUG-GEN] Balanced JSON detected. Stopping.");
-                        is_json_finished = true; 
-                    }
-                } else if gen_text_buffer.trim_start().starts_with('[') {
-                    let mut depth = 0;
-                    let mut has_started = false;
-                    for c in gen_text_buffer.chars() {
-                        if c == '[' { depth += 1; has_started = true; }
-                        else if c == ']' { depth -= 1; }
-                    }
-                    if has_started && depth == 0 && gen_text_buffer.trim_end().ends_with(']') {
-                        print_buffer.push_str(&utf8_stream.finish(&self.tokenizer));
-                        if !print_buffer.is_empty() {
-                            print!("{}", print_buffer);
-                            let _ = std::io::stdout().flush();
-                        }
-                        println!("\n[DEBUG-GEN] Balanced JSON array detected. Stopping.");
-                        is_json_finished = true;
-                    }
+                    println!("\n[DEBUG-GEN] Balanced JSON detected. Stopping.");
+                    is_json_finished = true;
                 }
             }
 
@@ -1595,22 +1571,14 @@ impl Qwen3_5GenerateModel {
                     print_buffer.clear(); 
                 }
 
-                if gen_text_buffer.contains('{') {
-                    let mut depth = 0;
-                    let mut has_started = false;
-                    for c in gen_text_buffer.chars() {
-                        if c == '{' { depth += 1; has_started = true; }
-                        else if c == '}' { depth -= 1; }
+                if crate::models::common::is_balanced_json_complete(&gen_text_buffer) {
+                    print_buffer.push_str(&utf8_stream.finish(&self.tokenizer));
+                    if !print_buffer.is_empty() {
+                        print!("{}", print_buffer);
+                        let _ = std::io::stdout().flush();
                     }
-                    if has_started && depth == 0 && gen_text_buffer.trim_end().ends_with('}') {
-                        print_buffer.push_str(&utf8_stream.finish(&self.tokenizer));
-                        if !print_buffer.is_empty() {
-                            print!("{}", print_buffer);
-                            let _ = std::io::stdout().flush();
-                        }
-                        println!("\n[DEBUG-GEN] Balanced JSON detected. Stopping.");
-                        is_json_finished = true; 
-                    }
+                    println!("\n[DEBUG-GEN] Balanced JSON detected. Stopping.");
+                    is_json_finished = true;
                 }
             }
 

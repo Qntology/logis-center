@@ -3967,6 +3967,7 @@ pub async fn process_task(
             }
 
             let mut boilerplate_texts = std::collections::HashSet::new();
+            let mut protected_cell_texts: std::collections::HashSet<String> = std::collections::HashSet::new();
             let mut control_boilerplate: std::collections::HashSet<String> = std::collections::HashSet::new();
             let mut hard_drop_texts: std::collections::HashSet<String> = std::collections::HashSet::new();
 
@@ -4092,6 +4093,7 @@ pub async fn process_task(
                             }
                             let cell_hits = cell_value_texts.get(&text).copied().unwrap_or(0);
                             if cell_hits >= threshold && !exact_action {
+                                protected_cell_texts.insert(text.clone());
                                 crate::utils::score_dynamics::record_baseline("commerce.cell_value_margin", enum_sim - chrome_sim);
                                 emit_term(&format!("[Scheduler] 🛡️ [CELL VALUE PROTECT] 반복되지만 {} / {} 아이템에서 링크·입력 없는 표 칸의 유일한 글자(버튼·숨김 입력은 제외하고 셈)라 컬럼 상수값으로 보호: '{}' (참고: EnumSim {:.4} + 보정 {:+.4} vs ChromeSim {:.4})", cell_hits, total_items, text, enum_sim, bank_shift, chrome_sim));
                                 continue;
@@ -4099,6 +4101,7 @@ pub async fn process_task(
                             crate::utils::score_dynamics::record_baseline("commerce.ui_action_margin", enum_sim - chrome_sim);
                             crate::utils::score_dynamics::record_baseline("commerce.ui_action_bank_shift", bank_shift);
                             if semantic_data {
+                                protected_cell_texts.insert(text.clone());
                                 emit_term(&format!("[Scheduler] 🛡️ [ENUM VECTOR PROTECT] 반복되지만 열거형 값 구 유사도({:.4}) + 은행 크기 보정({:+.4}) >= UI 액션 유사도({:.4}) 이므로 실데이터로 보호: '{}' ({} / {} 아이템)", enum_sim, bank_shift, chrome_sim, text, count, total_items));
                                 continue;
                             }
@@ -4220,7 +4223,12 @@ pub async fn process_task(
             }
 
 
-            let (_, layout_prejudice) = crate::parsing::get_layout_bias(&page_type, &doc_lang);
+            let (layout_bias, layout_prejudice) = crate::parsing::get_layout_bias(&page_type, &doc_lang);
+            let layout_bias_emb = if layout_bias.trim().is_empty() {
+                vec![0.0; logis_schema::embed_space::EMBED_DIM]
+            } else {
+                model.get_embedding(layout_bias.clone()).await.unwrap_or(vec![0.0; logis_schema::embed_space::EMBED_DIM])
+            };
             let layout_prej_emb = model.get_embedding(layout_prejudice.clone()).await.unwrap_or(vec![0.0; logis_schema::embed_space::EMBED_DIM]);
 
             let mut thead_lines: Vec<String> = thead_pug.lines().map(|s| s.to_string()).collect();
@@ -4253,19 +4261,27 @@ pub async fn process_task(
                                 
                                 let original_text = text_chunk[i].trim();
                                 let has_digit = original_text.chars().any(|c| c.is_ascii_digit());
-                                let is_short = original_text.len() <= 3;
-                                
+                                let is_short = original_text.chars().count() <= 3;
 
-                                let is_structure_tag = original_text.starts_with("th") 
-                                    || original_text.starts_with("td") 
-                                    || original_text.starts_with("tr") 
+                                let is_structure_tag = original_text.starts_with("th")
+                                    || original_text.starts_with("td")
+                                    || original_text.starts_with("tr")
                                     || original_text.starts_with("input")
-                                    || original_text.starts_with("div");
-                                
+                                    || original_text.starts_with("div")
+                                    || original_text.starts_with("a ")
+                                    || original_text.starts_with("a[")
+                                    || original_text.starts_with("a|");
 
-                                if noise_score > 0.6 && !has_digit && !is_short && !is_structure_tag {
+                                let layout_bias_sim = if layout_bias_emb.iter().all(|&v| v == 0.0) {
+                                    0.0
+                                } else {
+                                    cosine_similarity(&layout_bias_emb, &emb)
+                                };
+                                let is_layout_noise = noise_score > 0.88 && noise_score > layout_bias_sim + 0.04;
+
+                                if is_layout_noise && !has_digit && !is_short && !is_structure_tag {
                                     emit_term(&format!("    🚫 [NOISE FILTERED] Header Line {} : {} (Score: {:.4})", original_idx + 1, original_text, noise_score));
-                                    thead_lines[original_idx] = String::new(); 
+                                    thead_lines[original_idx] = String::new();
                                 } else {
                                     thead_embeddings[original_idx] = emb;
                                 }
@@ -4415,8 +4431,8 @@ pub async fn process_task(
                 }
 
                 let hdr_abs_floor = 0.62f32;
-                let hdr_score_floor = 0.10f32;
-                let hdr_margin = 0.03f32;
+                let hdr_score_floor = 0.025f32;
+                let hdr_margin = 0.01f32;
 
                 let mut hdr_matrix: Vec<Vec<f32>> = vec![vec![-1.0f32; unique_headers.len()]; hdr_field_names.len()];
                 let mut hdr_leaf_won: Vec<Vec<bool>> = vec![vec![false; unique_headers.len()]; hdr_field_names.len()];
@@ -4437,7 +4453,7 @@ pub async fn process_task(
                             if !le.iter().all(|&v| v == 0.0) {
                                 let leaf = score_of(le);
                                 let leaf_ok = leaf.0 >= hdr_abs_floor && leaf.2 >= hdr_score_floor;
-                                if leaf_ok && (!joined_ok || leaf.2 > joined.2) {
+                                if leaf_ok && (!joined_ok || leaf.2 > joined.2 || (leaf.0 >= 0.995 && joined.0 < 0.995)) {
                                     chosen = leaf;
                                     is_leaf = true;
                                 }
@@ -4736,7 +4752,7 @@ pub async fn process_task(
 
                         let original_text = texts_to_embed[i].trim();
                         let has_digit = original_text.chars().any(|c| c.is_ascii_digit());
-                        let is_short = original_text.len() <= 3;
+                        let is_short = original_text.chars().count() <= 3;
 
                         let is_structure_tag = original_text.starts_with("th")
                             || original_text.starts_with("td")
@@ -4744,12 +4760,22 @@ pub async fn process_task(
                             || original_text.starts_with("input")
                             || original_text.starts_with("div");
 
+                        let cell_val = original_text.rsplit('|').next().unwrap_or(original_text).trim();
+                        let is_cell_protected = protected_cell_texts.contains(cell_val);
+                        let has_header_label = line_header_label[original_idx].is_some();
                         let is_header_owned = line_owner_field[original_idx].is_some();
-                        if noise_score > 0.6 && !has_digit && !is_short && !is_structure_tag && !is_header_owned {
+                        let layout_bias_sim = if layout_bias_emb.iter().all(|&v| v == 0.0) {
+                            0.0
+                        } else {
+                            cosine_similarity(&layout_bias_emb, &emb)
+                        };
+                        let noise_gate = if has_header_label { 0.93 } else { 0.88 };
+                        let is_layout_noise = noise_score > noise_gate && noise_score > layout_bias_sim + 0.04;
+                        if is_layout_noise && !has_digit && !is_short && !is_structure_tag && !is_header_owned && !is_cell_protected {
                             emit_term(&format!("    🚫 [NOISE FILTERED] Item Line {}/{} : {} (Score: {:.4})", original_idx + 1, item_lines.len(), original_text, noise_score));
                             item_lines[original_idx] = String::new(); 
                         } else {
-                            if noise_score > 0.6 && is_header_owned {
+                            if is_layout_noise && is_header_owned {
                                 emit_term(&format!("    🛡️ [HEADER OWNED PROTECT] Item Line {}/{} : {} (NoiseScore {:.4} 이지만 '{}' 컬럼으로 코사인 확정됨)", original_idx + 1, item_lines.len(), original_text, noise_score, line_owner_field[original_idx].clone().unwrap_or_default()));
                             } else {
                                 emit_term(&format!("    [VECTORIZING] Item Line {}/{} : {}", original_idx + 1, item_lines.len(), original_text));
@@ -5199,7 +5225,11 @@ pub async fn process_task(
 
                             let value = &line_values[l];
                             let format_ok = match fmt {
-                                FieldFormat::Identifier | FieldFormat::Link => value_token_in_url_pool(value, &url_pool),
+                                FieldFormat::Identifier if is_id_link_field(&fields[f].0) => value_token_in_url_pool(value, &url_pool),
+                                FieldFormat::Identifier => value_matches_format(FieldFormat::Identifier, value),
+                                FieldFormat::Link if is_id_link_field(&fields[f].0) => value_token_in_url_pool(value, &url_pool),
+                                FieldFormat::Link => crate::utils::ai_utils::line_media_src(item_lines_ref[l]).is_some()
+                                    || value_matches_format(FieldFormat::Link, value),
                                 _ => value_matches_format(fmt, value),
                             };
                             if !format_ok { continue; }
@@ -5928,6 +5958,16 @@ pub async fn process_task(
                             let task_q = task_question.clone();
                             let ignore_list_clone = ignore_list.clone();
                             let literal_copy_field = !field_is_analytic[f_idx];
+                            let retry_temp = if miss_counter == 0 {
+                                0.0
+                            } else {
+                                (0.2 * miss_counter as f32).min(0.6)
+                            };
+                            let retry_rep_penalty = if literal_copy_field {
+                                if miss_counter == 0 { 1.05 } else { 1.15 }
+                            } else {
+                                if miss_counter == 0 { 1.1 } else { 1.2 }
+                            };
                             let res = crate::utils::spawn_blocking_with_lang(move || {
                                 let mut gen_guard = q3_gen.blocking_lock();
                                 if let Some(gen) = gen_guard.as_mut() {
@@ -5939,19 +5979,15 @@ pub async fn process_task(
                                                 name: None,
                                             })
                                         ],
-                                        model: "qwen3".to_string(), max_tokens: Some(512), temperature: Some(0.0), top_p: Some(0.95),
+                                        model: "qwen3".to_string(), max_tokens: Some(512), temperature: Some(retry_temp as f64), top_p: Some(0.95),
                                         ..Default::default()
                                     };
 
                                     let p_target = if prejudice_target_for_closure.is_empty() { None } else { Some(prejudice_target_for_closure.as_str()) };
-                                    // 🌟 [PRC-05] 리터럴 복사 필드는 반복 페널티를 1.0 으로 설정해 숫자·날짜·코드 왜곡을 방지합니다.
-                                    if literal_copy_field {
-                                        gen.set_repetition_penalty_override(Some(1.0));
-                                    }
+                                    // 🌟 [PRC-05] 리터럴 복사 필드는 반복 페널티를 낮게(1.05/1.15) 유지해 숫자·날짜·코드 왜곡을 막으면서 무한 루프는 차단합니다.
+                                    gen.set_repetition_penalty_override(Some(retry_rep_penalty));
                                     let out = gen.generate(params, Some(cancel_clone), Some(&ignore_list_clone), p_target).map_err(|e| anyhow::anyhow!("Qwen 3 field extraction failed: {}", e));
-                                    if literal_copy_field {
-                                        gen.set_repetition_penalty_override(None);
-                                    }
+                                    gen.set_repetition_penalty_override(None);
                                     out
                                 } else {
                                     Err(anyhow::anyhow!("Qwen 3 Generator not available"))
@@ -6791,7 +6827,12 @@ pub async fn process_task(
             //  그 전까지 두 가중치를 겹쳐 둘 이유가 없습니다.
             model.enter_embedding_phase("detail vectorization").await?;
             if cancellation_token.load(Ordering::Relaxed) { return Err(anyhow::anyhow!("Task cancelled")); }
-            let (_, layout_prejudice) = crate::parsing::get_layout_bias(&page_type, &doc_lang);
+            let (layout_bias, layout_prejudice) = crate::parsing::get_layout_bias(&page_type, &doc_lang);
+            let layout_bias_emb = if layout_bias.trim().is_empty() {
+                vec![0.0; logis_schema::embed_space::EMBED_DIM]
+            } else {
+                model.get_embedding(layout_bias.clone()).await.unwrap_or(vec![0.0; logis_schema::embed_space::EMBED_DIM])
+            };
             let layout_prej_emb = model.get_embedding(layout_prejudice.clone()).await.unwrap_or(vec![0.0; logis_schema::embed_space::EMBED_DIM]);
 
             let fields = parsing::get_detail_schema_fields(&page_type, &url, &doc_lang);

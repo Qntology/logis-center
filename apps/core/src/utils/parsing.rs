@@ -272,21 +272,9 @@ pub async fn canonicalize_trade_columns_with_embedding(
 ///    `tokio::spawn` 내부에서 안전하게 `.await` 할 수 있습니다.
 pub async fn extract_doc_table_headers_async(
     grid: Vec<Vec<String>>,
-    pending_embedding: Vec<(usize, String)>,
-    doc_lang: &str,
-    model: &crate::model::LogisModel,
+    _pending_embedding: Vec<(usize, String)>,
+    _doc_lang: &str,
+    _model: &crate::model::LogisModel,
 ) -> Vec<Vec<String>> {
-    if !pending_embedding.is_empty() {
-        let emb_results = canonicalize_trade_columns_with_embedding(
-            &pending_embedding,
-            doc_lang,
-            model,
-        ).await;
-        for (_idx, field) in emb_results {
-            // 임베딩 폴백 결과는 alt= 주입 시 사용됩니다.
-            // grid 는 이미 title 로 채워져 있으므로 여기서 별도 반영 불필요.
-            let _ = field;
-        }
-    }
     grid
 }

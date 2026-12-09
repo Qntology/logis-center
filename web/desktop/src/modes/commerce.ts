@@ -90,10 +90,10 @@ export function normalizeCommerceRows(rows: any[], sessionFlag: string): number 
             r.updated_at = 0;
         }
 
-        if (sessionFlag && !r.flag) {
+        if (!r.flag) {
             if (data && data.flag) {
                 r.flag = data.flag;
-            } else {
+            } else if (sessionFlag) {
                 r.flag = sessionFlag;
                 flagFilled++;
             }
@@ -153,10 +153,18 @@ export async function syncCommerceInBackground() {
             url: url,
             method: "GET",
             headers: { "Content-Type": "application/json" },
-            session_params: { hash: S.hash, token: S.token, cc: ctx.cc || "" }
+            sessionParams: { hash: S.hash, token: S.token, cc: ctx.cc || "" }
         });
         if (response.results && Array.isArray(response.results)) {
             decodeCommerceRows(response.results);
+            const bgLocalUsers = await Select["users"]({});
+            const bgLocalPages = await Select["pages"]({});
+            const bgLocalTalks = R.appDb ? await R.appDb.table("talks").toArray() : [];
+            const bgLocalItems = R.appDb ? await R.appDb.table("items").toArray() : [];
+            const bgLocalMap = new Map<string, number>();
+            [...bgLocalUsers, ...bgLocalPages, ...bgLocalTalks, ...bgLocalItems].forEach((item: any) => {
+                bgLocalMap.set(item.id, item.updated_at_ts || item.updated_at || item.created_at_ts || item.created_at || 0);
+            });
             // 🌟 [TOMBSTONE GUARD] shipping 탭에서도 commerce D1 을 백그라운드로 긁으므로
             //    syncCommerceData 와 동일한 부활 경로가 열려 있습니다. 같은 게이트를 적용합니다.
             const bgTombstones = await R.loadTalkTombstones();
@@ -174,8 +182,15 @@ export async function syncCommerceInBackground() {
                     return false;
                 }
                 const existingEl = document.getElementById(newItem.id);
-                if (!existingEl) return true;
-                let localUpdated = parseInt(existingEl.dataset.updatedAt || existingEl.dataset.createdAt || "0");
+                if (!existingEl && !bgLocalMap.has(newItem.id)) {
+                    return true;
+                }
+                let localUpdated = 0;
+                if (existingEl) {
+                    localUpdated = parseInt(existingEl.dataset.updatedAt || existingEl.dataset.createdAt || "0");
+                } else if (bgLocalMap.has(newItem.id)) {
+                    localUpdated = parseInt(String(bgLocalMap.get(newItem.id) || 0));
+                }
                 const serverUpdated = newItem.updated_at || newItem.created_at || 0;
                 return serverUpdated > localUpdated;
             });
@@ -199,8 +214,13 @@ export async function syncCommerceInBackground() {
                 const bgNewPages = filteredResults.filter((r: any) => {
                     if (r.table === "pages" || r.table === "page") return true;
                     if (r.type === "pages" || r.type === "page") return true;
-                    const d = typeof r.data === 'string' ? JSON.parse(r.data) : (r.data || r);
-                    return !!d.node || !!d.item;
+                    let d: any = r;
+                    if (typeof r.data === 'string') {
+                        try { d = JSON.parse(r.data); } catch { return false; }
+                    } else if (r.data) {
+                        d = r.data;
+                    }
+                    return !!d?.node || !!d?.item;
                 });
                 if (bgNewPages.length > 0 && R.appDb) {
                     await R.appDb.table("pages").bulkPut(R.normalizeEnvelope(bgNewPages)).catch(() => null);
@@ -275,8 +295,6 @@ export async function syncCommerceData() {
             } catch(e) {}
         }
         if (syncEffectiveCc) queryParams.cc = syncEffectiveCc;
-        const currentSearchMode = R.getSearchMode();
-        if (currentSearchMode && currentSearchMode !== "commerce") queryParams.type = currentSearchMode;
         const params = new URLSearchParams(queryParams);
         const url = `${COMMERCE_API_HOST}/?${params.toString()}`;
 
@@ -286,7 +304,7 @@ export async function syncCommerceData() {
             method: "GET",
             headers: { "Content-Type": "application/json" },
             // 🌟 서버가 cc를 헤더나 쿠키처럼 파싱할 수 있게 proxy_fetch 파라미터에도 주입합니다.
-            session_params: { hash: S.hash, token: S.token, cc: ctx.cc || "" }
+            sessionParams: { hash: S.hash, token: S.token, cc: ctx.cc || "" }
         });
         R.stepQrSpinner();
         console.log('response',response);
@@ -297,8 +315,9 @@ export async function syncCommerceData() {
             const localUsers = await Select["users"]({});
             const localPages = await Select["pages"]({});
             const localTalks = await R.appDb.table("talks").toArray(); // 🌟 채팅(talks) 데이터도 로컬 맵에 반드시 포함
+            const localItems = await R.appDb.table("items").toArray();
             const localMap = new Map();
-            [...localUsers, ...localPages, ...localTalks].forEach((item: any) => {
+            [...localUsers, ...localPages, ...localTalks, ...localItems].forEach((item: any) => {
                 // 🌟 updated_at이 0인 레거시 데이터를 대비해 created_at을 백업으로 사용
                 localMap.set(item.id, item.updated_at_ts || item.updated_at || item.created_at_ts || item.created_at || 0);
             });
@@ -368,8 +387,13 @@ export async function syncCommerceData() {
                 const newPages = filteredResults.filter((r: any) => {
                     if (r.table === "pages" || r.table === "page") return true;
                     if (r.type === "pages" || r.type === "page") return true;
-                    const d = typeof r.data === 'string' ? JSON.parse(r.data) : (r.data || r);
-                    return !!d.node || !!d.item;
+                    let d: any = r;
+                    if (typeof r.data === 'string') {
+                        try { d = JSON.parse(r.data); } catch { return false; }
+                    } else if (r.data) {
+                        d = r.data;
+                    }
+                    return !!d?.node || !!d?.item;
                 });
 
                 // chrome.js 형태의 talks(채팅) 메시지 추출
@@ -405,6 +429,7 @@ export async function syncCommerceData() {
                     if (isNowMember) {
                         // 정식 멤버가 확인되었으므로 가짜(Pending) 데이터를 로컬 DB에서 삭제합니다.
                         await invoke("delete_document", { uuid: pending.id });
+                        if (R.appDb) await R.appDb.table("users").delete(pending.id).catch(() => null);
                         console.log(`[SYNC] Pending invite for ${pendingEmail} is now a real member. Placeholder removed.`);
                     }
                 }

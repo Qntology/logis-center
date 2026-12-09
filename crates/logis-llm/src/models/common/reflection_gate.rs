@@ -164,15 +164,38 @@ pub fn policy_runtime_k(model_hint: Option<&str>, vocab: usize, langs: Langs) ->
         .or(if vocab <= 160_000 && vocab > 70_000 { Some("Qwen3-0.6B") } else { Some("Qwen3.5-4B") })
         .unwrap_or("Qwen3.5-4B");
     let entry = cached_model_trim_policy().get(key);
-    if langs.other || (langs.hangul && langs.kana && langs.arabic && langs.cjk) {
-        entry.and_then(|e| e.runtime_k_all).unwrap_or(24_576)
-    } else if langs.cjk || langs.kana {
-        entry.and_then(|e| e.runtime_k_cjk).unwrap_or(12_288)
-    } else if langs.hangul || langs.arabic {
-        entry.and_then(|e| e.runtime_k_ko).unwrap_or(12_288)
+    let is_retired = entry.map_or(false, |e| e.policy == TrimModePolicy::Retire);
+    let (fb_all, fb_cjk, fb_ko, fb_def) = if is_retired {
+        (32_768, 32_768, 32_768, 24_576)
     } else {
-        entry.and_then(|e| e.runtime_k_default).unwrap_or(10_240)
-    }
+        (24_576, 12_288, 12_288, 10_240)
+    };
+    let k = if langs.other || (langs.hangul && langs.kana && langs.arabic && langs.cjk) {
+        entry.and_then(|e| e.runtime_k_all).unwrap_or(fb_all)
+    } else if langs.cjk || langs.kana {
+        entry.and_then(|e| e.runtime_k_cjk).unwrap_or(fb_cjk)
+    } else if langs.hangul || langs.arabic {
+        entry.and_then(|e| e.runtime_k_ko).unwrap_or(fb_ko)
+    } else {
+        entry.and_then(|e| e.runtime_k_default).unwrap_or(fb_def)
+    };
+    k.min(vocab.max(1))
+}
+
+/// Returns true if the target extraction field is an identifier/code/party name that
+/// requires exact E0 cold-cluster rescue rather than NetGainGate skipping under tight vocab trim.
+pub fn requires_exact_identifier_decode(field_name: &str) -> bool {
+    let f = field_name.trim().to_ascii_lowercase();
+    f == "doc_number"
+        || f == "hs_code"
+        || f == "vessel"
+        || f == "code"
+        || f == "item_code"
+        || f == "stock_keeping_unit"
+        || f == "container_number"
+        || f == "seal_number"
+        || f.starts_with("reference_")
+        || f.ends_with("_name")
 }
 
 /// Resolve static vocabulary promotion ceiling (`static_k`) from `model_trim_policy.json`.
@@ -250,9 +273,9 @@ mod tests {
         assert!(is_retired_or_forbidden_model("Qwen3.5-0.8B").is_none());
         assert_eq!(policy_static_k(Some("Qwen3.5-2B"), 248_320), 248_320);
 
-        // Track M policy budgets strictly < 16384 for single-language modes
-        assert_eq!(policy_runtime_k(Some("Qwen3-0.6B"), 151936, Langs::of_doc_lang("en")), 10_240);
-        assert_eq!(policy_runtime_k(Some("Qwen3-0.6B"), 151936, Langs::of_doc_lang("fr")), 10_240);
+        // Retired models get raised runtime_k fallback floor (24,576 default / 32,768 CJK)
+        assert_eq!(policy_runtime_k(Some("Qwen3-0.6B"), 151936, Langs::of_doc_lang("en")), 24_576);
+        assert_eq!(policy_runtime_k(Some("Qwen3-0.6B"), 151936, Langs::of_doc_lang("fr")), 24_576);
         assert_eq!(policy_runtime_k(Some("Qwen3.5-4B"), 248320, Langs::of_doc_lang("ko")), 12_288);
         assert_eq!(policy_runtime_k(Some("Qwen3.5-4B"), 248320, Langs::of_doc_lang("ja")), 12_288);
     }

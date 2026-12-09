@@ -325,11 +325,15 @@ fn norm(s: &str) -> String {
 }
 
 fn is_placeholder_ref(s: &str) -> bool {
-    let up = to_upper(js_trim(s));
+    let trimmed = js_trim(s);
+    let up = to_upper(trimmed);
     matches!(
         up.as_str(),
-        "" | "N/A" | "NA" | "NULL" | "NONE" | "NIL" | "-" | "--" | "TBD" | "UNKNOWN"
-    ) || js_trim(s) == "없음"
+        "" | "N/A" | "NA" | "N.A." | "NULL" | "NONE" | "NIL" | "-" | "--" | "---" | "TBD" | "UNKNOWN"
+    ) || matches!(trimmed, "없음" | "미정" | "미상" | "해당없음")
+        || up.starts_with("AUTO-")
+        || up.starts_with("TASK_")
+        || up.starts_with("IMG_")
 }
 
 fn clean_norm(s: &str) -> String {
@@ -377,6 +381,7 @@ pub fn resolve_consol_key(doc_type: &V, data: &V) -> String {
         "reference_booking",
         "booking_number",
         "container_number",
+        "reference_manifest",
     ] {
         let v = clean_norm(&find_relay_value(data, f));
         if !v.is_empty() {
