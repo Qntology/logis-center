@@ -9,12 +9,15 @@
 
 - [Overview](#overview)
 - [Key Features](#key-features)
+- [Recent Changes / Latest Architecture](#recent-changes--latest-architecture)
 - [Project Structure](#project-structure)
+- [Cross-Repo Relationship (Tier 0 · Tier 1)](#cross-repo-relationship-tier-0--tier-1)
 - [AI Model Architecture](#ai-model-architecture)
 - [Language Engine (Single Qwen3.5-4B + Adaptive Vocab Trim)](#language-engine-single-qwen35-4b--adaptive-vocab-trim)
 - [Memory Management (RAM / SSD Offloading)](#memory-management-ram--ssd-offloading)
 - [Build & Run](#build--run)
 - [License](#license)
+- [Contributing](#contributing)
 
 ---
 
@@ -23,7 +26,7 @@
 | Domain | Description |
 |--------|------|
 | **Commerce** | Automatically structures order, goods, tracking, coupon, and review pages of shopping malls and indexes them into a local vector DB. |
-| **Trade & Logistics** | Extracts 55 types of trade forms (B/L, C/I, P/L, L/C, etc.) using SigLIP2 Vision + Qwen3.5 2B and builds a reference graph between documents. |
+| **Trade & Logistics** | Extracts 58 trade document codes in 7 groups (B/L, C/I, P/L, L/C, etc.) using the `google/embeddinggemma-2` document-vision scan + Qwen3.5 2B, builds a reference graph between documents, and materializes per-lot (`E \ A`) completeness, scope and supersede state. |
 
 All inference, embedding, and storage are performed **locally on the client**, with no external API calls. A **single multilingual Qwen3.5-4B engine (`Qwen/Qwen3.5-4B`)** is converted once in-process to Q4_K_M GGUF (with `Mapped` zero-VRAM input embeddings, Core-12/active-K vocab trimming, and 64-cluster lossless rescue guard) and routed into transliteration, synthesis, verification, and field extraction steps across all 12 core languages (including Arabic and Latin synthesis).
 
@@ -35,16 +38,17 @@ All inference, embedding, and storage are performed **locally on the client**, w
 - **Page Classification** — Automatically determines 6 types (`order / goods / tracking / review / coupon / event`) using vector cosine + structural signals (repeated rows, forms, headings).
 - **List Extraction** — Boa engine DOM traversal → LLM field matching → mutually exclusive assignment (1:1) for column-value mapping.
 - **Detail Extraction** — Structural label-value pairs + field-by-field extraction using Qwen3 0.6B.
-- **Chunk Indexing** — Natural language segmentation → attribute tagging (PLINKO) → 384-dimensional tri-synthetic vectors → LanceDB `item_chunks`.
+- **Chunk Indexing** — Natural language segmentation → attribute tagging (PLINKO) → 768-dimensional `google/embeddinggemma-2` vectors (MRL 256d for compact dictionaries) → LanceDB `item_chunks`.
 - **Transliteration Aliases** — Additionally stores bidirectional transliteration vectors for multilingual cross-lingual search. Uses the single Qwen3.5-4B engine when ready, otherwise Qwen3.5 2B + pronunciation gate (with one-time 4B cache upgrade).
 - **Language Routing** — Per-step router (`list_field / detail_field / list_synthesis / detail_synthesis / commerce_verify`) decides between Qwen3 0.6B and Qwen3.5-4B using `lang_spec`, script ratio, tokenizer fit, mapped-aware VRAM/RAM headroom, and engine-fingerprinted SDS pass rates.
 
 ### Trade & Logistics Pipeline
-- **Document Classification** — SigLIP2 patches × text anchor cosine → 2-depth judgment for groups (7 types) → codes (55 types).
+- **Document Classification** — `embeddinggemma-2` dense patch scan (Slot V) × text anchor cosine → 2-stage judgment for groups (7 types) → codes (58 types).
 - **Heatmap Cropping** — Field anchors by category → patch cosine → connected components → exclusive assignment → pixel crop.
 - **Precision Extraction** — Cropped image × schema prompt → Qwen3.5 2B JSON output.
 - **Value Grounding Validation** — Extracted value × patch embedding cosine → hallucination filtering based on extreme value theory.
-- **Document Relay** — Connects a graph of 55 forms using reference axes such as `reference_invoice / reference_bl / reference_lc`.
+- **Document Relay** — Connects a graph of the 58 document codes using reference axes such as `reference_invoice / reference_bl / reference_lc`.
+- **Lot Materialization & Scope** — 3-tier scope (`lot_key` · `contract_key` · `consol_key`), 10 document requirement slots (`E \ A` completeness), MT707 L/C amendment supersede chain and Class A/B/C audit flags (`logis-schema`), surfaced in the desktop UI as a trade lot panel (`web/desktop/src/lib/trade_lot.ts`).
 
 ### Website Analytics (moved)
 - Event collection, structuring and reports now live in premium-discount (`premium-discount-analytic` crate, `www` `/analytic`,
@@ -53,33 +57,83 @@ All inference, embedding, and storage are performed **locally on the client**, w
 
 ---
 
+## Recent Changes / Latest Architecture
+
+Summary of what changed on `main` after the previous README revision (2026-11-24) up to PR #113 (`906b5353`, 2026-12-10). Items cite the
+merged PR / commit and the source file that carries the change.
+
+### Latest — PR #113 (2026-12-10): NLP-NMS v4, QB-Affine, Hill-2 fusion, incremental arena
+
+| Area | Change | Where |
+|------|--------|-------|
+| **NLP-NMS v4 lexicon** | New `lexicon_export`: compiles the domain dictionary (`BIAS_DICT`, base + overlay; 9 lexicon sections such as `time_filters`, `status_filters`, `find_filters`, `insight`) and the Czech positive `ne-` roots into one `UnifiedLexiconAutomaton` (`daachorse` double-array Aho–Corasick) exposed as the lazy `BIAS_LEXICON_AUTOMATON` | `crates/logis-bias/src/lexicon_export.rs` (`logis-bias` now depends on `premium-discount-nms`) |
+| **NMS in the text pipeline** | `logis-pug` ranks candidates with `premium_discount_nms::semantic::lazy_sparse_dag_cosine_nms` | `crates/logis-pug/src/utils/nl_convert.rs` |
+| **QB-Affine calibration** | Row baselines use a pooled σ when `n > 2`; for `n <= 2` queries an offline isotropic probe set (128 probes, `premium_discount_quant::lvq4`) calibrates the affine baseline (test `g4_qb_affine_single_query_neutrality_and_n2_overlap_hold`) | `crates/logis-pug/src/utils/ai_utils.rs` (`logis-pug` now depends on `premium-discount-quant`) |
+| **Hill-2 fusion** | `fuse_hill2_convex`: `alpha · dense + (1 − alpha) · Hill2(sparse_bm25)` (defaults `alpha = 0.65`, `k_sparse = 1.0`), drops non-finite inputs and embedding-dimension mismatches; `fuse_hill2_with_scope_and_guards` adds ghost-ID ledger filtering and `AdaptiveScopeBoost` | `crates/logis-search/src/fusion.rs` |
+| **RRF normalization** | Fused RRF scores are normalized by the top score into `[0, 1]` before `AdaptiveScopeBoost`, so rank-compressed RRF values can reach the boost floor | `crates/logis-search/src/fusion.rs` |
+| **Incremental NMS arena** | The patch-ownership arena (`compete_patches` · `run_arena` · `apply_arena`, `ARENA_MAX_ROUNDS = 4`) was reworked incrementally; a test checks it against the reference arena across cascades, protected patches and a 1024×28 grid | `crates/logis-vision-doc/src/doc_vision/nms_arena.rs` |
+| **Pins** | Tier 0 `premium-discount` `584a4558…` → `c5564f4d…`; Tier 1 `louis-vision` `7b8dd8b7…` → `28796d22…`; candle fork `15275278…` → `b1aca5d1…` (see [Cross-Repo Relationship](#cross-repo-relationship-tier-0--tier-1)) | `Cargo.toml`, `.github/scripts/verify-pins.py` |
+
+### Timeline (2026-11-25 → 2026-12-09)
+
+| Date | PR / commit | Change |
+|------|-------------|--------|
+| 11-25 | #98 | Track M compact vocab trim and `MappedTable` Granite-97m-r2 embedding (commit title; the embedder was replaced in #106), `crates/logis-llm/src/models/common/vocab_trim.rs` |
+| 11-26 / 11-27 | #100 · #101 | Rebase onto Tier 0 / Tier 1 and the **Tier 1 trade facade** (`crates/logis-vision-doc/src/facade.rs`, bridging `lv-doc` · `lv-core` · `lv-domain` · `lv-sds`); `apps/core/src/model/trade_verify.rs` (interlock checks incl. `InterlockCheck::Loto`); Qwen-VL host patchifiers (`qwen_vl_patchify.rs`) |
+| 11-28 / 11-29 | #102–#105 | PD / LV pin sync (Stage 1: `7810fdc` / `a2dd50a`), CI `verify-pins` follows |
+| 12-03 | #106 | **Unified `google/embeddinggemma-2` cutover** (768d, MRL 256d, 8,192 tokens): `logis-llm` embedder now wraps `lv-core::gemma_embed::GemmaEmbedder` (granite embedding cpu_packed / cpu_par paths removed), `logis-vision-doc` replaces the `siglip2/` modules with `doc_vision/` (dense patch head `gemma_dense_patch_head.safetensors`), LanceDB `vector` / `vision_vec` columns use `EMBED_DIM` / `VISION_EMBED_DIM` (768), `workers/common/src/embed.rs` shares the contract; F16 embedding dtype is rejected (needs F32 on CPU or BF16/F32 on GPU) |
+| 12-04 | #107 | `K_eff` scoring, single-query z-scale standardization and NMS residency tracking in `logis-pug` / merge / residency code |
+| 12-05 | #108 | candle-rocm-vulkan pin `15275278…` and louis-vision pin bump |
+| 12-06 | #109 | **Trade forwarding axioms**: 58-doc SSOT (`ALL_TRADE_DOC_CODES`), 3-tier scope isolation (`trade_scope.rs`), SWIFT MT707 supersede chain (`trade_supersede.rs`), lot materializer with 10 `DocRequirementSlot`s and audit flags (`lot_materializer.rs`), strict identifier validation (`trade_code.rs`: ISO 6346, MAWB, UN/LOCODE, HSK-10, KR BRN, NSN13), trade search domain (`logis-search/src/trade_domain.rs`: UN/LOCODE geo table, 12-language forwarding slang, `E \ A` missing-document intent), trade lot panel with scope filters and interlock UI (`web/desktop/src/lib/trade_lot.ts`); `[profile.dev] debug = 0` |
+| 12-07 | #110 | Single-stage RRF (no double-RRF compression), `literal_ranking_top_k`, lazy `AbcSparseIndex`-backed sparse index (`logis-search/src/sparse.rs`); wasm-clean **ingest gate** (`logis-schema/src/ingest_gate.rs`: channel separation, datamarking, provenance-tag authority, cross-mode mask, physical conservation); spherical B(K,Q) continuity gating and HTML/PUG/DOCX/HWPX strikeout/sup/sub isolation; `LocalSuffixDrafter` + `JsonSchemaBitmask` (`logis-llm/src/models/common/suffix_draft.rs`); merge-closed `TrimCertificate` gate in `lc_trim_artifact` |
+| 12-08 | #1 · #2 | N:N domain preprocessing, natural-language search and relay lineage restored (`logis-schema/src/logistics_domain.rs`, mixed-PDF page routing / page-stream segmentation in `logis-parsers/src/packet.rs`); stack-overflow fix, RAM/VRAM optimization, 58-doc relay restored, UI CSS aligned |
+| 12-09 | #111 · #112 | PD / LV v2 pin sync, 2B vocab uncapped, trade / runtime / LAN guards hardened; cross-audited pipeline, grounding, search and sync defects fixed |
+
+> [!NOTE]
+> Some Korean log strings and comments in `apps/core` (for example in `model/vision.rs`) still say "SigLIP2"; the document-vision runtime is the
+> `google/embeddinggemma-2` based `DocVisionModel` (`logis_app::models::doc_vision`).
+
+---
+
 ## Project Structure
 
 
 ```
 
-cron-logis-center/
-├── Cargo.toml                          # Root Cargo workspace (crates/* + apps/core + apps/desktop), candle fork + PD pins
+logis-center/
+├── Cargo.toml                          # Root Cargo workspace (8 crates + apps/core + apps/desktop), candle fork + PD (Tier 0) / LV (Tier 1) git pins
+├── Cargo.lock
 ├── .cargo/config.toml                  # target-cpu=native, build output in target/
+├── .github/
+│   ├── workflows/                      # cross-verify.yml (mac / linux / windows × cpu · vulkan · cuda · rocm), mac-verify.yml
+│   └── scripts/                        # verify-pins.py (candle · PD · LV pin check), app-tests.sh, fork-tests.sh, apply-fork-patches.sh,
+│                                       # use-fork-path.sh, cuda-arch-sweep.py, env-report.sh, lib.sh
 ├── crates/                             # Domain and engine libraries (no Tauri · LanceDB; only logis-llm · logis-vision-doc use candle)
-│   ├── embed-cpu-kernels/              # CPU kernels for the embedding encoder (GLU · matmul)
-│   ├── ggml-kquant/                    # GGUF k-quant blocks (Q4_K · Q8_0 …)
-│   ├── logis-schema/                   # canonical (field normalization), logic (trade groups · 28 forms · hub fields), hash, text, embed_space,
-│   │                                   # app data paths (tmp · kv · task data · logs · extraction stop signal), json_order (sorted JSON key
-│   │                                   # order: lancedb 0.41 turns on serde_json preserve_order, outputs stay as before)
-│   ├── logis-bias/                     # bias.json / full_bias.json + override, label/prejudice banks, time guide, language detection, entity keys
+│   │                                   # CPU kernels / block quantizers come from premium-discount-cpu-kernels / -quant and lv-kernels
+│   │                                   # (the old local embed-cpu-kernels / ggml-kquant crates are gone; verify-pins.py checks they stay absent)
+│   ├── logis-schema/                   # canonical (field normalization), logic (7 trade groups · 58 doc codes · hub fields), hash, text,
+│   │                                   # embed_space (embeddinggemma-2: 768d, MRL 256d), envelope, reflection, app data paths (paths), json_order
+│   │                                   # (sorted JSON key order: lancedb 0.41 turns on serde_json preserve_order), plus the wasm-clean trade contracts:
+│   │                                   # ingest_gate, trade_code, trade_scope, trade_supersede (MT707), lot_materializer (E \ A slots, audit flags),
+│   │                                   # logistics_domain (order lines, DCSA T&T events, handling-unit graph, FMC Part 541 audit)
+│   ├── logis-bias/                     # bias.json / full_bias.json + override/overlay (bias_schema), label/prejudice banks (bank), time guide, language
+│   │                                   # detection (lang_utils · query_lang), entity keys, lexicon_export (NLP-NMS v4 unified lexicon automaton)
 │   ├── logis-sds/                      # SDS ledger (scopes, baselines, recipe sds-v3) on premium-discount-sds statistics
-│   ├── logis-pug/                      # HTML↔PUG, ai_utils, LLM JSON parsing, JSON→natural language (nl_convert), prompts, JS templates
-│   ├── logis-parsers/                  # Offline document readers (Excel/Word/HWP/CSV/PDF), gzip helpers
-│   ├── logis-search/                   # Search fusion + relation-step rules (anchors → target types); store/model steps stay in the app
-│   ├── logis-llm/                      # Model engine: Qwen (2.5-VL · 3 · 3.5 · 3-VL · 4-Exp) · granite loops, granite-embedding-97m (384d,
-│   │                                   # batched · text cache · calibration), models/common (GGUF, vocab trim, TurboQuant KV), KV placement
-│   │                                   # (VRAM/RAM/SSD) + encrypted KV blocks, lang_gguf (Q4_K_M), tokenizer · chat_template · openai_types ·
-│   │                                   # position_embed, device/memory/tensor/image helpers, progress channel + rt::spawn hook
+│   ├── logis-pug/                      # HTML↔PUG, ai_utils (QB-Affine calibration), LLM JSON parsing, JSON→natural language (nl_convert, NMS candidate ranking),
+│   │                                   # prompts, JS templates, merge_rules, scripts
+│   ├── logis-parsers/                  # Offline document readers (Excel/Word/HWP/CSV/PDF), gzip helpers (compression), packet (mixed-PDF page routing ·
+│   │                                   # page-stream segmentation · table continuation)
+│   ├── logis-search/                   # Search fusion (RRF · Hill-2 · scope boost), relation-step rules, sparse index, trade_domain (UN/LOCODE geo table,
+│   │                                   # forwarding slang, missing-document intent); store/model steps stay in the app
+│   ├── logis-llm/                      # Model engine: Qwen (2.5-VL · 3 · 3.5 · 3-VL · 4-Exp) · granite generation loops, embeddinggemma-2 text embedder
+│   │                                   # (models/embedding on lv-core GemmaEmbedder; batched · text cache), models/common (GGUF, vocab trim, TurboQuant KV,
+│   │                                   # suffix_draft, qwen_vl_patchify, reflection_gate), KV placement (VRAM/RAM/SSD) + encrypted KV blocks, lang_gguf
+│   │                                   # (Q4_K_M), tokenizer · chat_template · openai_types · position_embed, device/memory/tensor/image helpers, progress
+│   │                                   # channel + rt::spawn hook, bins lc_trim_artifact · vocab_plan_cli
 │   │                                   # (cuda/rocm/vulkan/metal/flash-attn/turbo-quant follow the app)
-│   └── logis-vision-doc/               # Document vision: siglip2/ (SigLIP2 towers · GGUF · quantize-on-use + precision fingerprint,
-│                                       # vision_encoder heatmap/classification, vision_crop + nms_arena, legibility, value_grounding,
-│                                       # layout/phrase caches, tokenizer, NaFlex preprocessor)
+│   └── logis-vision-doc/               # Document vision on embeddinggemma-2 (768d): doc_vision/ (Slot V dense patch scan, vision_encoder heatmap /
+│                                       # classification, vision_crop + nms_arena (incremental), legibility, value_grounding, layout_cache, phrase_cache),
+│                                       # facade (Tier 1 trade facade over lv-doc · lv-core · lv-domain · lv-sds)
 ├── apps/                               # Rust applications
 │   ├── core/                           # Headless core (crate logis-app, no Tauri): model residency, LanceDB store, scheduler, search
 │   │   ├── Cargo.toml                  # GPU features only forward to logis-llm / logis-vision-doc (the core code has no #[cfg(feature)])
@@ -98,53 +152,58 @@ cron-logis-center/
 │   │       │   └── relay_ledger.rs     # Document relay ledger
 │   │       ├── model.rs                # Model manager (ModelSize, residency budgets)
 │   │       ├── model/
-│   │       │   ├── lifecycle.rs        # Load/unload, VRAM crossover, lang_route()
+│   │       │   ├── lifecycle.rs        # Load/unload, VRAM crossover, lang_route(), ensure_doc_vision()
+│   │       │   ├── residency.rs        # Generation ↔ embedding model cross-residency state and transitions
 │   │       │   ├── lang_llm.rs         # Single Qwen3.5-4B: lang_spec, download, engine_fp routing
 │   │       │   │                       # (lang_gguf: safetensors → Q4_K_M GGUF conversion, now in crates/logis-llm)
 │   │       │   ├── inference.rs        # Generation entry points
-│   │       │   ├── vision.rs           # Vision inference
+│   │       │   ├── vision.rs           # Trade document vision pipeline
+│   │       │   ├── trade_verify.rs     # Trade verification (interlock checks)
 │   │       │   ├── merge.rs            # Result merging
 │   │       │   ├── research.rs         # Research flow
+│   │       │   ├── model_trim_policy.json
 │   │       │   └── query_{commerce,shipping}.rs  # Domain search queries
-│   │       ├── store.rs                # LanceDB vector store (envelope schema)
+│   │       ├── store.rs                # LanceDB vector store (envelope schema; vector columns sized by logis_schema::embed_space)
 │   │       ├── stanza.rs               # Stanza NLP adapter over premium-discount-nlp (model folder rule, query language, downloads)
 │   │       ├── search_fusion.rs / search_relation.rs  # Search fusion + relation steps (rules in crates/logis-search)
 │   │       ├── sink.rs                 # EventSink · Sink · NoopSink (TauriSink lives in the shell)
 │   │       ├── browser_state.rs        # Active browser tab state (written by the shell's automation, read by url_utils)
 │   │       ├── logic.rs / prompts.rs / js_templates.rs / parsers/  # re-exports of crates/logis-schema · logis-pug · logis-parsers
 │   │       ├── models/
-│   │       │   └── mod.rs              # re-exports crates/logis-llm models: common (GateUpDownMLP, Attention, GGUF), qwen (VL, KV
-│   │       │                           # offloading), qwen3 (0.6B), qwen3_5 (2B / 4B), qwen3vl, qwen4_exp, embedding,
-│   │       │                           # vision_cache — and siglip2 from crates/logis-vision-doc
-│   │       └── utils/
-│   │           ├── parsing.rs / ai_utils.rs  # re-exports of crates/logis-pug + the helpers that need the embedding model
-│   │           ├── score_dynamics.rs   # re-export of crates/logis-sds + vision precision tag registration
-│   │           ├── logger.rs / metrics.rs / network.rs / sync_utils.rs / url_utils.rs
-│   │           └── ...                 # (bias_schema · canonical · hash · time_guide · lang_utils · json_* · nl_convert · pug_utils:
-│   │                                   #  crates/logis-*; device_utils · resources · tensor_utils · crypto · img_utils · direct_loader ·
-│   │                                   #  misc_utils: crates/logis-llm; paths: crates/logis-schema)
-│   ├── desktop/                        # Thin Tauri shell (crate tauri_app_lib), tauri.conf.json · icons · models
-│       ├── Cargo.toml                  # Tauri + feature flags (cuda/rocm/vulkan/metal/flash-attn/turbo-quant/full-bias → logis-app)
-│       └── src/
-│           ├── lib.rs                  # Tauri entry: thin #[tauri::command] wrappers over logis_app::commands / query (State +
-│           │                           # TauriSink), window · browser commands, run(); re-exports the core modules under their old names
-│           ├── automation.rs           # Chromium browser automation
-│           ├── sink.rs                 # TauriSink (AppHandle::emit) + re-export of the core sink
-│           └── main.rs
+│   │       │   └── mod.rs              # re-exports crates/logis-llm models (common, qwen*, embedding, vision_cache) and doc_vision from crates/logis-vision-doc
+│   │       └── utils/                  # re-exports of crates/logis-* (ai_utils · parsing · nl_convert · bias_schema · canonical · hash · time_guide ·
+│   │                                   # lang_utils · json_* · score_dynamics · pug_utils · compression) + app-side logger · metrics · network ·
+│   │                                   # sync_utils · url_utils
+│   ├── desktop/                        # Thin Tauri shell (crate logis-center, lib tauri_app_lib), tauri.conf.json · icons · models
+│   │   ├── Cargo.toml                  # Tauri + feature flags (cuda/rocm/vulkan/metal/flash-attn/turbo-quant/full-bias → logis-app)
+│   │   └── src/
+│   │       ├── lib.rs                  # Tauri entry: thin #[tauri::command] wrappers over logis_app::commands / query (State +
+│   │       │                           # TauriSink), window · browser commands, run(); re-exports the core modules under their old names
+│   │       ├── automation.rs           # Chromium browser automation
+│   │       ├── sink.rs                 # TauriSink (AppHandle::emit) + re-export of the core sink
+│   │       └── main.rs
 │   └── mobile/                         # Mobile companion Tauri shell (outside the workspace)
 ├── web/                                # Frontends (Vite + TypeScript)
-│   ├── desktop/                        # Desktop UI (src/, public/, vite · vitest; tauri.conf → ../../web/desktop/dist)
+│   ├── desktop/                        # Desktop UI (src/, public/, vite · vitest; tauri.conf → ../../web/desktop/dist);
+│   │                                   # src/modes/{commerce,trading,runtime,types}.ts, src/lib/{db,render,trade_lot,utils}.ts, src/tests/
 │   ├── mobile/                         # Mobile UI (+ install_mobile.ps1)
+│   ├── commerce/                       # Static assets (favicon, style.css, static/)
 │   └── landing/                        # Landing page
-├── workers/                            # Cloudflare Workers in Rust (workers-rs → wasm): common · proxy · apac, shared D1
-│                                       # migrations; port of the TypeScript workers, same behaviour (docs/workers-rs.md)
-├── scripts/workers-diff/               # Miniflare harness: original TS vs Rust, same D1 / LLM / AI / Vectorize mocks
+├── workers/                            # Cloudflare Workers in Rust (workers-rs → wasm), own Cargo workspace:
+│   │                                   # common · proxy · apac · commerce · trading, shared D1 migrations (migrations/, trading/migrations/);
+│   │                                   # port of the TypeScript workers, same behaviour (docs/workers-rs.md, workers/PORTING.md)
+│   └── common/src/embed.rs             # Shared embedding-space contract (embeddinggemma-2, 768d), aligned to logis_schema::embed_space
+├── docs/                               # crates-workspace.md, workers-rs.md, mac-verify.md, mac-verify-prompt.md
 ├── vendor/                             # Third-party code with its own workspace
 │   ├── boa-engine/                     # Boa JS engine (local build)
 │   └── direct-storage/                 # DirectStorage (Windows)
-├── scripts/                            # build_cargo*.bat / dev_cargo*.bat / test_cargo*.bat (CUDA / ROCm / Vulkan), test_linux.sh
+├── scripts/                            # build_cargo*.bat / dev_cargo*.bat / test_cargo*.bat / check_cargo*.bat (CUDA / ROCm / Vulkan), run_cargo.bat,
+│   │                                   # test_linux.sh, run_regression_gate.py, patch_gguf.py, setup_directstorage.bat, install_windows_sdk.bat
+│   ├── workers-diff/                   # Miniflare harness: original TS vs Rust, same D1 / LLM / AI / Vectorize mocks
+│   └── workers-gen/                    # Table / template generators for the workers (gen_ctx · gen_tables · gen_templates)
 ├── tools/cpu-embed-bench/              # CPU embedding benchmark (own workspace)
-├── SyntheticData/trading/              # Synthetic trade documents (YAML → PDF generators)
+├── SyntheticData/                      # Synthetic data + evaluation: commerce/, trading/ (YAML → PDF generators), relational/, fallback/, eval/
+│                                       # (gates.toml, score_*.py, run_eval.bat — see SyntheticData/eval/README.md)
 ├── logic.md                            # Pipeline logic notes
 └── readme.md
 
@@ -168,15 +227,9 @@ cron-logis-center/
 │   ├── config.json
 │   ├── tokenizer.json
 │   └── generation_config.json
-├── granite-embedding-97m-multilingual-r2/  # 384d Multilingual Embedding (mmap table + GPU fused SwiGLU)
-│   ├── model.safetensors
-│   ├── config.json
-│   └── tokenizer.json
-├── siglip2-so400m-patch16-naflex/   # Vision similarity encoder (mmap text table)
-│   ├── model.safetensors
-│   ├── config.json
-│   ├── preprocessor_config.json
-│   └── tokenizer.json
+├── embeddinggemma-2/               # google/embeddinggemma-2: unified text + document-vision embedding (768d, MRL 256d)
+│   ├── (embedder weights · config · tokenizer, loaded by lv-core GemmaEmbedder)
+│   └── gemma_dense_patch_head.safetensors   # dense patch head for the document-vision scan
 ├── Qwen3.5-4B/                      # Single Qwen3.5-4B language engine (12 Core + Extended languages)
 │   ├── config.json
 │   ├── tokenizer.json               # Full or Core-12 trimmed lossless BPE vocab (0 orphan tokens)
@@ -197,6 +250,30 @@ cron-logis-center/
 
 ---
 
+## Cross-Repo Relationship (Tier 0 · Tier 1)
+
+`logis-center` consumes two sibling Qntology repositories as pinned git dependencies in the root `Cargo.toml` (no local path dependency by
+default; commented `[patch."https://github.com/Qntology/…"]` blocks switch to `../premium-discount` / `../louis-vision` for joint development):
+
+| Layer | Repository | Crates used here | Pinned rev (`Cargo.toml`, 2026-12-10) |
+|-------|------------|------------------|----------------------------------------|
+| **Tier 0** — shared math / statistics / NLP primitives | [`Qntology/premium-discount`](https://github.com/Qntology/premium-discount) | `premium-discount-{identity,manifest,cpu-kernels,eval,sds,quant,nlp,nms,relay,distill,verdict,filter}` (`nlp` with `default-features = false`, `distill` with `candle`) | `c5564f4d38643d9f7709e72b88f1025f8bf63756` |
+| **Tier 1** — unified vision · domain · agent core (no network / no DB) | [`Qntology/louis-vision`](https://github.com/Qntology/louis-vision) | `lv-{kernels,sds,core,doc,domain,agent,screen,spatial,planar,router}` (`lv-doc` and `lv-planar` with `default-features = false`) | `28796d228d8ee4a64c8137fbc0465b16170bcbd0` |
+| Fork | [`Qntology/candle-rocm-vulkan`](https://github.com/Qntology/candle-rocm-vulkan) | `candle-rocm` + `[patch.crates-io]` for `candle-core` · `candle-nn` · `candle-flash-attn` | `b1aca5d13a68698f9861d80acae38c16b140eefd` |
+
+- All Tier 0 crates share **one** rev, all Tier 1 crates share **one** rev; `crates/logis-sds` and `tools/cpu-embed-bench` repeat the same PD rev in
+  their own manifests. `.github/scripts/verify-pins.py` fails when `Cargo.toml` or the CI workflows disagree with the expected candle / PD / LV revisions, or when
+  duplicated local kernel / quant crate directories reappear (`python .github/scripts/verify-pins.py`).
+- Direction of dependency is one-way: `logis-center` → Tier 1 → Tier 0 (this repository only pulls them in as git dependencies). Domain schemas,
+  the app and the workers live here; `logis-vision-doc::facade` is the thin bridge onto Tier 1. Purity rules for Tier 0 / Tier 1 are enforced in
+  those repositories (see Rule 2 in `CLAUDE.md`).
+- Project-wide guardrails (serial builds, tier purity, holdout sealing, …) are defined in the workspace-level `CLAUDE.md` / `AGENTS.md`; see
+  [Build & Run](#build--run) for the serial-execution flags.
+- Rev history in this window (from commit messages): PD `7810fdc` / LV `a2dd50a` (11-29) → PD `1e177dc4` / LV `84b52648` (12-07) → v2 sync (12-09) →
+  PD `c5564f4d` / LV `28796d22` (12-10).
+
+---
+
 ## AI Model Architecture
 
 ### Model Roles
@@ -206,8 +283,8 @@ cron-logis-center/
 | **Qwen3 0.6B** | ~600MB (Q8) | List/detail field extraction, page classification, behavior structuring | Every task |
 | **Qwen3.5 2B** | ~2.0GB (Q8 + mmap embed) | Precision extraction, transliteration fallback, document classification tie-breaks | As needed |
 | **Qwen3.5-4B (Single)** | ~2.3GB (Q4_K_M + mmap embed + active head) | Multilingual transliteration, synthesis, verification, and field extraction (12 Core + Extended languages) | On demand (routed) |
-| **granite-embedding-97m-r2** | ~75MB GPU (mmap table) | 384-dimensional multilingual dense + sparse MLM embeddings | Indexing/Search |
-| **SigLIP2** | ~1.0GB (mmap text table) | Vision patch × text anchor cosine (Heatmap) | Trade documents |
+| **embeddinggemma-2** (`google/embeddinggemma-2`) | via `lv-core` `GemmaEmbedder` | 768-dimensional (MRL 256d) unified text + vision embeddings | Indexing/Search, trade documents |
+| **Document-vision head** (`gemma_dense_patch_head`) | — | Dense patch scan × text anchor cosine (Heatmap), crop planning, value grounding (`crates/logis-vision-doc`) | Trade documents |
 | **Stanza** | 0.3–0.8GB/lang (CPU, ONNX Runtime) | Tokenization, MWT, POS, Lemma, Dependency syntax (12 languages) | Search query analysis (commerce · trade) |
 
 ### Inference Pipeline Flow
@@ -489,7 +566,7 @@ model.load_kv_cache(path, device, expected_len, refill_len, kv_name).await?;
 
 ### Prerequisites
 
-* **Rust** ≥ 1.75 (nightly)
+* **Rust** ≥ 1.75 (nightly); CI (`cross-verify.yml`) pins one toolchain version (`RUST_VERSION`, currently `1.99.0`)
 * **Node.js** ≥ 18 (Frontend build)
 * **Tauri CLI** v2
 * GPU backend (choose one, selected by Cargo feature):
@@ -500,6 +577,26 @@ model.load_kv_cache(path, device, expected_len, refill_len, kv_name).await?;
 | `rocm` | AMD ROCm / HIP | ROCm SDK (via `candle-rocm-vulkan` fork) |
 | `vulkan` | Vulkan | Vulkan SDK |
 | `metal` | Apple Metal | macOS |
+
+### Serial Execution (OOM-safe, workspace Rule 1)
+
+Always check that **≥ 10 GB** of disk is free, then build and test one job at a time without debug info:
+
+```bash
+# bash
+export CARGO_BUILD_JOBS=1 CARGO_PROFILE_DEV_DEBUG=0
+cargo build -j 1 ...
+cargo test  -j 1 ... -- --test-threads=1
+```
+
+```powershell
+# PowerShell
+$env:CARGO_BUILD_JOBS = "1"; $env:CARGO_PROFILE_DEV_DEBUG = "0"
+cargo test -j 1 -p logis-center -p logis-app --test it -- --test-threads=1
+```
+
+The `scripts/*.bat` wrappers forward extra arguments (`%*`), so `.\scripts\test_cargo.bat -j 1 -- --test-threads=1` works as well.
+The root `Cargo.toml` already sets `[profile.dev] debug = 0`.
 
 ### Build
 
@@ -533,7 +630,14 @@ cargo build --release --no-default-features --features rocm     # or vulkan / me
 
 # Frontend
 cd web/desktop && npm test
+
+# Pin check + regression gate (pins, reflection self-test, eval-clean audit, then lib tests of
+# logis-schema / -bias / -pug / -search / -vision-doc / -llm with --no-default-features --offline)
+python .github/scripts/verify-pins.py
+python scripts/run_regression_gate.py            # --skip-cargo to run only the Python checks
 ```
+
+Type-check only (`cargo check`): `.\scripts\check_cargo.bat` (`check_cargo_rocm.bat` / `check_cargo_vulkan.bat`).
 
 ### Model Download
 
@@ -554,6 +658,9 @@ Debug builds (`tauri dev`, `cargo test`) embed `crates/logis-bias/src/bias.json`
 `crates/logis-bias/src/full_bias.json` (the same shared sections + every language section). Enable the `full-bias` Cargo feature to embed the full dictionary
 in a debug build. `tests/it/bias_source.rs` checks that the shared sections of the two files stay identical.
 
+`crates/logis-bias/src/lexicon_export.rs` compiles the loaded dictionary (base + overlay) into the NLP-NMS v4 `UnifiedLexiconAutomaton`
+(`BIAS_LEXICON_AUTOMATON`, built lazily from `BIAS_DICT`), together with the Czech positive `ne-` roots.
+
 `Qwen/Qwen3.5-4B` is fetched automatically in the background on demand, then converted once to `runtime-q4km/model-q4km.gguf` (`READY.json`). Tasks stay non-blocking on Qwen3.5 2B while downloading (`LOGIS_LANG4B_WAIT_SECS=0`) and upgrade cached transliterations once 4B is ready. Set `LOGIS_KEEP_SAFETENSORS=0` to reclaim the original BF16 shards after verified conversion.
 
 ---
@@ -569,8 +676,9 @@ Apache License 2.0
 | [Qwen/Qwen3.5-2B](https://huggingface.co/Qwen/Qwen3.5-2B) | Multimodal | Apache-2.0 |
 | [Qwen/Qwen3-0.6B](https://huggingface.co/Qwen/Qwen3-0.6B) | Language Model | Apache-2.0 |
 | [Qwen/Qwen3.5-4B](https://huggingface.co/Qwen/Qwen3.5-4B) | Language Engine (4B) | Apache-2.0 |
-| [ibm-granite/granite-embedding-97m-multilingual-r2](https://huggingface.co/ibm-granite/granite-embedding-97m-multilingual-r2) | Embedding + Sparse MLM | Apache-2.0 |
-| [google/siglip2-so400m-patch16-naflex](https://huggingface.co/google/siglip2-so400m-patch16-naflex) | Vision Encoder | Apache-2.0 |
+| [google/embeddinggemma-2](https://huggingface.co/google/embeddinggemma-2) | Unified text + vision embedding (current) | See the model card |
+| [ibm-granite/granite-embedding-97m-multilingual-r2](https://huggingface.co/ibm-granite/granite-embedding-97m-multilingual-r2) | Previous embedding model (replaced by embeddinggemma-2 in #106; granite generation loops remain in `logis-llm`) | Apache-2.0 |
+| [google/siglip2-so400m-patch16-naflex](https://huggingface.co/google/siglip2-so400m-patch16-naflex) | Previous vision encoder (replaced by the embeddinggemma-2 document-vision scan in #106) | Apache-2.0 |
 | [stanfordnlp](https://huggingface.co/stanfordnlp) | NLP Model | Apache-2.0 |
 | [jhqxxx/aha](https://github.com/jhqxxx/aha) | Qwen Inference Engine | Apache-2.0 |
 | [ericlbuehler/mistral.rs](https://github.com/ericlbuehler/mistral.rs) | Granite Inference Engine | MIT |
