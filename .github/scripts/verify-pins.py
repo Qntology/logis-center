@@ -10,7 +10,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 EXPECTED_CANDLE_REV = "b1aca5d13a68698f9861d80acae38c16b140eefd"
 EXPECTED_PD_REV = "39fa4f31d5be69d1a4aac3fa2e8a7b88b1c78d93"
-EXPECTED_LV_REV = "28796d228d8ee4a64c8137fbc0465b16170bcbd0"
+EXPECTED_LV_REV = "8f4cf10ff11f7546b24ef541bd49cd26b1b952f7"
 
 
 def extract_revs(cargo_toml: str, needle: str) -> set[str]:
