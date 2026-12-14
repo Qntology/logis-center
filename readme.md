@@ -257,7 +257,7 @@ default; commented `[patch."https://github.com/Qntology/…"]` blocks switch to 
 
 | Layer | Repository | Crates used here | Pinned rev (`Cargo.toml`, 2026-12-10) |
 |-------|------------|------------------|----------------------------------------|
-| **Tier 0** — shared math / statistics / NLP primitives | [`Qntology/premium-discount`](https://github.com/Qntology/premium-discount) | `premium-discount-{identity,manifest,cpu-kernels,eval,sds,quant,nlp,nms,relay,distill,verdict,filter}` (`nlp` with `default-features = false`, `distill` with `candle`) | `c5564f4d38643d9f7709e72b88f1025f8bf63756` |
+| **Tier 0** — shared math / statistics / NLP primitives | [`Qntology/premium-discount`](https://github.com/Qntology/premium-discount) | `premium-discount-{identity,manifest,cpu-kernels,eval,sds,quant,nlp,nms,relay,distill,verdict,filter}` (`nlp` with `default-features = false`, `distill` with `candle`) | `39fa4f31d5be69d1a4aac3fa2e8a7b88b1c78d93` |
 | **Tier 1** — unified vision · domain · agent core (no network / no DB) | [`Qntology/louis-vision`](https://github.com/Qntology/louis-vision) | `lv-{kernels,sds,core,doc,domain,agent,screen,spatial,planar,router}` (`lv-doc` and `lv-planar` with `default-features = false`) | `28796d228d8ee4a64c8137fbc0465b16170bcbd0` |
 | Fork | [`Qntology/candle-rocm-vulkan`](https://github.com/Qntology/candle-rocm-vulkan) | `candle-rocm` + `[patch.crates-io]` for `candle-core` · `candle-nn` · `candle-flash-attn` | `b1aca5d13a68698f9861d80acae38c16b140eefd` |
 
