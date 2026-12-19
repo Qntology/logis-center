@@ -6230,6 +6230,7 @@ dependencies = [
  "dirs 6.0.0",
  "encoding_rs",
  "futures",
+ "hmac 0.12.1",
  "image",
  "io-uring",
  "lancedb",
@@ -6259,6 +6260,7 @@ dependencies = [
  "premium-discount-nms",
  "premium-discount-quant",
  "premium-discount-relay",
+ "premium-discount-schema",
  "premium-discount-verdict",
  "rand 0.8.8",
  "rand_chacha 0.3.1",
@@ -6270,6 +6272,7 @@ dependencies = [
  "scraper",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "sysinfo",
  "tokenizers",
  "tokio",
@@ -6277,6 +6280,7 @@ dependencies = [
  "uuid",
  "whatlang",
  "windows-sys 0.52.0",
+ "zeroize",
 ]
 
 [[package]]
@@ -6394,7 +6398,7 @@ dependencies = [
  "logis-sds",
  "once_cell",
  "premium-discount-filter",
- "premium-discount-identity",
+ "premium-discount-identity 0.1.0 (git+https://github.com/Qntology/premium-discount?rev=39fa4f31d5be69d1a4aac3fa2e8a7b88b1c78d93)",
  "premium-discount-nms",
  "premium-discount-quant",
  "premium-discount-sds",
@@ -6414,7 +6418,7 @@ dependencies = [
  "chrono",
  "dirs 6.0.0",
  "once_cell",
- "premium-discount-identity",
+ "premium-discount-identity 0.1.0 (git+https://github.com/Qntology/premium-discount?rev=39fa4f31d5be69d1a4aac3fa2e8a7b88b1c78d93)",
  "regex",
  "serde",
  "serde_json",
@@ -6612,7 +6616,7 @@ dependencies = [
  "once_cell",
  "pdf-extract",
  "premium-discount-eval",
- "premium-discount-identity",
+ "premium-discount-identity 0.1.0 (git+https://github.com/Qntology/premium-discount?rev=39fa4f31d5be69d1a4aac3fa2e8a7b88b1c78d93)",
  "premium-discount-nms",
  "premium-discount-quant",
  "premium-discount-sds",
@@ -8317,6 +8321,19 @@ source = "git+https://github.com/Qntology/premium-discount?rev=39fa4f31d5be69d1a
 [[package]]
 name = "premium-discount-identity"
 version = "0.1.0"
+dependencies = [
+ "getrandom 0.3.4",
+ "hmac 0.12.1",
+ "k256",
+ "pbkdf2 0.12.2",
+ "sha2 0.10.9",
+ "tiny-keccak",
+ "zeroize",
+]
+
+[[package]]
+name = "premium-discount-identity"
+version = "0.1.0"
 source = "git+https://github.com/Qntology/premium-discount?rev=39fa4f31d5be69d1a4aac3fa2e8a7b88b1c78d93#39fa4f31d5be69d1a4aac3fa2e8a7b88b1c78d93"
 dependencies = [
  "getrandom 0.3.4",
@@ -8393,6 +8410,17 @@ dependencies = [
  "premium-discount-nms",
  "premium-discount-sds",
  "serde",
+]
+
+[[package]]
+name = "premium-discount-schema"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "premium-discount-identity 0.1.0",
+ "serde",
+ "sha2 0.10.9",
+ "unicode-normalization",
 ]
 
 [[package]]
