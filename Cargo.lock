@@ -6324,6 +6324,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "logis-center-bench-adapter"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "logis-search",
+ "lv-core",
+ "serde_json",
+]
+
+[[package]]
 name = "logis-llm"
 version = "0.1.0"
 dependencies = [

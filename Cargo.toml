@@ -21,6 +21,7 @@ members = [
     "crates/logis-vision-doc",
     "apps/core",
     "apps/desktop",
+    "apps/bench-adapter",
 ]
 # 자기 [workspace] 를 가진 vendored crate 는 그 작업 공간에 남긴다 (path 의존성으로만 링크).
 # 모바일 셸과 CPU 벤치는 앱과 따로 빌드한다 (모바일은 [workspace] 가 없어 여기 빼지 않으면 그 폴더의 cargo 가 실패한다).
