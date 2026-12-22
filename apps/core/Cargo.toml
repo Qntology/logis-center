@@ -56,7 +56,7 @@ once_cell = "1.18"
 premium-discount-distill.workspace = true
 premium-discount-nms.workspace = true
 premium-discount-relay.workspace = true
-premium-discount-schema = { path = "../../../premium-discount/crates/premium-discount-schema" }
+premium-discount-schema.workspace = true
 premium-discount-verdict.workspace = true
 # Stanza 실행기 (src/stanza.rs 는 이 crate 의 stanza 를 감싸는 층). ONNX Runtime 은 실행할 때 불러옴(runtime-load).
 premium-discount-nlp = { workspace = true, features = ["stanza"] }

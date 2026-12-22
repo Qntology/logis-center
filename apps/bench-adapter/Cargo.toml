@@ -14,4 +14,8 @@ path = "src/main.rs"
 anyhow = "1"
 serde_json = "1"
 logis-search = { path = "../../crates/logis-search" }
+logis-pug = { workspace = true }
+logis-schema = { workspace = true }
+premium-discount-distill = { workspace = true }
+premium-discount-nms = { workspace = true }
 lv-core = { workspace = true }

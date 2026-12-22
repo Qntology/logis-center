@@ -60,31 +60,32 @@ logis-app = { path = "apps/core" }
 
 # premium-discount 공용 라이브러리 (Tier 0 PD_LIB_PIN_REV 고정).
 # 로컬 ../premium-discount 로 같이 고칠 때는 아래 [patch."https://github.com/Qntology/premium-discount"] 의 주석을 푼다.
-premium-discount-identity = { git = "https://github.com/Qntology/premium-discount", rev = "39fa4f31d5be69d1a4aac3fa2e8a7b88b1c78d93" }
-premium-discount-manifest = { git = "https://github.com/Qntology/premium-discount", rev = "39fa4f31d5be69d1a4aac3fa2e8a7b88b1c78d93" }
-premium-discount-cpu-kernels = { git = "https://github.com/Qntology/premium-discount", rev = "39fa4f31d5be69d1a4aac3fa2e8a7b88b1c78d93" }
-premium-discount-eval = { git = "https://github.com/Qntology/premium-discount", rev = "39fa4f31d5be69d1a4aac3fa2e8a7b88b1c78d93" }
-premium-discount-sds = { git = "https://github.com/Qntology/premium-discount", rev = "39fa4f31d5be69d1a4aac3fa2e8a7b88b1c78d93" }
-premium-discount-quant = { git = "https://github.com/Qntology/premium-discount", rev = "39fa4f31d5be69d1a4aac3fa2e8a7b88b1c78d93" }
+premium-discount-identity = { git = "https://github.com/Qntology/premium-discount", rev = "71250282c853d83be5e2652fe231bb2fbbe95c46" }
+premium-discount-manifest = { git = "https://github.com/Qntology/premium-discount", rev = "71250282c853d83be5e2652fe231bb2fbbe95c46" }
+premium-discount-schema = { git = "https://github.com/Qntology/premium-discount", rev = "71250282c853d83be5e2652fe231bb2fbbe95c46" }
+premium-discount-cpu-kernels = { git = "https://github.com/Qntology/premium-discount", rev = "71250282c853d83be5e2652fe231bb2fbbe95c46" }
+premium-discount-eval = { git = "https://github.com/Qntology/premium-discount", rev = "71250282c853d83be5e2652fe231bb2fbbe95c46" }
+premium-discount-sds = { git = "https://github.com/Qntology/premium-discount", rev = "71250282c853d83be5e2652fe231bb2fbbe95c46" }
+premium-discount-quant = { git = "https://github.com/Qntology/premium-discount", rev = "71250282c853d83be5e2652fe231bb2fbbe95c46" }
 # AI 엔진: Stanza (ONNX Runtime, 실행할 때 불러옴). 임베딩 · 비전 인코더는 lv-core (`google/embeddinggemma-2`) 로 통합되었습니다.
-premium-discount-nlp = { git = "https://github.com/Qntology/premium-discount", rev = "39fa4f31d5be69d1a4aac3fa2e8a7b88b1c78d93", default-features = false }
-premium-discount-nms = { git = "https://github.com/Qntology/premium-discount", rev = "39fa4f31d5be69d1a4aac3fa2e8a7b88b1c78d93" }
-premium-discount-relay = { git = "https://github.com/Qntology/premium-discount", rev = "39fa4f31d5be69d1a4aac3fa2e8a7b88b1c78d93" }
-premium-discount-distill = { git = "https://github.com/Qntology/premium-discount", rev = "39fa4f31d5be69d1a4aac3fa2e8a7b88b1c78d93", features = ["candle"] }
-premium-discount-verdict = { git = "https://github.com/Qntology/premium-discount", rev = "39fa4f31d5be69d1a4aac3fa2e8a7b88b1c78d93" }
-premium-discount-filter = { git = "https://github.com/Qntology/premium-discount", rev = "39fa4f31d5be69d1a4aac3fa2e8a7b88b1c78d93" }
+premium-discount-nlp = { git = "https://github.com/Qntology/premium-discount", rev = "71250282c853d83be5e2652fe231bb2fbbe95c46", default-features = false }
+premium-discount-nms = { git = "https://github.com/Qntology/premium-discount", rev = "71250282c853d83be5e2652fe231bb2fbbe95c46" }
+premium-discount-relay = { git = "https://github.com/Qntology/premium-discount", rev = "71250282c853d83be5e2652fe231bb2fbbe95c46" }
+premium-discount-distill = { git = "https://github.com/Qntology/premium-discount", rev = "71250282c853d83be5e2652fe231bb2fbbe95c46", features = ["candle"] }
+premium-discount-verdict = { git = "https://github.com/Qntology/premium-discount", rev = "71250282c853d83be5e2652fe231bb2fbbe95c46" }
+premium-discount-filter = { git = "https://github.com/Qntology/premium-discount", rev = "71250282c853d83be5e2652fe231bb2fbbe95c46" }
 
 # louis-vision Tier 1 통합 비전 · 도메인 · 에이전트 코어 (LV_LIB_PIN_REV 고정, 무통신/무DB/무SAM).
-lv-kernels = { git = "https://github.com/Qntology/louis-vision", rev = "8f4cf10ff11f7546b24ef541bd49cd26b1b952f7" }
-lv-sds = { git = "https://github.com/Qntology/louis-vision", rev = "8f4cf10ff11f7546b24ef541bd49cd26b1b952f7" }
-lv-core = { git = "https://github.com/Qntology/louis-vision", rev = "8f4cf10ff11f7546b24ef541bd49cd26b1b952f7" }
-lv-doc = { git = "https://github.com/Qntology/louis-vision", rev = "8f4cf10ff11f7546b24ef541bd49cd26b1b952f7", default-features = false }
-lv-domain = { git = "https://github.com/Qntology/louis-vision", rev = "8f4cf10ff11f7546b24ef541bd49cd26b1b952f7" }
-lv-agent = { git = "https://github.com/Qntology/louis-vision", rev = "8f4cf10ff11f7546b24ef541bd49cd26b1b952f7" }
-lv-screen = { git = "https://github.com/Qntology/louis-vision", rev = "8f4cf10ff11f7546b24ef541bd49cd26b1b952f7" }
-lv-spatial = { git = "https://github.com/Qntology/louis-vision", rev = "8f4cf10ff11f7546b24ef541bd49cd26b1b952f7" }
-lv-planar = { git = "https://github.com/Qntology/louis-vision", rev = "8f4cf10ff11f7546b24ef541bd49cd26b1b952f7", default-features = false, features = ["domain", "screen"] }
-lv-router = { git = "https://github.com/Qntology/louis-vision", rev = "8f4cf10ff11f7546b24ef541bd49cd26b1b952f7" }
+lv-kernels = { git = "https://github.com/Qntology/louis-vision", rev = "40c43e2fb2b7296435ce818cf4f1d637795241f4" }
+lv-sds = { git = "https://github.com/Qntology/louis-vision", rev = "40c43e2fb2b7296435ce818cf4f1d637795241f4" }
+lv-core = { git = "https://github.com/Qntology/louis-vision", rev = "40c43e2fb2b7296435ce818cf4f1d637795241f4" }
+lv-doc = { git = "https://github.com/Qntology/louis-vision", rev = "40c43e2fb2b7296435ce818cf4f1d637795241f4", default-features = false }
+lv-domain = { git = "https://github.com/Qntology/louis-vision", rev = "40c43e2fb2b7296435ce818cf4f1d637795241f4" }
+lv-agent = { git = "https://github.com/Qntology/louis-vision", rev = "40c43e2fb2b7296435ce818cf4f1d637795241f4" }
+lv-screen = { git = "https://github.com/Qntology/louis-vision", rev = "40c43e2fb2b7296435ce818cf4f1d637795241f4" }
+lv-spatial = { git = "https://github.com/Qntology/louis-vision", rev = "40c43e2fb2b7296435ce818cf4f1d637795241f4" }
+lv-planar = { git = "https://github.com/Qntology/louis-vision", rev = "40c43e2fb2b7296435ce818cf4f1d637795241f4", default-features = false, features = ["domain", "screen"] }
+lv-router = { git = "https://github.com/Qntology/louis-vision", rev = "40c43e2fb2b7296435ce818cf4f1d637795241f4" }
 
 # candle-rocm-vulkan 포크: premium-discount (crates/ · app/) · raon-zena 와 같은 커밋으로 고정한다.
 # 예전에는 branch = "master" 를 따라가고 커밋은 Cargo.lock 이 정했다 (60ec257, ebaf93d 의 조상).
@@ -100,20 +101,23 @@ candle-core = { git = "https://github.com/Qntology/candle-rocm-vulkan", rev = "b
 candle-nn = { git = "https://github.com/Qntology/candle-rocm-vulkan", rev = "b1aca5d13a68698f9861d80acae38c16b140eefd" }
 candle-flash-attn = { git = "https://github.com/Qntology/candle-rocm-vulkan", rev = "b1aca5d13a68698f9861d80acae38c16b140eefd" }
 
-# [patch."https://github.com/Qntology/premium-discount"]
-# premium-discount-identity = { path = "../premium-discount/crates/premium-discount-identity" }
-# premium-discount-manifest = { path = "../premium-discount/crates/premium-discount-manifest" }
-# premium-discount-cpu-kernels = { path = "../premium-discount/crates/premium-discount-cpu-kernels" }
-# premium-discount-eval = { path = "../premium-discount/crates/premium-discount-eval" }
-# premium-discount-sds = { path = "../premium-discount/crates/premium-discount-sds" }
-# premium-discount-quant = { path = "../premium-discount/crates/premium-discount-quant" }
-# premium-discount-nlp = { path = "../premium-discount/crates/premium-discount-nlp" }
-# premium-discount-nms = { path = "../premium-discount/crates/premium-discount-nms" }
-# premium-discount-distill = { path = "../premium-discount/crates/premium-discount-distill" }
-# premium-discount-verdict = { path = "../premium-discount/crates/premium-discount-verdict" }
-# premium-discount-relay = { path = "../premium-discount/crates/premium-discount-relay" }
-# lv-core 가 끌어오는 relay (기술 기호 판별) 도 같은 경로로 바꿔야 두 벌이 되지 않는다
-# premium-discount-relay = { path = "../premium-discount/crates/premium-discount-relay" }
+# Tier 1 git dependency가 자신의 Cargo.toml에 기록한 구 premium rev가
+# workspace의 직접 핀과 별개 버전으로 공존하지 않도록 로컬 sibling path로
+# 명시적 [patch] overlay를 적용한다. 원격 pin은 위 git rev가 계속 소유하며,
+# 이 overlay는 3-레포를 나란히 checkout한 로컬 Loop_D 빌드 전용이다.
+[patch."https://github.com/Qntology/premium-discount"]
+premium-discount-identity = { path = "../premium-discount/crates/premium-discount-identity" }
+premium-discount-manifest = { path = "../premium-discount/crates/premium-discount-manifest" }
+premium-discount-cpu-kernels = { path = "../premium-discount/crates/premium-discount-cpu-kernels" }
+premium-discount-eval = { path = "../premium-discount/crates/premium-discount-eval" }
+premium-discount-sds = { path = "../premium-discount/crates/premium-discount-sds" }
+premium-discount-quant = { path = "../premium-discount/crates/premium-discount-quant" }
+premium-discount-nlp = { path = "../premium-discount/crates/premium-discount-nlp" }
+premium-discount-nms = { path = "../premium-discount/crates/premium-discount-nms" }
+premium-discount-distill = { path = "../premium-discount/crates/premium-discount-distill" }
+premium-discount-verdict = { path = "../premium-discount/crates/premium-discount-verdict" }
+premium-discount-relay = { path = "../premium-discount/crates/premium-discount-relay" }
+premium-discount-schema = { path = "../premium-discount/crates/premium-discount-schema" }
 
 # [patch."https://github.com/Qntology/louis-vision"]
 # lv-kernels = { path = "../louis-vision/crates/lv-kernels" }
