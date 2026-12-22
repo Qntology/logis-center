@@ -37,6 +37,9 @@ pub mod browser_state;
 pub mod query;
 // 🌟 [COMMANDS] 화면 명령의 본문 (예전 셸 lib.rs 의 #[tauri::command] 함수들, 셸은 같은 이름의 껍데기)
 pub mod commands;
+pub mod masking_vault;
+pub mod org_export;
+pub mod radix_namespace;
 
 pub use utils::parsing;
 pub use utils::bias_schema;

@@ -124,8 +124,8 @@ pub struct SaveTask {
     pub block_len: usize, 
 }
 
-pub enum SlotTask { 
-    Bake(BakeTask), 
+pub enum SlotTask {
+    Bake(BakeTask),
     Load(LoadTask),
     IndexUpdate {
         kv_name: String,
@@ -134,59 +134,97 @@ pub enum SlotTask {
         len: usize,
         file_name: String,
     },
+    IndexFlush(tokio::sync::oneshot::Sender<()>),
 }
 
-#[derive(serde::Serialize, serde::Deserialize, Debug, Clone)]
+#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, PartialEq, Eq)]
 pub struct LayerIndex {
     pub layer_idx: usize,
     pub total_tokens: usize,
     pub blocks: Vec<LayerBlockInfo>,
 }
 
-#[derive(serde::Serialize, serde::Deserialize, Debug, Clone)]
+#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, PartialEq, Eq)]
 pub struct LayerBlockInfo {
     pub offset: usize,
     pub len: usize,
     pub file: String,
 }
 
-// [GLOBAL] 인덱스 업데이트 채널
+fn load_layer_index(kv_dir: &Path, kv_name: &str, layer_idx: usize) -> LayerIndex {
+    let index_path = kv_dir.join(kv_name).join(format!("layer{layer_idx}.json"));
+    if index_path.exists() {
+        if let Ok(data) = load_kv_block(&index_path) {
+            if let Ok(index) = serde_json::from_slice::<LayerIndex>(&data) {
+                return index;
+            }
+        }
+    }
+    LayerIndex {
+        layer_idx,
+        total_tokens: 0,
+        blocks: vec![],
+    }
+}
+
+fn persist_index_batch(kv_dir: &Path, batch: Vec<super::index_cohort::PendingIndex>) {
+    for pending in batch {
+        let dir = kv_dir.join(&pending.kv_name);
+        let _ = fs::create_dir_all(&dir);
+        let index_path = dir.join(format!("layer{}.json", pending.layer_idx));
+        if let Ok(json) = serde_json::to_string_pretty(&pending.index) {
+            let _ = save_kv_block(&index_path, json.as_bytes());
+        }
+    }
+}
+
+// [GLOBAL] 인덱스 업데이트 채널. 세션 동안 layer JSON을 RAM에 핀닝하고
+// 16블록 코호트 또는 명시적 배리어로만 디스크에 기록한다.
 pub static INDEX_TX: Lazy<mpsc::Sender<SlotTask>> = Lazy::new(|| {
     let (tx, mut rx) = mpsc::channel(64);
     tokio::spawn(async move {
         let kv_dir = crate::utils::paths::get_kv_dir();
+        let mut cohort = super::index_cohort::LayerIndexCohort::default();
         while let Some(task) = rx.recv().await {
-            if let SlotTask::IndexUpdate { kv_name, layer_idx, offset, len, file_name } = task {
-                let index_path = kv_dir.join(&kv_name).join(format!("layer{}.json", layer_idx));
-                
-                // [DIRECT-IO] Use OS-accelerated read for index metadata
-                let mut index = if index_path.exists() {
-                    if let Ok(data) = load_kv_block(&index_path) {
-                        String::from_utf8(data).ok()
-                            .and_then(|s| serde_json::from_str::<LayerIndex>(&s).ok())
-                            .unwrap_or(LayerIndex { layer_idx, total_tokens: 0, blocks: vec![] })
-                    } else {
-                        LayerIndex { layer_idx, total_tokens: 0, blocks: vec![] }
-                    }
-                } else {
-                    let _ = fs::create_dir_all(index_path.parent().unwrap());
-                    LayerIndex { layer_idx, total_tokens: 0, blocks: vec![] }
-                };
-
-                if !index.blocks.iter().any(|b| b.offset == offset) {
-                    index.blocks.push(LayerBlockInfo { offset, len, file: file_name });
-                    index.blocks.sort_by_key(|b| b.offset);
-                    index.total_tokens = index.blocks.iter().map(|b| b.len).sum();
-                    if let Ok(json) = serde_json::to_string_pretty(&index) {
-                        // [DIRECT-IO] Use OS-accelerated write for index metadata
-                        let _ = save_kv_block(&index_path, json.as_bytes());
+            match task {
+                SlotTask::IndexUpdate {
+                    kv_name,
+                    layer_idx,
+                    offset,
+                    len,
+                    file_name,
+                } => {
+                    if let Some(batch) = cohort.apply(
+                        kv_name.clone(),
+                        layer_idx,
+                        offset,
+                        len,
+                        file_name,
+                        || load_layer_index(&kv_dir, &kv_name, layer_idx),
+                    ) {
+                        persist_index_batch(&kv_dir, batch);
                     }
                 }
+                SlotTask::IndexFlush(ack) => {
+                    persist_index_batch(&kv_dir, cohort.flush());
+                    let _ = ack.send(());
+                }
+                _ => {}
             }
         }
+        persist_index_batch(&kv_dir, cohort.flush());
     });
     tx
 });
+
+/// Forces all pinned layer-index metadata to disk. `drain_global_io` calls this
+/// before returning, so snapshots never observe a stale index.
+pub async fn flush_index_updates() {
+    let (ack_tx, ack_rx) = tokio::sync::oneshot::channel();
+    if INDEX_TX.send(SlotTask::IndexFlush(ack_tx)).await.is_ok() {
+        let _ = ack_rx.await;
+    }
+}
 
 pub struct LoadTask { pub slot_id: usize, pub path: PathBuf, pub layer_idx: usize, pub kv_name: Option<String>, pub shared_block: KVBlock, pub registry: KVRegistry, pub is_cpu: bool }
 
@@ -212,6 +250,7 @@ pub async fn drain_global_io() {
     while GLOBAL_IO_COUNTER.load(Ordering::SeqCst) > 0 {
         tokio::time::sleep(std::time::Duration::from_millis(2)).await;
     }
+    flush_index_updates().await;
 }
 
 pub fn init_bake_worker() {
@@ -509,6 +548,9 @@ fn spawn_slot_worker(mut rx: mpsc::Receiver<SlotTask>) {
                     });
                 },
                 SlotTask::IndexUpdate { .. } => {}
+                SlotTask::IndexFlush(ack) => {
+                    let _ = ack.send(());
+                }
             }
         }
     });
