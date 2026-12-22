@@ -32,7 +32,8 @@ fn capabilities() -> Value {
         "commands": [
             {"cmd": "bench_capabilities", "status": "implemented"},
             {"cmd": "bench_perforate_text", "status": "implemented"},
-            {"cmd": "bench_search_scope", "status": "implemented_probe"}
+            {"cmd": "bench_search_scope", "status": "implemented_probe"},
+            {"cmd": "cmd_shutdown", "status": "implemented"}
         ],
         "notes": [
             "bench_search_scope uses logis-search BM25 over supplied documents or a built-in scope corpus; it is not the LanceDB app index",
@@ -116,6 +117,7 @@ fn dispatch(cmd: &str, args: &Value) -> Result<Value, (String, String)> {
         "bench_capabilities" => Ok(capabilities()),
         "bench_perforate_text" => perforate(args),
         "bench_search_scope" => search_scope(args),
+        "cmd_shutdown" => Ok(json!({"status": "shutdown"})),
         other => Err((
             "unknown_command".to_string(),
             format!("unknown command: {other}"),
@@ -155,6 +157,9 @@ fn main() {
         };
         println!("{response}");
         let _ = stdout.flush();
+        if cmd == "cmd_shutdown" {
+            break;
+        }
     }
 }
 
