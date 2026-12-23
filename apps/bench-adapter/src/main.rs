@@ -228,6 +228,7 @@ fn parse_pug_mode(raw: Option<&str>) -> Result<PugMode, (String, String)> {
         "thead" | "thead_mode" => Ok(PugMode::TheadMode),
         "list" | "list_mode" => Ok(PugMode::ListMode),
         "no_attributes" | "no_attributes_mode" => Ok(PugMode::NoAttributesMode),
+        "action" | "action_mode" => Ok(PugMode::ActionMode),
         other => Err((
             "invalid_input".to_string(),
             format!("unknown pug mode: {other}"),
@@ -718,6 +719,22 @@ mod tests {
         assert_eq!(result["contains_value_attribute"], true);
         assert_eq!(result["parser"], "scraper_html5");
         assert_eq!(result["structure_guard"], "has_data_bearing_descendant");
+    }
+
+    #[test]
+    fn action_mode_keeps_everything_a_user_can_act_on() {
+        let html = r##"<div><a href="/x">Tennis</a> <a href="/y">Golf</a></div>
+            <button aria-label="Close"></button><select><option>Red</option><option selected>Blue</option></select>
+            <div style="position: absolute"><a href="/menu">Menu item</a></div><p>Plain <b>words</b> stay together</p>"##;
+        let pug = |mode: &str| pug_extract(&json!({ "html": html, "mode": mode })).unwrap()["pug"].as_str().unwrap().to_string();
+        let action = pug("action");
+        for line in ["a | Tennis", "a | Golf", "button[aria-label=\"Close\"]", "option | Red", "a | Menu item", "Plain words stay together"] {
+            assert!(action.contains(line), "{line} is missing in\n{action}");
+        }
+        assert!(!action.contains("href"), "{action}");
+        // 기존 방식은 그대로다: 고르지 않은 선택지와 떠 있는 메뉴를 뺀다
+        let full = pug("full_content");
+        assert!(!full.contains("Red") && !full.contains("Menu item"), "{full}");
     }
 
     #[test]
