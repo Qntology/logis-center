@@ -559,12 +559,22 @@ fn pug_extract(args: &Value) -> Result<Value, (String, String)> {
     }))
 }
 
+fn main_text(args: &Value) -> Result<Value, (String, String)> {
+    let html = arg_str(args, "html")
+        .ok_or_else(|| ("invalid_input".to_string(), "html is required".to_string()))?;
+    let text = logis_pug::utils::main_content::main_text(&html);
+    let text = logis_pug::sanitize_pug_ingress_text(&text)
+        .map_err(|message| ("blocked_input".to_string(), message))?;
+    Ok(json!({ "text": text, "html_chars": html.chars().count() }))
+}
+
 fn dispatch(cmd: &str, args: &Value) -> Result<Value, (String, String)> {
     match cmd {
         "bench_capabilities" => Ok(capabilities()),
         "bench_perforate_text" => perforate(args),
         "bench_search_scope" => search_scope(args),
         "bench_pug_extract" => pug_extract(args),
+        "bench_main_text" => main_text(args),
         "cmd_shutdown" | "bench_shutdown" => {
             let released = shutdown_resident();
             Ok(json!({"status": "shutdown", "released_resident_state": released}))
