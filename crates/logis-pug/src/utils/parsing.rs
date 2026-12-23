@@ -36,6 +36,29 @@ pub enum PugMode {
     TheadMode,
     ListMode, 
     NoAttributesMode, 
+    /// 화면을 조작하는 에이전트용: 누르거나 채울 수 있는 것은 글로 합치지 않고 한 줄씩 남긴다. 고르지 않은
+    /// 선택지, 이름표만 있는 아이콘 단추, 떠 있는 메뉴와 팝업도 남긴다. 주소 · id · class 는 뺀다
+    ActionMode,
+}
+
+/// 사용자가 누르거나 채울 수 있는 요소인가 (태그 또는 role)
+fn is_actionable(element: &scraper::node::Element) -> bool {
+    let tag = element.name().to_ascii_lowercase();
+    if ["a", "button", "select", "option", "input", "textarea", "summary"].contains(&tag.as_str()) {
+        return true;
+    }
+    element.attr("role").is_some_and(|role| {
+        ["button", "link", "tab", "menuitem", "option", "checkbox", "radio", "switch", "combobox", "searchbox", "textbox", "listbox"]
+            .iter()
+            .any(|r| role.to_ascii_lowercase().contains(r))
+    })
+}
+
+/// 글자 대신 요소의 이름을 말해 주는 속성
+const LABEL_ATTRIBUTES: [&str; 5] = ["aria-label", "aria_label", "title", "label", "alt"];
+
+fn is_labelled(element: &scraper::node::Element) -> bool {
+    element.attrs().any(|(k, v)| LABEL_ATTRIBUTES.contains(&k.to_ascii_lowercase().as_str()) && !v.trim().is_empty())
 }
 
 pub fn sanitize_llm_input(text: &str) -> String {
@@ -318,7 +341,7 @@ pub fn generate_pug_lines(node: NodeRef<scraper::Node>, indent_level: usize, out
         Node::Element(element) => {
             let tag_name = element.name().to_lowercase();
 
-            if let Some(style) = element.attr("style") {
+            if let Some(style) = element.attr("style").filter(|_| *mode != PugMode::ActionMode) {
                 let style_lower = style.to_lowercase();
                 if style_lower.contains("position") && 
                    (style_lower.contains("absolute") || style_lower.contains("fixed")) 
@@ -374,7 +397,7 @@ pub fn generate_pug_lines(node: NodeRef<scraper::Node>, indent_level: usize, out
             }
 
             
-            if tag_name == "option" && !element.attrs().any(|(k, _)| k.to_lowercase() == "selected") {
+            if *mode != PugMode::ActionMode && tag_name == "option" && !element.attrs().any(|(k, _)| k.to_lowercase() == "selected") {
                 return;
             }
 
@@ -398,7 +421,9 @@ pub fn generate_pug_lines(node: NodeRef<scraper::Node>, indent_level: usize, out
             
             let is_useless = useless_wrappers.contains(&tag_name.as_str());
             
-            let has_meaningful_attrs = if *mode == PugMode::NoAttributesMode {
+            let has_meaningful_attrs = if *mode == PugMode::ActionMode {
+                is_actionable(element) || is_labelled(element)
+            } else if *mode == PugMode::NoAttributesMode {
                 
                 element.attrs().any(|(k, _)| ["colspan", "rowspan", "scope"].contains(&k.to_lowercase().as_str()))
             } else {
@@ -421,6 +446,7 @@ pub fn generate_pug_lines(node: NodeRef<scraper::Node>, indent_level: usize, out
                             Node::Element(de) => {
                                 let d_tag = de.name().to_lowercase();
                                 void_tags.contains(&d_tag.as_str()) || preserve_empty.contains(&d_tag.as_str())
+                                    || (*mode == PugMode::ActionMode && is_actionable(de) && is_labelled(de))
                             },
                             _ => false
                         })
@@ -434,7 +460,8 @@ pub fn generate_pug_lines(node: NodeRef<scraper::Node>, indent_level: usize, out
             let preserve_empty_tags = ["td", "th", "textarea", "select", "button"]; // 폼이나 표의 구조적 형태 유지를 위해 빈 셀/입력창은 예외적으로 보존
             
             
-            if valid_children.is_empty() && !void_tags.contains(&tag_name.as_str()) && !preserve_empty_tags.contains(&tag_name.as_str()) {
+            let named_control = *mode == PugMode::ActionMode && is_actionable(element) && is_labelled(element);
+            if valid_children.is_empty() && !named_control && !void_tags.contains(&tag_name.as_str()) && !preserve_empty_tags.contains(&tag_name.as_str()) {
                 return;
             }
 
@@ -450,14 +477,14 @@ pub fn generate_pug_lines(node: NodeRef<scraper::Node>, indent_level: usize, out
             let mut other_attributes = Vec::new();
 
             // ID 속성 처리 (DetailMode, TheadMode, ListMode, NoAttributesMode 가 아닐 때만 유지)
-            if *mode != PugMode::DetailMode && *mode != PugMode::TheadMode && *mode != PugMode::ListMode && *mode != PugMode::NoAttributesMode {
+            if *mode != PugMode::DetailMode && *mode != PugMode::TheadMode && *mode != PugMode::ListMode && *mode != PugMode::NoAttributesMode && *mode != PugMode::ActionMode {
                 if let Some(id) = element.id() {
                     other_attributes.push(format!("id=\"{}\"", id));
                 }
             }
 
             // Class 속성 처리 (DetailMode, TheadMode, ListMode, NoAttributesMode 가 아닐 때만 유지)
-            if *mode != PugMode::DetailMode && *mode != PugMode::TheadMode && *mode != PugMode::ListMode && *mode != PugMode::NoAttributesMode {
+            if *mode != PugMode::DetailMode && *mode != PugMode::TheadMode && *mode != PugMode::ListMode && *mode != PugMode::NoAttributesMode && *mode != PugMode::ActionMode {
                 if let Some(classes) = element.attr("class") {
                     if !classes.is_empty() {
                         other_attributes.push(format!("class=\"{}\"", classes));
@@ -511,13 +538,16 @@ pub fn generate_pug_lines(node: NodeRef<scraper::Node>, indent_level: usize, out
                 let name_lower = name.to_lowercase();
                 let name_str = name_lower.as_str();
 
-                if name_str == "id" || name_str == "class" || name_str == "alt" { continue; }
+                if name_str == "id" || name_str == "class" || (name_str == "alt" && *mode != PugMode::ActionMode) { continue; }
 
                 
                 let should_include = ["colspan", "rowspan", "scope"].contains(&name_str) || if *mode == PugMode::TheadMode {
                     thead_include.contains(&name_str)
                 } else if *mode == PugMode::NoAttributesMode {
                     false
+                } else if *mode == PugMode::ActionMode {
+                    LABEL_ATTRIBUTES.contains(&name_str)
+                        || ["role", "type", "value", "placeholder", "checked", "selected", "disabled", "readonly"].contains(&name_str)
                 } else {
                     name_str.starts_with("data-") || always_include.contains(&name_str)
                 };
@@ -555,7 +585,7 @@ pub fn generate_pug_lines(node: NodeRef<scraper::Node>, indent_level: usize, out
                 attributes_string.push_str(&format!("[{}]", other_attributes.join(" ")));
             }
 
-            let should_output_text = *mode == PugMode::FullContent || *mode == PugMode::DetailMode || *mode == PugMode::TheadMode || *mode == PugMode::ListMode || *mode == PugMode::NoAttributesMode;
+            let should_output_text = *mode == PugMode::FullContent || *mode == PugMode::DetailMode || *mode == PugMode::TheadMode || *mode == PugMode::ListMode || *mode == PugMode::NoAttributesMode || *mode == PugMode::ActionMode;
             
             let mut is_inline_text = false;
             let mut inline_content = String::new();
@@ -582,12 +612,20 @@ pub fn generate_pug_lines(node: NodeRef<scraper::Node>, indent_level: usize, out
                         inline_content = clean.split_whitespace().collect::<Vec<_>>().join(" ");
                         is_inline_text = true;
                     }
-                } else if !has_data_bearing_descendant(node) {
+                } else if !has_data_bearing_descendant(node)
+                    // 누를 수 있는 것이 안에 있으면 합치지 않는다. 합치면 어디까지가 링크인지 알 수 없다
+                    && !(*mode == PugMode::ActionMode && node.descendants().skip(1).any(|d| matches!(d.value(), Node::Element(e) if is_actionable(e))))
+                {
                     if let Some(el_ref) = scraper::ElementRef::wrap(node) {
                         // 🌟 [요구사항 완벽 반영] 하드코딩된 태그 리스트 검사를 완전히 삭제했습니다!
                         // 어떤 태그이든 상관없이 AST 규칙(del/s 제외, sup/sub 보존)을 지켜 하위 텍스트를 병합합니다.
                         let mut text_buf = String::new();
-                        collect_inline_ast_text(node, &mut text_buf);
+                        if *mode == PugMode::ActionMode && tag_name == "option" {
+                            // 고르지 않은 선택지는 아래 함수가 건너뛰므로 안쪽 글을 바로 모은다
+                            node.children().for_each(|child| collect_inline_ast_text(child, &mut text_buf));
+                        } else {
+                            collect_inline_ast_text(node, &mut text_buf);
+                        }
                         let clean = text_buf.trim();
                         
                         // 텍스트가 존재하고, 줄바꿈이 없으며, 너무 길지 않은(150자 이내) 경우에만 인라인 압축을 허용합니다.
@@ -661,7 +699,7 @@ pub fn generate_pug_lines(node: NodeRef<scraper::Node>, indent_level: usize, out
             if tag_name == "tbody" { if let Some(c) = ctx.as_mut() { c.is_in_tbody = false; } }
         }
         Node::Text(text) => {
-            if *mode == PugMode::FullContent || *mode == PugMode::DetailMode || *mode == PugMode::TheadMode || *mode == PugMode::ListMode || *mode == PugMode::NoAttributesMode {
+            if *mode == PugMode::FullContent || *mode == PugMode::DetailMode || *mode == PugMode::TheadMode || *mode == PugMode::ListMode || *mode == PugMode::NoAttributesMode || *mode == PugMode::ActionMode {
                 let text_content = text.trim();
                 if !text_content.is_empty() {
                     
