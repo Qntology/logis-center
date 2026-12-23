@@ -31,9 +31,14 @@ swap_clean "$root" candle-rocm candle-backend
 swap_clean "$root" candle-core candle-core
 swap_clean "$root" candle-nn candle-nn
 swap_clean "$root" candle-flash-attn candle-flash-attn
+# louis-vision (lv-core) takes candle-rocm from git as well. Two copies of the fork cannot be linked
+# together (hip-sys), so its git source is sent to the same checkout.
+if ! grep -q '^\[patch\."https://github.com/Qntology/candle-rocm-vulkan"\]' "$root"; then
+  printf '\n[patch."https://github.com/Qntology/candle-rocm-vulkan"]\ncandle-rocm = { path = "../candle-rocm-vulkan/candle-backend" }\n' >> "$root"
+fi
 n=$(grep -cE '^candle-(rocm|core|nn|flash-attn) = \{ path = "(\.\./)+candle-rocm-vulkan/' "$root")
-[ "$n" -eq 4 ] || { echo "expected 4 path lines, found $n"; grep -n candle-rocm-vulkan "$root"; exit 1; }
+[ "$n" -eq 5 ] || { echo "expected 5 path lines, found $n"; grep -n candle-rocm-vulkan "$root"; exit 1; }
 if grep -rlE '^candle-rocm = \{ git = ' --include=Cargo.toml "$ws/apps" "$ws/crates" 2>/dev/null; then
   echo "a member manifest above still pins candle-rocm by git (the pin belongs in the workspace root)"; exit 1
 fi
-echo "Cargo.toml: 4 fork lines -> path candle-rocm-vulkan (workspace root: candle-rocm + 3 patches)"
+echo "Cargo.toml: 5 fork lines -> path candle-rocm-vulkan (workspace root: candle-rocm + 4 patches)"

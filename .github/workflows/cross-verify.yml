@@ -207,7 +207,7 @@ jobs:
           v=1.3.0
           d="$RUNNER_TEMP/dstorage"; mkdir -p "$d"
           curl -fsSL --retry 3 -o "$d/pkg.nupkg" "https://www.nuget.org/api/v2/package/Microsoft.Direct3D.DirectStorage/$v"
-          unzip -q -o "$d/pkg.nupkg" -d "$d/pkg"
+          mkdir -p "$d/pkg"; "$(cygpath "$SYSTEMROOT")/System32/tar.exe" -xf "$(cygpath -w "$d/pkg.nupkg")" -C "$(cygpath -w "$d/pkg")"  # the image has no unzip
           bin="$d/pkg/native/bin/x64"
           ls -la "$bin" || { echo "::error title=DirectStorage::native/bin/x64 is not in the package"; find "$d/pkg" -maxdepth 3 | head -30; exit 1; }
           echo "$(cygpath -w "$bin")" >> "$GITHUB_PATH"
