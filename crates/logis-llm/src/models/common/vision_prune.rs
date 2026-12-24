@@ -76,6 +76,26 @@ pub fn vision_prune_mode() -> PruneMode {
 /// 255 단계 중 약 3~4 계조 차이에 불과해 흐린 인쇄·소수점·얇은 괘선도 전부 활성으로 잡습니다.
 pub const DEFAULT_SPREAD_THRESH: f32 = 0.03;
 
+/// 그룹 명암 폭 분포에서 문서 자신의 배경 잉크 레벨을 뽑는다: `median + 3 · 1.4826 · MAD`
+/// (louis-vision 의 `measure_doc_text_height` · SPATIAL RESIDUAL GATE 가 쓰는 로버스트 Z 와 같은 추정량).
+///
+/// 고정 `spread_thresh` 는 스캔 음영·배경 노이즈가 깔린 페이지에서 거의 모든 빈 그룹을 활성으로
+/// 만들어 92% 포기 절벽(`Ok(None)`)에 부딪힌다 — O(N²) 비전 어텐션이 통째로 실행된다. 배경 모드보다
+/// 밝게 튄 폭만 잉크로 보면 획·소수점·괘선은 그대로 남고 노이즈 여백은 빈 종이로 돌아간다.
+/// 호출자의 하한(`floor_thresh`) 아래로는 내리지 않는다 (문서가 깨끗하면 고정 임계치와 동일한 결과).
+pub fn adaptive_blank_spread(spreads: &[f32], floor_thresh: f32) -> f32 {
+    if spreads.len() < 8 {
+        return floor_thresh;
+    }
+    let mut sorted = spreads.to_vec();
+    sorted.sort_by(f32::total_cmp);
+    let median = (sorted[(sorted.len() - 1) / 2] + sorted[sorted.len() / 2]) * 0.5;
+    let mut devs: Vec<f32> = sorted.iter().map(|s| (s - median).abs()).collect();
+    devs.sort_by(f32::total_cmp);
+    let mad = (devs[(devs.len() - 1) / 2] + devs[devs.len() / 2]) * 0.5;
+    (median + 3.0 * 1.4826 * mad).max(floor_thresh)
+}
+
 pub struct PrunedVisionPatches {
     /// 살아남은 패치 화소 `[N_kept * merge^2, C_patch]`
     pub kept_pixels: Tensor,
@@ -133,7 +153,7 @@ pub fn prune_blank_merge_groups_1hop(
         return Ok(None);
     }
 
-    let mut active = vec![false; total_groups];
+    let mut spreads = vec![0.0f32; total_groups];
     for g in 0..total_groups {
         let slice = &flat[g * elems_per_group..(g + 1) * elems_per_group];
         let mut mn = f32::INFINITY;
@@ -146,9 +166,15 @@ pub fn prune_blank_merge_groups_1hop(
                 mx = v;
             }
         }
-        if (mx - mn) > spread_thresh {
-            active[g] = true;
-        }
+        spreads[g] = mx - mn;
+    }
+    // 문서 자신의 배경 레벨 above only counts as ink: 스캔 음영이 깔린 페이지는 고정 0.03 을 넘어
+    // 거의 모든 그룹이 활성이 되고, 그 뒤 92% 포기 절벽에서 프루닝 자체가 사라진다 (보고서 P0-4).
+    let blank_spread = adaptive_blank_spread(&spreads, spread_thresh);
+
+    let mut active = vec![false; total_groups];
+    for (g, &spread) in spreads.iter().enumerate() {
+        active[g] = spread > blank_spread;
     }
 
     // 3x3 Max-Pool (1-Hop Halo): 활성 그룹의 상하좌우·대각선 8방위 그룹을 강제 보호합니다.
@@ -270,6 +296,51 @@ mod tests {
         let px_dense = Tensor::from_vec(dense, (64 * 4, 12), &dev)?;
         assert!(prune_blank_merge_groups_1hop(&px_dense, (1, 16, 16), 2, DEFAULT_SPREAD_THRESH)?.is_none());
         Ok(())
+    }
+
+    #[test]
+    fn a_noisy_scan_keeps_the_background_out_of_the_ink_and_stays_under_the_giveup_cliff() -> Result<()> {
+        use crate::models::common::vision_prune::adaptive_blank_spread;
+        let dev = Device::Cpu;
+        // 20x20 merge groups (grid (1,40,40), merge 2), each group 4 patches x 8 channels
+        let (hm, wm, merge_sq, c_patch) = (20usize, 20usize, 4usize, 8usize);
+        let total = hm * wm;
+        let elems = merge_sq * c_patch;
+        let mut data = vec![0.0f32; total * elems];
+        // 배경: 그룹마다 0.034..0.058 로 흔들리는 스캔 음영 (고정 0.03 을 넘긴다). 잉크: 40번째 그룹마다 폭 0.6
+        for g in 0..total {
+            let noise = 0.034 + 0.001 * (g % 25) as f32;
+            let ink = if g % 40 == 7 { 0.6 } else { noise };
+            let base = g * elems;
+            data[base] = ink * 0.5;
+            data[base + 1] = -ink * 0.5;
+        }
+        let px = Tensor::from_vec(data, (total * merge_sq, c_patch), &dev)?;
+
+        let spreads: Vec<f32> = (0..total).map(|g| if g % 40 == 7 { 0.6 } else { 0.034 + 0.001 * (g % 25) as f32 }).collect();
+        let floor = adaptive_blank_spread(&spreads, DEFAULT_SPREAD_THRESH);
+        assert!(floor > DEFAULT_SPREAD_THRESH + 0.01, "배경음이 고정 하한을 넘긴다: {floor}");
+        let fixed_kept = spreads.iter().filter(|&&s| s > DEFAULT_SPREAD_THRESH).count();
+        assert!(fixed_kept * 100 >= total * 92, "고정 0.03 이면 {fixed_kept}/{total} 이 살아 92% 절벽에 걸린다");
+
+        let plan = prune_blank_merge_groups_1hop(&px, (1, 40, 40), 2, DEFAULT_SPREAD_THRESH)?.expect("적응형 배경 레벨이면 프루닝이 살아남아야 한다");
+        let ratio = plan.kept_merge_groups as f64 / total as f64;
+        assert!(ratio <= 0.65, "생존 그룹 비율 {ratio:.3} ({}개) 는 65% 이하여야 한다", plan.kept_merge_groups);
+        // 잉크 그룹과 그 1-Hop 이웃은 반드시 남는다 (소수점 · 괘선 손실 0)
+        let kept: std::collections::HashSet<u32> = plan.merge_keep_indices.to_vec1::<u32>()?.into_iter().collect();
+        for g in (0..total).filter(|g| g % 40 == 7) {
+            assert!(kept.contains(&(g as u32)), "잉크 그룹 {g} 가 사라졌다: {kept:?}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_clean_page_keeps_the_fixed_floor_and_every_thin_stroke() {
+        // 깨끗한 스캔(배경 폭 0)은 중앙값 · MAD 가 0 이므로 하한 그대로: 흐린 인쇄까지 잡던 동작이 안 바뀐다
+        let spreads = vec![0.0f32; 60];
+        assert_eq!(adaptive_blank_spread(&spreads, DEFAULT_SPREAD_THRESH), DEFAULT_SPREAD_THRESH);
+        // 표본이 아주 적은 크롭은 추정하지 않고 하한을 쓴다
+        assert_eq!(adaptive_blank_spread(&[0.9; 7], DEFAULT_SPREAD_THRESH), DEFAULT_SPREAD_THRESH);
     }
 
     #[test]

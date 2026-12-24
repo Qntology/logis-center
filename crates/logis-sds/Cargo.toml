@@ -12,7 +12,7 @@ chrono = { version = "0.4", features = ["serde"] }
 logis-schema.workspace = true
 lv-sds.workspace = true
 once_cell.workspace = true
-premium-discount-distill = { git = "https://github.com/Qntology/premium-discount", rev = "71250282c853d83be5e2652fe231bb2fbbe95c46", default-features = false }
+premium-discount-distill = { git = "https://github.com/Qntology/premium-discount", rev = "5557c47d0816db7224261bfc672fd00ebbe269b9", default-features = false }
 premium-discount-sds.workspace = true
 premium-discount-verdict.workspace = true
 serde.workspace = true
