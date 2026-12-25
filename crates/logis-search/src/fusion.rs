@@ -211,6 +211,9 @@ pub fn literal_ranking_top_k(terms: &[String], docs: &[(String, String)], top_k:
 const ENDINGS: [&str; 21] =
     ["s", "es", "ed", "ing", "d", "er", "ers", "e", "en", "n", "i", "o", "os", "y", "on", "ón", "ones", "io", "í", "ý", "é"];
 
+/// French words that never take an ending: "avis" is a review, the Spanish "aviso" a notice.
+const WHOLE: [&str; 2] = ["avis", "colis"];
+
 /// Matches an ASCII domain token against an alphanumeric-trimmed query word, with the [`ENDINGS`]. A short token ("cs") has to be the word.
 fn ascii_stem_word_matches(word: &str, term: &str) -> bool {
     let w = word.trim_matches(|c: char| !c.is_alphanumeric());
@@ -220,7 +223,7 @@ fn ascii_stem_word_matches(word: &str, term: &str) -> bool {
     if w == term {
         return true;
     }
-    term.len() > 3 && w.strip_prefix(term).is_some_and(|ending| ENDINGS.contains(&ending))
+    term.len() > 3 && !WHOLE.contains(&term) && w.strip_prefix(term).is_some_and(|ending| ENDINGS.contains(&ending))
 }
 
 /// 🌟 [QUERY DOMAIN] 질의가 가리키는 문서 유형. 클레임·정산 어휘가 있으면 우선 잡고, 가리키는 낱말이 없으면 상품입니다.
@@ -681,13 +684,13 @@ mod tests {
 
     #[test]
     fn a_kind_is_named_by_its_plural_in_every_language() {
-        let vocabulary = [("order", "order bestellung ordin bestelling pedido"), ("tracking", "sendung spedizion zending"), ("event", "event promoci campagn"), ("cs_memo", "cs")]
+        let vocabulary = [("order", "order bestellung ordin bestelling pedido"), ("tracking", "sendung spedizion zending"), ("event", "event promoci campagn"), ("cs_memo", "cs"), ("review", "avis")]
             .map(|(kind, terms)| (kind.to_string(), terms.split(' ').map(String::from).collect::<Vec<_>>()));
         for (question, kind) in [
             ("Bestellungen im April", "order"), ("ordini ad aprile", "order"), ("bestellingen in april", "order"), ("pedidos de abril", "order"), ("ordered in May", "order"),
             ("Sendungen an Taylor", "tracking"), ("spedizioni consegnate a Taylor", "tracking"), ("zendingen die in juli zijn bezorgd", "tracking"),
             ("eventi di maggio", "event"), ("promociones de verano", "event"), ("promoción de verano", "event"),
-            ("an orderly shelf", "goods"), ("eventually", "goods"), ("ordina per prezzo", "goods"), ("cso", "goods"),
+            ("les avis de mai", "review"), ("un aviso", "goods"), ("an orderly shelf", "goods"), ("eventually", "goods"), ("ordina per prezzo", "goods"), ("cso", "goods"),
         ] {
             assert_eq!(query_domains(question, &vocabulary), [kind], "{question}");
         }

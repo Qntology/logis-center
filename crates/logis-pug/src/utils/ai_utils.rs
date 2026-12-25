@@ -7400,8 +7400,8 @@ fn country_norm(value: &str) -> String {
 pub fn country_code_of(value: &str) -> Option<&'static str> {
     // 두 글자를 대문자로만 적은 값(US, KR)은 나라의 코드입니다. 문장 속의 "us" 는 코드가 아니라 낱말입니다
     let code = value.trim();
-    if code.len() == 2 && code.bytes().all(|b| b.is_ascii_uppercase()) {
-        return COUNTRY_NAMES_ML.iter().map(|(known, _)| *known).find(|known| *known == code);
+    if let Some(known) = COUNTRY_NAMES_ML.iter().map(|(known, _)| *known).find(|known| *known == code) {
+        return Some(known);
     }
     let joined = country_norm(value);
     if joined.is_empty() || joined.split(' ').count() > 5 {

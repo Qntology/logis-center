@@ -820,6 +820,8 @@ fn currency_code_of_recognises_yen_sign() {
 #[test]
 fn country_code_of_recognises_us_abbreviation() {
     assert_eq!(ai::country_code_of("US"), Some("US"));
+    assert_eq!(ai::country_code_of("UK"), Some("GB"), "두 글자라도 표에 이름으로 있으면 그 나라입니다");
+    assert_eq!(ai::country_code_of("contact us"), None);
 }
 
 #[test]
