@@ -2705,7 +2705,7 @@
       },
       "vessel": {
         "semantic": "선박명, 항공편명, 운송수단명",
-        "bias": "선박명, 모선명, 항공편명, 편명, vessel, vessel name, ocean vessel, flight number, carrier name, MV, MSC, MAERSK, HMM, EVERGREEN",
+        "bias": "선박명, 선명, 모선명, 항공편명, 편명, vessel, vessel name, ocean vessel, flight number, carrier name, MV, MSC, MAERSK, HMM, EVERGREEN",
         "prejudice": "항차, 항구, 선적항, 양륙항, 서류번호, 발행일, 발송인, 수하인, 중량, 금액, 컨테이너번호, HS코드"
       },
       "pol": {
@@ -3029,7 +3029,7 @@
 
       "party_role": {
         "semantic": "당사자 역할, 관계자 구분",
-        "bias": "역할, 구분, 당사자, 관계자, 운송인, 선사, 보험자, 피보험자, 발행은행, 통지은행, 관세사, 세관, 창고업자, 검사기관, 계량기관, 손해사정인, 청구인, 신청인, 발행인, 지급인, 수취인, 선적대리점, 운송주선인, carrier, insurer, insured, issuing bank, advising bank, customs broker, customs authority, warehouse operator, inspection agency, surveying agency, claimant, applicant, drawer, drawee, payee, shipping agent, freight forwarder",
+        "bias": "역할, 구분, 당사자, 관계자, 운송인, 선사, 보험자, 피보험자, 보험계약자, 발행은행, 통지은행, 관세사, 세관, 창고업자, 검사기관, 계량기관, 손해사정인, 청구인, 신청인, 발행인, 지급인, 수취인, 선적대리점, 운송주선인, carrier, insurer, insured, issuing bank, advising bank, customs broker, customs authority, warehouse operator, inspection agency, surveying agency, claimant, applicant, drawer, drawee, payee, shipping agent, freight forwarder",
         "prejudice": "회사명, 상호, 주소, 전화번호, 서류번호, 발행일, 항구, 중량, 금액"
       },
       "party_name": {
@@ -4197,7 +4197,7 @@
       },
       "party_role": {
         "semantic": "Party role",
-        "bias": "carrier, insurer, insured, issuing bank, advising bank, customs broker, customs authority, warehouse operator, inspection agency, surveying agency, claimant, applicant, drawer, drawee, payee, shipping agent, freight forwarder",
+        "bias": "carrier, insurer, insured, assured, policyholder, issuing bank, advising bank, customs broker, customs authority, warehouse operator, inspection agency, surveying agency, claimant, applicant, drawer, drawee, payee, shipping agent, freight forwarder",
         "prejudice": "company name, address, phone number, document number, issue date, port, weight, amount"
       },
       "party_name": {
