@@ -13,6 +13,7 @@ items:
   quantity: 3
   amount: 69.1
   payment_method: Wire transfer
+  discount: 0.0
 - id,link: 20260918-300994
   registration_date: '2026-09-18'
   status: Delivered
@@ -23,6 +24,7 @@ items:
   quantity: 2
   amount: 54.85
   payment_method: Credit card
+  discount: 3.85
 - id,link: 20260909-300923
   registration_date: '2026-09-09'
   status: Delivered
@@ -33,6 +35,7 @@ items:
   quantity: 1
   amount: 41.0
   payment_method: Credit card
+  discount: 3.85
 - id,link: 20260902-301278
   registration_date: '2026-09-02'
   status: Delivered
@@ -43,6 +46,7 @@ items:
   quantity: 6
   amount: 95.55
   payment_method: Digital wallet
+  discount: 2.3
 - id,link: 20260821-301207
   registration_date: '2026-08-21'
   status: Delivered
@@ -53,6 +57,7 @@ items:
   quantity: 3
   amount: 45.8
   payment_method: Credit card
+  discount: 0.0
 - id,link: 20260820-300639
   registration_date: '2026-08-20'
   status: Cancelled
@@ -62,6 +67,7 @@ items:
   quantity: 3
   amount: 79.8
   payment_method: Wire transfer
+  discount: 0.0
 - id,link: 20260817-301491
   registration_date: '2026-08-17'
   status: Delivered
@@ -72,6 +78,7 @@ items:
   quantity: 4
   amount: 68.95
   payment_method: Wire transfer
+  discount: 0.0
 - id,link: 20260816-300710
   registration_date: '2026-08-16'
   status: Returned
@@ -82,6 +89,7 @@ items:
   quantity: 1
   amount: 22.01
   payment_method: Credit card
+  discount: 2.19
 - id,link: 20260813-301420
   registration_date: '2026-08-13'
   status: Delivered
@@ -92,6 +100,7 @@ items:
   quantity: 5
   amount: 296.4
   payment_method: Wire transfer
+  discount: 0.0
 - id,link: 20260804-301917
   registration_date: '2026-08-04'
   status: Delivered
@@ -102,6 +111,7 @@ items:
   quantity: 1
   amount: 40.6
   payment_method: Digital wallet
+  discount: 0.0
 - id,link: 20260803-302059
   registration_date: '2026-08-03'
   status: Shipped
@@ -112,6 +122,7 @@ items:
   quantity: 3
   amount: 144.6
   payment_method: Wire transfer
+  discount: 2.3
 - id,link: 20260718-301704
   registration_date: '2026-07-18'
   status: Delivered
@@ -122,6 +133,7 @@ items:
   quantity: 3
   amount: 53.5
   payment_method: Wire transfer
+  discount: 2.3
 - id,link: 20260715-300071
   registration_date: '2026-07-15'
   status: Delivered
@@ -132,6 +144,7 @@ items:
   quantity: 2
   amount: 46.9
   payment_method: Wire transfer
+  discount: 0.0
 - id,link: 20260628-300355
   registration_date: '2026-06-28'
   status: Delivered
@@ -142,6 +155,7 @@ items:
   quantity: 1
   amount: 11.55
   payment_method: Credit card
+  discount: 0.0
 - id,link: 20260626-301065
   registration_date: '2026-06-26'
   status: Shipped
@@ -152,6 +166,7 @@ items:
   quantity: 5
   amount: 119.85
   payment_method: Credit card
+  discount: 21.15
 - id,link: 20260623-300213
   registration_date: '2026-06-23'
   status: Delivered
@@ -162,3 +177,4 @@ items:
   quantity: 4
   amount: 62.35
   payment_method: Credit card
+  discount: 11.0

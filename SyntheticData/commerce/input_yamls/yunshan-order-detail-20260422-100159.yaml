@@ -19,6 +19,7 @@ fields:
   amount: 953.15
   shipping_fee: 0.0
   payment_method: 银行转账
+  discount: 0.0
   sender_phone: 131 2012 5193
   sender_address: 四川省成都市武侯区建设路87号8栋1208室
   recipient_phone: 131 2012 5193

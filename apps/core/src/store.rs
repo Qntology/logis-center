@@ -1193,6 +1193,11 @@ impl VectorStore {
                             }
                             if k == "status" {
                                 crate::logic::parse_status(t) as f64
+                            } else if k == "rating" {
+                                match crate::utils::canonical::rating_of(t) {
+                                    Some(v) => v,
+                                    None => continue,
+                                }
                             } else if let Some(ms) = iso_to_epoch_ms(t) {
                                 ms as f64
                             } else if crate::utils::ai_utils::numeric_run_count(&crate::utils::canonical::number_text(t)) > 1 {
@@ -2676,6 +2681,17 @@ impl VectorStore {
     }
 
     pub async fn find_item_by_property(&self, table_name: &str, property: &str, value: &Value) -> Result<Option<(String, Value)>> {
+        self.find_item_within(table_name, "", property, value).await
+    }
+
+    /// 한 팀이 한 사이트에서 모은 기록에서만 찾습니다. `/admin/event/view?id=ev303` 같은 주소의 뒷부분은 같은 쇼핑몰 프로그램을
+    /// 쓰는 가게마다 똑같아서, 사이트를 가리지 않으면 두 가게의 기록이 하나로 합쳐집니다.
+    pub async fn find_item_of_site(&self, table_name: &str, team: &str, site: &str, property: &str, value: &Value) -> Result<Option<(String, Value)>> {
+        let within = format!("`to` = '{}' AND cc = '{}' AND ", team.replace('\'', "''"), site.replace('\'', "''"));
+        self.find_item_within(table_name, &within, property, value).await
+    }
+
+    async fn find_item_within(&self, table_name: &str, within: &str, property: &str, value: &Value) -> Result<Option<(String, Value)>> {
         let target = Self::resolve_table(table_name);
         let table = self.conn.open_table(target).execute().await?;
 
@@ -2695,16 +2711,17 @@ impl VectorStore {
             _ => escaped_val.clone(),
         };
 
-        let prefilter = format!("data LIKE '%{}%'", needle);
+        let prefilter = format!("{}data LIKE '%{}%'", within, needle);
 
         let batches = match table.query().only_if(prefilter.clone()).limit(500).execute().await {
             Ok(res) => res.try_collect::<Vec<_>>().await.unwrap_or_default(),
             Err(_) => {
                 println!("[STORE] ⚠️ key-scoped prefilter failed ({}). Falling back to value-only ILIKE.", prefilter);
-                let loose = format!("data ILIKE '%{}%'", escaped_val);
+                let loose = format!("{}data ILIKE '%{}%'", within, escaped_val);
                 match table.query().only_if(loose).limit(500).execute().await {
                     Ok(res) => res.try_collect::<Vec<_>>().await.unwrap_or_default(),
-                    Err(_) => table.query().limit(2000).execute().await?.try_collect::<Vec<_>>().await?,
+                    Err(_) if within.is_empty() => table.query().limit(2000).execute().await?.try_collect::<Vec<_>>().await?,
+                    Err(e) => return Err(e.into()),
                 }
             }
         };

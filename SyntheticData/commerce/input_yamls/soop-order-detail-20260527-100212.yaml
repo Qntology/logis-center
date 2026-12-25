@@ -18,6 +18,7 @@ fields:
   amount: 68040
   shipping_fee: 0
   payment_method: 무통장입금
+  discount: 7560
   sender_phone: 010-5894-1162
   sender_address: 경기도 수원시 영통구 매탄로 104 5층
   recipient_phone: 010-2842-8909

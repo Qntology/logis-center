@@ -1449,7 +1449,8 @@ pub async fn delete_all_models() -> Result<String, String> {
     crate::models::doc_vision::layout_cache::LAYOUT_CACHE.clear_all();
     crate::models::doc_vision::phrase_cache::DOC_VISION_PHRASE_CACHE.clear_all();
 
-    Ok("Deleted".to_string())
+    // 함께 쓰는 폴더의 모델은 premium-discount · louis-vision 도 쓰므로 이 앱이 지우지 않는다. 어디 있는지 알려 준다.
+    Ok(premium_discount_manifest::models::Store::open().root().to_string_lossy().into_owned())
 }
 
 pub async fn reset_lancedb(state: &AppState) -> Result<String, String> {
@@ -1485,24 +1486,55 @@ pub async fn reset_lancedb(state: &AppState) -> Result<String, String> {
     }
 }
 
+/// 원본을 받고, 언어 모델이면 이 기기에서 GGUF 로 만든다.
+async fn fetch_original(app: crate::sink::Sink, name: String, model: &'static crate::model_fetch::Pinned, dir: std::path::PathBuf) {
+    let progress = |percent: u32, message: String| {
+        let _ = app.emit("download_progress", serde_json::json!({"model": name, "percent": percent, "message": message}));
+    };
+    progress(0, format!("다운로드 중: {} → {}", model.repo, dir.display()));
+    let last = std::sync::atomic::AtomicU32::new(0);
+    let step = |done: u64, total: u64, from: u32, to: u32, label: &str| {
+        let percent = from + (done as f64 / total.max(1) as f64 * f64::from(to - from)) as u32;
+        if last.swap(percent, Ordering::Relaxed) != percent {
+            progress(percent, format!("{label}: {}", model.repo));
+        }
+    };
+    let converts = name != "Embedding";
+    let fetched = crate::model_fetch::fetch(model, &dir, |done, total| step(done, total, 0, if converts { 90 } else { 100 }, "다운로드 중")).await;
+    let result = match fetched {
+        Ok(()) if converts => {
+            progress(90, format!("GGUF 로 변환 중: {}", model.repo));
+            tokio::task::spawn_blocking(move || {
+                logis_llm::base_gguf::text_gguf(&dir, &|_, _| {})?;
+                logis_llm::base_gguf::vision_gguf(&dir).map(|_| ())
+            })
+            .await
+            .unwrap_or_else(|e| Err(anyhow::anyhow!("변환 작업이 멈췄습니다: {e}")))
+        }
+        other => other,
+    };
+    let _ = match result {
+        Ok(()) => app.emit("download_complete", serde_json::json!({"model": name})),
+        Err(e) => app.emit("download_error", serde_json::json!({"model": name, "error": format!("{e:#}")})),
+    };
+}
+
 pub async fn download_model(app_handle: crate::sink::Sink, model_name: String) -> Result<String, String> {
-    let app_dir = crate::utils::get_app_dir();
-    let app_dir_clone = app_dir.clone();
-    
+    if let Some((model, dir)) = crate::model_fetch::original(&model_name) {
+        tokio::task::spawn(fetch_original(app_handle, model_name, model, dir));
+        return Ok("Started".to_string());
+    }
+
     tokio::task::spawn(async move {
-        let base_path = app_dir_clone.join("models");
+        let base_path = crate::stanza::models_root();
 
         // 🌟 [수정] stanza 다운로드 경로 동적 맵핑 (models/stanza/{lang} 구조 지원)
         let folder_name = if model_name.starts_with("stanza_") {
             let lang = model_name.replace("stanza_", "");
-            format!("stanza/{}", crate::stanza::lang_code(&lang).unwrap_or("en"))
+            crate::stanza::lang_code(&lang).unwrap_or("en").to_string()
         } else {
-            match model_name.as_str() {
-                "Qwen3" => "Qwen3-0.6B-Instruct-gguf".to_string(),
-                "Qwen3.5" => "Qwen3.5-2B-Instruct-gguf".to_string(),
-                "Embedding" => logis_schema::embed_space::EMBED_MODEL_DIR_NAME.to_string(),
-                _ => "unknown".to_string()
-            }
+            let _ = app_handle.emit("download_error", serde_json::json!({"model": model_name, "error": "unknown model"}));
+            return;
         };
 
         let dir_path = base_path.join(folder_name);
@@ -1534,21 +1566,7 @@ pub async fn download_model(app_handle: crate::sink::Sink, model_name: String) -
                 }
             }
         } else {
-            match model_name.as_str() {
-                "Qwen3" => vec![
-                    ("https://huggingface.co/unsloth/Qwen3-0.6B-GGUF/resolve/main/Qwen3-0.6B-Q8_0.gguf".to_string(), "Qwen3-0.6B-Q8_0.gguf".to_string())
-                ],
-                "Qwen3.5" => vec![
-                    ("https://huggingface.co/unsloth/Qwen3.5-2B-GGUF/resolve/main/mmproj-BF16.gguf".to_string(), "mmproj-BF16.gguf".to_string()),
-                    ("https://huggingface.co/unsloth/Qwen3.5-2B-GGUF/resolve/main/Qwen3.5-2B-Q8_0.gguf".to_string(), "Qwen3.5-2B-Q8_0.gguf".to_string())
-                ],
-                "Embedding" => vec![
-                    ("https://huggingface.co/google/embeddinggemma-2/resolve/main/model.safetensors".to_string(), "model.safetensors".to_string()),
-                    ("https://huggingface.co/google/embeddinggemma-2/resolve/main/config.json".to_string(), "config.json".to_string()),
-                    ("https://huggingface.co/google/embeddinggemma-2/resolve/main/tokenizer.json".to_string(), "tokenizer.json".to_string())
-                ],
-                _ => vec![]
-            }
+            Vec::new()
         };
 
         let total_files = files_to_download.len();

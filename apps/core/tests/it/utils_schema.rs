@@ -151,9 +151,9 @@ fn schema_field_counts_per_page_type() {
         ("CI", 96),
         ("BL", 89),
         ("goods", 46),
-        ("order", 22),
-        ("tracking", 21),
-        ("review", 7),
+        ("order", 23),
+        ("tracking", 22),
+        ("review", 9),
         ("coupon", 21),
         ("event", 22),
         ("click", 7),
@@ -1063,8 +1063,8 @@ fn filter_dictionaries_and_phrase_statistics() {
         vec![vec![true, false], vec![true, true]]
     );
 
-    // 은행 언어는 내장 사전의 언어 구역을 따릅니다: 개발 사전(bias.json)은 ko · en, 배포 사전(full-bias)은 12개 언어.
-    if cfg!(feature = "full-bias") {
+    // 은행 언어는 내장 사전의 언어 구역을 따릅니다: 개발 사전(bias.json)은 ko · en, 배포 사전(full_bias.json)은 12개 언어. 고르는 조건은 logis-bias 와 같습니다.
+    if cfg!(any(not(debug_assertions), feature = "full-bias")) {
         assert_eq!(ai::bank_lang_order("ja").first().map(String::as_str), Some("ja"));
         assert_eq!(ai::bank_lang_order("ko").first().map(String::as_str), Some("ko"));
         assert_eq!(ai::bank_lang_coverage().0.len(), 12);

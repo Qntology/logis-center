@@ -18,6 +18,7 @@ fields:
   amount: 88.95
   shipping_fee: 0.0
   payment_method: Überweisung
+  discount: 0.0
   sender_phone: +49 138 84175416
   sender_address: Bahnhofstraße 95, 04109 Leipzig
   recipient_phone: +49 138 84175416

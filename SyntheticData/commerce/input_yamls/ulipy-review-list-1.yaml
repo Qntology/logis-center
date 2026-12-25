@@ -11,61 +11,85 @@ items:
 - id,link: RV7011
   status: Schváleno
   title: Lepší, než jsem čekal(a), opravdu v krásné barvě.
+  goods: Keramický kuchařský nůž
   name: Lucie Veselá
+  rating: 4
   registration_date: '2026-07-03'
 - id,link: RV7022
   status: Čeká na schválení
   title: Kupuji podruhé a pořád lehké.
+  goods: Nabíjecí ohřívač rukou
   name: Petr Procházka
+  rating: 5
   registration_date: '2026-05-22'
 - id,link: RV7033
   status: Schváleno
   title: Lepší, než jsem čekal(a), opravdu v krásné barvě.
+  goods: Nerezová pánev
   name: Eva Svobodová
+  rating: 3
   registration_date: '2026-05-03'
 - id,link: RV7044
   status: Skryto
   title: Lepší, než jsem čekal(a), opravdu lehké.
+  goods: Tělové mléko bez parfemace
   name: Petra Novotná
+  rating: 5
   registration_date: '2026-08-24'
 - id,link: RV7055
   status: Schváleno
   title: Kupuji podruhé a pořád pevné.
+  goods: Rychlonabíječka 65 W
   name: Lukáš Svoboda
+  rating: 4
   registration_date: '2026-07-18'
 - id,link: RV7066
   status: Schváleno
   title: Kupuji podruhé a pořád v krásné barvě.
+  goods: Automatické krmítko
   name: Veronika Černá
+  rating: 4
   registration_date: '2026-08-17'
 - id,link: RV7077
   status: Schváleno
   title: Dobře zabalené a celkově pěkně zpracované.
+  goods: Hypoalergenní granule
   name: Lucie Svobodová
+  rating: 3
   registration_date: '2026-05-23'
 - id,link: RV7088
   status: Skryto
   title: Lepší, než jsem čekal(a), opravdu pevné.
+  goods: Skládací trekové hole
   name: Kateřina Procházková
+  rating: 4
   registration_date: '2026-09-17'
 - id,link: RV7099
   status: Čeká na schválení
   title: Kupuji podruhé a pořád v krásné barvě.
+  goods: Mikina na zip s fleecovou podšívkou
   name: Kateřina Procházková
+  rating: 5
   registration_date: '2026-07-16'
 - id,link: RV7110
   status: Čeká na schválení
   title: Kupuji podruhé a pořád pevné.
+  goods: Omalovánky
   name: Petr Novotný
+  rating: 4
   registration_date: '2026-08-16'
 - id,link: RV7121
   status: Skryto
   title: Lepší, než jsem čekal(a), opravdu pevné.
+  goods: Přepravní taška pro mazlíčky
   name: Veronika Dvořáková
+  rating: 5
   registration_date: '2026-07-16'
 - id,link: RV7132
   status: Skryto
   title: Kupuji podruhé a pořád lehké.
+  goods: Sada vzduchotěsných skleněných dóz
   name: Martin Novák
+  rating: 5
   registration_date: '2026-09-11'
 title: Recenze produktů

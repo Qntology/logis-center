@@ -18,6 +18,7 @@ fields:
   amount: 77.75
   shipping_fee: 0.0
   payment_method: Transferencia bancaria
+  discount: 0.0
   sender_phone: +34 646 956 695
   sender_address: Calle Real 34, 46002 Valencia
   recipient_phone: +34 646 956 695

@@ -19,6 +19,7 @@ items:
   amount: 606.8
   shipping_fee: 0.0
   payment_method: محفظة رقمية
+  discount: 0.0
 - id,link: 20260918-100742
   registration_date: '2026-09-18'
   status: قيد المعالجة
@@ -29,6 +30,7 @@ items:
   amount: 510.45
   shipping_fee: 0.0
   payment_method: بطاقة ائتمان
+  discount: 0.0
 - id,link: 20260830-100795
   registration_date: '2026-08-30'
   status: قيد المعالجة
@@ -39,6 +41,7 @@ items:
   amount: 103.8
   shipping_fee: 8.2
   payment_method: بطاقة ائتمان
+  discount: 0.0
 - id,link: 20261003-100848
   registration_date: '2026-10-03'
   status: تم التوصيل
@@ -50,6 +53,7 @@ items:
   amount: 109.05
   shipping_fee: 8.2
   payment_method: بطاقة ائتمان
+  discount: 11.2
 - id,link: 20260526-100901
   registration_date: '2026-05-26'
   status: مرتجع
@@ -61,6 +65,7 @@ items:
   amount: 84.88
   shipping_fee: 8.2
   payment_method: محفظة رقمية
+  discount: 8.52
 - id,link: 20260408-100954
   registration_date: '2026-04-08'
   status: مرتجع
@@ -72,6 +77,7 @@ items:
   amount: 99.2
   shipping_fee: 8.2
   payment_method: تحويل بنكي
+  discount: 0.0
 - id,link: 20260615-101007
   registration_date: '2026-06-15'
   status: بانتظار الدفع
@@ -82,6 +88,7 @@ items:
   amount: 57.75
   shipping_fee: 8.2
   payment_method: تحويل بنكي
+  discount: 5.5
 - id,link: 20261005-101060
   registration_date: '2026-10-05'
   status: قيد المعالجة
@@ -92,6 +99,7 @@ items:
   amount: 219.45
   shipping_fee: 0.0
   payment_method: بطاقة ائتمان
+  discount: 0.0
 - id,link: 20260720-101113
   registration_date: '2026-07-20'
   status: تم الشحن
@@ -103,6 +111,7 @@ items:
   amount: 115.0
   shipping_fee: 8.2
   payment_method: بطاقة ائتمان
+  discount: 0.0
 - id,link: 20260512-101166
   registration_date: '2026-05-12'
   status: ملغى
@@ -113,6 +122,7 @@ items:
   amount: 125.73
   shipping_fee: 0.0
   payment_method: محفظة رقمية
+  discount: 13.97
 - id,link: 20260717-101219
   registration_date: '2026-07-17'
   status: تم التوصيل
@@ -124,6 +134,7 @@ items:
   amount: 78.49
   shipping_fee: 8.2
   payment_method: بطاقة ائتمان
+  discount: 7.81
 - id,link: 20260703-101272
   registration_date: '2026-07-03'
   status: تم الشحن
@@ -135,4 +146,5 @@ items:
   amount: 456.12
   shipping_fee: 0.0
   payment_method: تحويل بنكي
+  discount: 50.68
 title: الطلبات

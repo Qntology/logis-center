@@ -18,6 +18,7 @@ items:
   amount: 66.4
   shipping_fee: 0.0
   payment_method: Portefeuille numérique
+  discount: 0.0
 - id,link: 20260604-100106
   registration_date: '2026-06-04'
   status: Livrée
@@ -29,6 +30,7 @@ items:
   amount: 182.07
   shipping_fee: 0.0
   payment_method: Carte bancaire
+  discount: 20.23
 - id,link: 20260512-100159
   registration_date: '2026-05-12'
   status: Payée
@@ -39,6 +41,7 @@ items:
   amount: 20.25
   shipping_fee: 2.05
   payment_method: Carte bancaire
+  discount: 0.0
 - id,link: 20260428-100212
   registration_date: '2026-04-28'
   status: Payée
@@ -49,6 +52,7 @@ items:
   amount: 14.6
   shipping_fee: 2.05
   payment_method: Carte bancaire
+  discount: 0.0
 - id,link: 20260407-100265
   registration_date: '2026-04-07'
   status: Expédiée
@@ -60,6 +64,7 @@ items:
   amount: 84.05
   shipping_fee: 0.0
   payment_method: Carte bancaire
+  discount: 0.0
 - id,link: 20260909-100318
   registration_date: '2026-09-09'
   status: Livrée
@@ -71,6 +76,7 @@ items:
   amount: 165.1
   shipping_fee: 0.0
   payment_method: Carte bancaire
+  discount: 0.0
 - id,link: 20260822-100371
   registration_date: '2026-08-22'
   status: Expédiée
@@ -82,6 +88,7 @@ items:
   amount: 52.2
   shipping_fee: 0.0
   payment_method: Portefeuille numérique
+  discount: 0.0
 - id,link: 20260430-100424
   registration_date: '2026-04-30'
   status: Retournée
@@ -93,6 +100,7 @@ items:
   amount: 49.4
   shipping_fee: 0.0
   payment_method: Portefeuille numérique
+  discount: 0.0
 - id,link: 20260507-100477
   registration_date: '2026-05-07'
   status: Livrée
@@ -104,6 +112,7 @@ items:
   amount: 92.75
   shipping_fee: 0.0
   payment_method: Virement
+  discount: 0.0
 - id,link: 20260706-100530
   registration_date: '2026-07-06'
   status: Expédiée
@@ -115,6 +124,7 @@ items:
   amount: 60.25
   shipping_fee: 0.0
   payment_method: Carte bancaire
+  discount: 0.0
 - id,link: 20260705-100583
   registration_date: '2026-07-05'
   status: En préparation
@@ -125,6 +135,7 @@ items:
   amount: 93.3
   shipping_fee: 0.0
   payment_method: Carte bancaire
+  discount: 0.0
 - id,link: 20260511-100636
   registration_date: '2026-05-11'
   status: Livrée
@@ -136,4 +147,5 @@ items:
   amount: 45.05
   shipping_fee: 0.0
   payment_method: Carte bancaire
+  discount: 5.0
 title: Commandes

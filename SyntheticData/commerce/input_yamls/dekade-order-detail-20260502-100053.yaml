@@ -19,6 +19,7 @@ fields:
   amount: 159.55
   shipping_fee: 0.0
   payment_method: Bankoverschrijving
+  discount: 0.0
   sender_phone: +31 6 5924 8497
   sender_address: Stationsweg 135, 3011 AD Rotterdam
   recipient_phone: +31 6 5924 8497

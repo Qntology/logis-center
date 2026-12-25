@@ -752,7 +752,7 @@ def order_cols(shop: Shop, o: dict, detail: bool) -> list:
         Col(L(shop, "결제수단", "Payment"), o["payment_method"], "payment_method", o["payment_method"]),
         # 스키마 밖 숫자 열: 금액 필드와 헷갈리는 자리입니다.
         Col(L(shop, "적립금", "Rewards"), money(o["points"]), "", None),
-        Col(L(shop, "쿠폰할인", "Discount"), money(o["discount"]), "", None),
+        Col(L(shop, "쿠폰할인", "Discount"), money(o["discount"]), "discount", money_truth(o["discount"], shop)),
     ]
     if o["tracking"]:
         cols.insert(4, Col(L(shop, "운송장번호", "Tracking #"), o["tracking"], "tracking_number", o["tracking"]))
@@ -849,9 +849,9 @@ def review_cols(shop: Shop, x: dict, detail: bool) -> list:
         Col(L(shop, "번호", "ID"), x["id"], "id,link", x["id"], href=f"/admin/review/{x['id']}"),
         Col(L(shop, "상태", "Status"), x["status"], "status", x["status"]),
         Col(L(shop, "내용", "Review"), x["title"], "title", x["title"]),
-        Col(L(shop, "상품", "Product"), x["goods"], "", None),
+        Col(L(shop, "상품", "Product"), x["goods"], "goods", x["goods"]),
         Col(L(shop, "작성자", "Author"), x["name"], "name", x["name"]),
-        Col(L(shop, "평점", "Rating"), "★" * x["rating"], "", None),
+        Col(L(shop, "평점", "Rating"), "★" * x["rating"], "rating", x["rating"]),
         Col(L(shop, "작성일", "Posted"), fmt_date(x["registration_date"], ds), "registration_date", iso(x["registration_date"])),
     ]
 

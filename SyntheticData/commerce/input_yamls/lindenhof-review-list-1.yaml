@@ -11,61 +11,85 @@ items:
 - id,link: RV7011
   status: Ausstehend
   title: Zweiter Kauf und immer noch farblich wunderschön.
+  goods: Leichte Steppweste
   name: Leon Neumann
+  rating: 3
   registration_date: '2026-08-31'
 - id,link: RV7022
   status: Ausstehend
   title: Besser als erwartet, wirklich robust.
+  goods: Dokumentenablage
   name: Lena Hoffmann
+  rating: 3
   registration_date: '2026-09-23'
 - id,link: RV7033
   status: Freigegeben
   title: Besser als erwartet, wirklich farblich wunderschön.
+  goods: Leichte Steppweste
   name: Anna Neumann
+  rating: 3
   registration_date: '2026-05-10'
 - id,link: RV7044
   status: Freigegeben
   title: Besser als erwartet, wirklich farblich wunderschön.
+  goods: Geröstete Mandeln
   name: Anna Keller
+  rating: 3
   registration_date: '2026-05-03'
 - id,link: RV7055
   status: Freigegeben
   title: Zweiter Kauf und immer noch farblich wunderschön.
+  goods: Leichter Campingstuhl
   name: Felix Neumann
+  rating: 4
   registration_date: '2026-09-28'
 - id,link: RV7066
   status: Ausstehend
   title: Besser als erwartet, wirklich leicht.
+  goods: Transporttasche für Haustiere
   name: Marie Becker
+  rating: 5
   registration_date: '2026-06-03'
 - id,link: RV7077
   status: Ausstehend
   title: Zweiter Kauf und immer noch sauber verarbeitet.
+  goods: Luftdichtes Glasbehälter-Set
   name: Jonas Hoffmann
+  rating: 4
   registration_date: '2026-07-08'
 - id,link: RV7088
   status: Freigegeben
   title: Zweiter Kauf und immer noch leicht.
+  goods: Transporttasche für Haustiere
   name: Lukas Neumann
+  rating: 3
   registration_date: '2026-05-04'
 - id,link: RV7099
   status: Ausstehend
   title: Besser als erwartet, wirklich robust.
+  goods: Luftdichtes Glasbehälter-Set
   name: Paul Braun
+  rating: 4
   registration_date: '2026-07-10'
 - id,link: RV7110
   status: Ausgeblendet
   title: Zweiter Kauf und immer noch sauber verarbeitet.
+  goods: Luftdichtes Glasbehälter-Set
   name: Paul Schneider
+  rating: 5
   registration_date: '2026-05-30'
 - id,link: RV7121
   status: Freigegeben
   title: Zweiter Kauf und immer noch leicht.
+  goods: Kindergeschirr-Set
   name: Marie Becker
+  rating: 4
   registration_date: '2026-07-29'
 - id,link: RV7132
   status: Ausstehend
   title: Zweiter Kauf und immer noch farblich wunderschön.
+  goods: Reinigungsschaum mit niedrigem pH-Wert
   name: Felix Schulz
+  rating: 5
   registration_date: '2026-07-05'
 title: Produktbewertungen

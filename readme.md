@@ -36,7 +36,7 @@ All inference, embedding, and storage are performed **locally on the client**, w
 
 ### Commerce Pipeline
 - **Page Classification** — Automatically determines 6 types (`order / goods / tracking / review / coupon / event`) using vector cosine + structural signals (repeated rows, forms, headings).
-- **List Extraction** — Boa engine DOM traversal → LLM field matching → mutually exclusive assignment (1:1) for column-value mapping.
+- **List Extraction** — Census of the repeated structures in the DOM (remembered selectors and Boa engine traversal as the fallback) → all columns and fields assigned at once, one to one → LLM only for what is left.
 - **Detail Extraction** — Structural label-value pairs + field-by-field extraction using Qwen3 0.6B.
 - **Chunk Indexing** — Natural language segmentation → attribute tagging (PLINKO) → 768-dimensional `google/embeddinggemma-2` vectors (MRL 256d for compact dictionaries) → LanceDB `item_chunks`.
 - **Transliteration Aliases** — Additionally stores bidirectional transliteration vectors for multilingual cross-lingual search. Uses the single Qwen3.5-4B engine when ready, otherwise Qwen3.5 2B + pronunciation gate (with one-time 4B cache upgrade).

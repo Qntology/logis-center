@@ -11,61 +11,85 @@ items:
 - id,link: RV7011
   status: Hidden
   title: Second purchase and still sturdy.
+  goods: Silent mechanical keyboard
   name: Casey Langley
+  rating: 5
   registration_date: '2026-08-30'
 - id,link: RV7022
   status: Pending
   title: Packed with care and sturdy overall.
+  goods: Waterproof Bluetooth speaker
   name: Riley Whitfield
+  rating: 3
   registration_date: '2026-09-23'
 - id,link: RV7033
   status: Hidden
   title: Packed with care and lightweight overall.
+  goods: Fleece-lined zip hoodie
   name: Finley Langley
+  rating: 3
   registration_date: '2026-05-28'
 - id,link: RV7044
   status: Approved
   title: Packed with care and lightweight overall.
+  goods: Dog harness
   name: Avery Prescott
+  rating: 3
   registration_date: '2026-06-09'
 - id,link: RV7055
   status: Hidden
   title: Packed with care and well finished overall.
+  goods: Scorched brown rice crisps
   name: Finley Sinclair
+  rating: 4
   registration_date: '2026-08-15'
 - id,link: RV7066
   status: Approved
   title: Second purchase and still lovely in colour.
+  goods: High-capacity power bank
   name: Morgan Whitfield
+  rating: 5
   registration_date: '2026-05-22'
 - id,link: RV7077
   status: Approved
   title: Second purchase and still lightweight.
+  goods: Plush bunny doll
   name: Casey Sinclair
+  rating: 4
   registration_date: '2026-08-31'
 - id,link: RV7088
   status: Hidden
   title: Better than expected, really well finished.
+  goods: Folding trekking poles
   name: Avery Dorsey
+  rating: 4
   registration_date: '2026-06-17'
 - id,link: RV7099
   status: Approved
   title: Packed with care and sturdy overall.
+  goods: UV-blocking parasol
   name: Casey Whitfield
+  rating: 3
   registration_date: '2026-05-13'
 - id,link: RV7110
   status: Approved
   title: Better than expected, really lightweight.
+  goods: Rechargeable LED lantern
   name: Avery Ashby
+  rating: 5
   registration_date: '2026-05-05'
 - id,link: RV7121
   status: Approved
   title: Better than expected, really sturdy.
+  goods: Hypoallergenic kibble
   name: Rowan Mercer
+  rating: 4
   registration_date: '2026-05-25'
 - id,link: RV7132
   status: Approved
   title: Packed with care and lovely in colour overall.
+  goods: UV-blocking parasol
   name: Taylor Whitfield
+  rating: 4
   registration_date: '2026-06-28'
 title: Product reviews

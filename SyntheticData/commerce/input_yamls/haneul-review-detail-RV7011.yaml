@@ -11,6 +11,8 @@ fields:
   id,link: RV7011
   status: 승인
   title: 생각보다 색이 예뻐서 만족합니다.
+  goods: 비타민 C 세럼
   name: 권소율
+  rating: 5
   registration_date: '2026-08-02'
 title: 후기 보기

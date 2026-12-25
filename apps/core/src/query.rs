@@ -1039,6 +1039,13 @@ pub fn bank_excess(sims: &[f32]) -> Option<(f32, f32, usize)> {
     Some((z - expected, sims[ti], ti))
 }
 
+/// 가게에서 물은 것을 무역 서류로 넘겨도 되는가. 서식 쪽에 더 닮았더라도 질문이 서식의 이름을 불러야 합니다: "Felix Wagner 가 주문한 상품" 은
+/// 어느 가게 낱말보다 발주서(Purchase Order)와 닮았지만 가게의 주문을 묻습니다. 임베딩 모델을 바꾼 뒤 이런 질문의 절반이 서류로 가서 답을 잃었습니다.
+/// 이름만으로도 정하지 않습니다. "송장" 은 상업송장이기도 하고 운송장이기도 합니다
+fn asks_for_document(mentions: &[crate::utils::ai_utils::TradeDocMention], trade: f32, shop: f32) -> bool {
+    trade > shop && !mentions.is_empty()
+}
+
 pub async fn probe_trade_query<E: Fn(&str)>(
     model: &LogisModel,
     query: &str,
@@ -1114,7 +1121,7 @@ pub async fn probe_trade_query<E: Fn(&str)>(
     let (t_ex, t_top, t_idx) = bank_excess(&t_sims)?;
     let (c_ex, c_top, _) = bank_excess(&c_sims)?;
     let code = title_bank[t_idx].0.clone();
-    if t_ex > 0.0 && t_ex > c_ex {
+    if asks_for_document(&mentions, t_ex, c_ex) {
         emit(&format!(
             "[TRADE QUERY PROBE] 📄 서식 전문 뱅크 초과분 {:+.3} (최고 '{}' cos {:.4}, N={}) 이 커머스 개념 뱅크 초과분 {:+.3} (cos {:.4}, N={}) 을 앞섭니다. 두 뱅크의 최댓값 기대치 √(2lnN) 을 각각 뺀 값이므로 뱅크 크기 차이는 이미 상쇄되어 있습니다.",
             t_ex, code, t_top, t_sims.len(), c_ex, c_top, c_sims.len()
@@ -3159,4 +3166,34 @@ pub async fn ai_search_complex(
     IS_SEARCHING.store(false, Ordering::SeqCst);
     
     search_process
+}
+
+#[cfg(test)]
+mod tests {
+    use super::asks_for_document;
+    use crate::utils::ai_utils::trade_doc_mentions_exact;
+
+    #[test]
+    fn a_question_leaves_the_shop_only_for_a_document_it_names() {
+        // 초과분은 2026-12-25 에 잰 값이다. 셋 다 발주서나 인도지시서가 가게보다 가까웠지만 그 이름을 부르지 않는다
+        for (question, trade, shop) in [
+            ("Artikel, die Felix Wagner bestellt hat", 0.598, 0.052),
+            ("pedidos en abril que incluían Sudadera con cremallera forrada de polar", 0.268, -0.638),
+            ("Finley Marshさんが注文した商品", 0.815, -0.379),
+            ("products from returned orders", 0.4, 0.1),
+            ("Artikel aus zurückgesendeten Bestellungen", 0.129, 0.077),
+            ("zboží z vrácených objednávek", 0.337, 0.298),
+            ("'Willkommen zur ersten Bestellung' 쿠폰을 사용한 주문", 0.309, -0.179),
+        ] {
+            assert!(!asks_for_document(&trade_doc_mentions_exact(question), trade, shop), "{question}");
+        }
+        for (question, code) in [
+            ("bills of lading shipped by 株式会社ひなた工房", "BL"), ("commercial invoices for the parcel from Felixstowe", "CI"), ("Konnossemente, die Hinata verschifft hat", "BL"),
+            ("kterým konosamentem bylo odesláno zboží?", "BL"), ("conocimientos de embarque de los envíos de Hinata", "BL"), ("polizze di carico delle spedizioni di Hinata", "BL"), ("株式会社ひなた工房发运的提单", "BL"),
+        ] {
+            let named = trade_doc_mentions_exact(question);
+            assert!(named.iter().any(|mention| mention.codes.iter().any(|c| c == code)), "{question}: {named:?}");
+            assert!(asks_for_document(&named, 0.4, 0.1) && !asks_for_document(&named, 0.1, 0.4), "가게 쪽이 더 가까우면 가게에서 찾는다");
+        }
+    }
 }

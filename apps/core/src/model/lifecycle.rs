@@ -3,7 +3,6 @@ use crate::utils;
 use crate::utils::GpuDeviceExt;
 use anyhow::anyhow;
 use crate::models::qwen::generate::QwenVLGenerateModel;
-use crate::models::qwen3_5::generate::Qwen3_5GenerateModel;
 use crate::models::qwen3::generate::Qwen3GenerateModel;
 use crate::models::embedding::EmbeddingModel;
 use crate::openai_types::*;
@@ -896,13 +895,14 @@ impl LogisModel {
             }
             
             let path = self.qwen3_model_path.clone();
+            let settings = crate::utils::paths::qwen3_settings_dir(std::path::Path::new(&path)).to_string_lossy().into_owned();
             let dev = self.device_config.device.clone();
             let dtype = if self.is_cpu_mode || dev.is_vulkan() { Some(candle_core::DType::F32) } else { Some(candle_core::DType::BF16) };
             
             // 🌟 방금 만든 init_from_gguf 를 호출합니다!
             //    로더가 패닉해도(JoinError) 아래 실패 분기로 보내 current_size 를 거둡니다.
             let gen_result = tokio::task::spawn_blocking(move || -> anyhow::Result<Qwen3GenerateModel> {
-                Qwen3GenerateModel::init_from_gguf(&path, Some(&dev), dtype)
+                Qwen3GenerateModel::init_from_original(&path, &settings, Some(&dev), dtype)
             })
             .await
             .unwrap_or_else(|join_err| Err(anyhow!("Qwen3 load task join error: {}", join_err)));
@@ -968,6 +968,9 @@ impl LogisModel {
         let dtype = if target_device.is_cpu() || target_device.is_vulkan() { Some(candle_core::DType::F32) } else { Some(candle_core::DType::BF16) };
         let limit = self.max_tokens_limit;
         let path_clone = path.to_string();
+        let settings = crate::utils::paths::qwen3_settings_dir(std::path::Path::new(path)).to_string_lossy().into_owned();
+        // 처음 한 번의 변환은 아래 적재 시간 제한에 넣지 않는다
+        prepare_gguf(path, false, &self.device_config.device).await?;
         let handle_clone = self.app_handle.clone();
 
         let gen = match tokio::time::timeout(
@@ -975,7 +978,7 @@ impl LogisModel {
             tokio::task::spawn_blocking(move || {
                 let kv_root = crate::utils::paths::get_kv_dir();
                 QwenVLGenerateModel::init_with_config(
-                    &path_clone, None, None,
+                    &path_clone, Some(&settings), Some(&settings),
                     Some(&target_device), dev_id, Some(&target_device), dev_id, dtype, Some(limit as usize),
                     force_text_only, baking_only, is_disk_swap, kv_root
                 )
@@ -1674,17 +1677,14 @@ impl LogisModel {
             }
             let path = self.qwen3_5_model_path.clone();
             let dev = self.device_config.device.clone();
+            if let Err(e) = prepare_gguf(&path, needs_vision, &dev).await {
+                *self.current_size.lock().await = None;
+                return Err(e);
+            }
             let load_result = tokio::time::timeout(
                 std::time::Duration::from_secs(180),
                 tokio::task::spawn_blocking(move || {
-                    let gguf_files = crate::utils::find_type_files(&path, "gguf").unwrap_or_default();
-                    let model_gguf = gguf_files.iter().find(|f| !f.contains("mmproj")).cloned().ok_or_else(|| anyhow::anyhow!("No model GGUF found"))?;
-                    let mmproj_gguf = if needs_vision {
-                        gguf_files.iter().find(|f| f.contains("mmproj")).cloned()
-                    } else {
-                        None
-                    };
-                    Qwen3_5GenerateModel::init_from_gguf(&model_gguf, mmproj_gguf.as_deref(), Some(&dev))
+                    logis_llm::base_gguf::load_qwen35(std::path::Path::new(&path), needs_vision, &dev)
                 })
             ).await;
             let gen = match load_result {
@@ -1926,8 +1926,7 @@ impl LogisModel {
             println!("🚀 [MODEL] Running in default mode ({}) on shared device {:?}", config.name, config.device);
         }
 
-        let app_dir = crate::utils::get_app_dir();
-        let base_path = app_dir.join("models");
+        use crate::utils::paths;
         let normalize_path = |path: std::path::PathBuf| -> String {
             let s = path.to_string_lossy().to_string();
             if s.starts_with(r"\\?\") {
@@ -1937,10 +1936,10 @@ impl LogisModel {
             }
         };
 
-        let qwen_model_path = normalize_path(base_path.join("Qwen3-0.6B-Instruct-gguf")); 
-        let qwen3_model_path = normalize_path(base_path.join("Qwen3-0.6B-Instruct-gguf")); 
-        let qwen3_5_model_path = normalize_path(base_path.join("Qwen3.5-2B-Instruct-gguf"));
-        let embedding_path = base_path.join(logis_schema::embed_space::EMBED_MODEL_DIR_NAME);
+        let qwen3_model_path = normalize_path(paths::model_dir(&paths::QWEN3_DIRS, paths::has_weights));
+        let qwen_model_path = qwen3_model_path.clone();
+        let qwen3_5_model_path = normalize_path(paths::model_dir(&paths::QWEN35_DIRS, paths::has_weights));
+        let embedding_path = paths::embedding_dir();
 
         let max_tokens_limit = 65536; 
 
@@ -1969,3 +1968,16 @@ impl LogisModel {
     }
 }
 
+/// 원본에서 GGUF 를 만들어 둔다. 이미 있으면 바로 돌아온다.
+async fn prepare_gguf(dir: &str, vision: bool, device: &candle_core::Device) -> anyhow::Result<()> {
+    let (dir, device) = (std::path::PathBuf::from(dir), device.clone());
+    tokio::task::spawn_blocking(move || {
+        let precision = logis_llm::base_gguf::choose(&dir, &device);
+        logis_llm::base_gguf::text_gguf_as(&dir, precision, &|_, _| {})?;
+        if vision {
+            logis_llm::base_gguf::vision_gguf(&dir)?;
+        }
+        Ok(())
+    })
+    .await?
+}

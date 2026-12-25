@@ -162,8 +162,42 @@ pub fn repo_id(code: &str) -> String {
     format!("{}/{}", LANG_LLM_OWNER, repo_name(code))
 }
 
+/// 언어 엔진의 폴더. 전체 언어판(원본)과 어휘를 잘라 낸 판은 나란히 있고 서로 덮어쓰지 않는다.
+///  · `LOGIS_LANG_MODEL_DIR`: 폴더를 직접 정한다
+///  · `LOGIS_LANG_VARIANT=core12`: `lc_trim_artifact` 로 만든 12개 언어판(`Qwen3.5-4B-lc-trim-all12-…`). 없으면 알리고 원본을 쓴다
+///  · 그 밖: 원본. 문서 언어만 남기는 trimming 은 파일을 바꾸지 않고 실행할 때 한다 (`models::common::vocab_trim`)
 pub fn model_dir(code: &str) -> PathBuf {
-    crate::utils::get_app_dir().join("models").join(repo_name(code))
+    if let Some(dir) = std::env::var_os("LOGIS_LANG_MODEL_DIR").filter(|v| !v.is_empty()) {
+        return PathBuf::from(dir);
+    }
+    if wants_trimmed(&std::env::var("LOGIS_LANG_VARIANT").unwrap_or_default()) {
+        let own = crate::utils::get_app_dir().join("models");
+        let store = premium_discount_manifest::models::Store::open();
+        if let Some(dir) = std::iter::once(own.as_path()).chain(store.roots()).find_map(|root| trimmed_dir(root, &repo_name(code))) {
+            return dir;
+        }
+        static TOLD: std::sync::Once = std::sync::Once::new();
+        TOLD.call_once(|| println!("[LANG-LLM] LOGIS_LANG_VARIANT=core12 이지만 12개 언어판이 없어 전체 언어 원본을 씁니다"));
+    }
+    crate::utils::paths::model_dir(&[&repo_name(code)], |dir| weight_bytes(dir) >= LANG_LLM_MIN_WEIGHT_BYTES)
+}
+
+fn wants_trimmed(variant: &str) -> bool {
+    matches!(variant.trim().to_ascii_lowercase().as_str(), "core12" | "trimmed_core12" | "trimmed")
+}
+
+/// `root` 에서 `model` 의 12개 언어판. 여러 판이면 이름이 가장 나중인 것.
+fn trimmed_dir(root: &Path, model: &str) -> Option<PathBuf> {
+    let prefix = format!("{model}-lc-trim-");
+    let mut found: Vec<PathBuf> = std::fs::read_dir(root)
+        .ok()?
+        .flatten()
+        .filter(|e| e.file_name().to_string_lossy().strip_prefix(&prefix).is_some_and(|rest| rest.starts_with("all12-") || rest.starts_with("core12-")))
+        .map(|e| e.path())
+        .filter(|dir| dir.join("trim_manifest.json").is_file())
+        .collect();
+    found.sort();
+    found.pop()
 }
 
 fn file_url(code: &str, file: &str) -> String {
@@ -1486,15 +1520,9 @@ async fn convert_runtime(code: &str, app: &crate::sink::Sink, task_id: &str) -> 
 }
 
 fn installed_codes() -> Vec<String> {
-    let root = crate::utils::get_app_dir().join("models");
     let mut out: Vec<String> = Vec::new();
-    if let Ok(rd) = std::fs::read_dir(&root) {
-        for e in rd.flatten() {
-            let name = e.file_name().to_string_lossy().to_string();
-            if name == LANG_ENGINE && !out.iter().any(|c| c == LANG_ENGINE) {
-                out.push(LANG_ENGINE.to_string());
-            }
-        }
+    if model_dir(LANG_ENGINE).is_dir() {
+        out.push(LANG_ENGINE.to_string());
     }
     if let Ok(m) = STATES.lock() {
         for k in m.keys() {
@@ -2215,5 +2243,26 @@ mod translit_engine_tests {
             "hs_code": "6109100000"
         });
         assert_eq!(translit_demand(&item, "ko"), 1);
+    }
+}
+
+#[cfg(test)]
+mod variant_dir_tests {
+    use super::*;
+
+    #[test]
+    fn the_twelve_language_build_lies_beside_the_original() {
+        let since = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+        let root = std::env::temp_dir().join(format!("logis-variant-{}-{since}", std::process::id()));
+        for name in ["Qwen3.5-4B", "Qwen3.5-4B-lc-trim-ko+en-k32768-v1", "Qwen3.5-4B-lc-trim-all12-k65536-v1", "Qwen3.5-4B-lc-trim-all12-k65536-v2"] {
+            std::fs::create_dir_all(root.join(name)).unwrap();
+        }
+        assert_eq!(trimmed_dir(&root, LANG_ENGINE), None, "검증표가 없는 폴더는 쓰지 않는다");
+        for name in ["Qwen3.5-4B-lc-trim-ko+en-k32768-v1", "Qwen3.5-4B-lc-trim-all12-k65536-v1", "Qwen3.5-4B-lc-trim-all12-k65536-v2"] {
+            std::fs::write(root.join(name).join("trim_manifest.json"), "{}").unwrap();
+        }
+        assert_eq!(trimmed_dir(&root, LANG_ENGINE), Some(root.join("Qwen3.5-4B-lc-trim-all12-k65536-v2")));
+        assert_eq!(trimmed_dir(&root, "Qwen3.5-2B"), None);
+        assert!(wants_trimmed("core12") && !wants_trimmed("") && !wants_trimmed("full"));
     }
 }

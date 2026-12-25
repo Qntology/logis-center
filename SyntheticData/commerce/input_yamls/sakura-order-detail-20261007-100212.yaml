@@ -19,6 +19,7 @@ fields:
   amount: 24840
   shipping_fee: 0
   payment_method: クレジットカード
+  discount: 0
   sender_phone: 090-1260-8870
   sender_address: 〒231-0011 神奈川県横浜市中区栄町9-24-14
   recipient_phone: 090-7006-4760

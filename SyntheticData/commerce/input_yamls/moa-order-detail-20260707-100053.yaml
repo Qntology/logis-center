@@ -19,6 +19,7 @@ fields:
   amount: 34700
   shipping_fee: 3000
   payment_method: 간편결제
+  discount: 0
   sender_phone: 010-9460-5900
   sender_address: 서울특별시 성동구 왕십리로 261 12층
   recipient_phone: 010-8673-9475

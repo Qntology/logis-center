@@ -237,7 +237,7 @@ fn gpu_qwen3_load_unload_returns_vram() {
         println!("LOGIS_TEST_MODELS=1 이 아니라 건너뜁니다.");
         return;
     }
-    let dir = crate::common::models_dir().join("Qwen3-0.6B-Instruct-gguf");
+    let dir = crate::common::qwen3_dir();
     if !dir.exists() {
         return crate::common::skip_or_fail(&format!("모델 디렉터리 {} 가 없습니다", dir.display()));
     }

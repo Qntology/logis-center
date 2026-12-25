@@ -13,6 +13,7 @@ fields:
   quantity: 2
   amount: 7280
   payment_method: 銀行振込
+  discount: 540
   sender_phone: 090-3147-9798
   recipient_address: 〒530-0001 大阪府大阪市北区緑町8-7-20
   recipient_phone: 090-3147-9798

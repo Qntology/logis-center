@@ -19,6 +19,7 @@ use crate::model::LogisModel;
 use crate::store::VectorStore;
 
 pub mod model;
+pub mod model_fetch;
 pub mod store;
 pub mod logic;
 pub mod scheduler;

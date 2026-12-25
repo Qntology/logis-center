@@ -11,6 +11,8 @@ fields:
   id,link: RV7011
   status: 已通过
   title: 第二次购买了，依然很轻便。
+  goods: 真空保温杯
   name: 周洋
+  rating: 3
   registration_date: '2026-06-10'
 title: 评价内容

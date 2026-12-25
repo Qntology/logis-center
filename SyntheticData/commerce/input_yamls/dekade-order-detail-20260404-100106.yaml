@@ -19,6 +19,7 @@ fields:
   amount: 68.25
   shipping_fee: 0.0
   payment_method: Bankoverschrijving
+  discount: 0.0
   sender_phone: +31 6 8675 7955
   sender_address: Stationsweg 143, 3511 LX Utrecht
   recipient_phone: +31 6 8675 7955

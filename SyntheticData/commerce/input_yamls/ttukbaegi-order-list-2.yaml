@@ -19,6 +19,7 @@ items:
   amount: 239200
   shipping_fee: 0
   payment_method: 신용카드
+  discount: 0
 - id,link: 20260715-100742
   registration_date: '2026-07-15'
   status: 결제완료
@@ -29,6 +30,7 @@ items:
   amount: 222390
   shipping_fee: 0
   payment_method: 간편결제
+  discount: 24710
 - id,link: 20260526-100795
   registration_date: '2026-05-26'
   status: 상품준비중
@@ -39,6 +41,7 @@ items:
   amount: 203580
   shipping_fee: 0
   payment_method: 무통장입금
+  discount: 22620
 - id,link: 20260707-100848
   registration_date: '2026-07-07'
   status: 배송완료
@@ -50,6 +53,7 @@ items:
   amount: 41100
   shipping_fee: 3000
   payment_method: 간편결제
+  discount: 0
 - id,link: 20261003-100901
   registration_date: '2026-10-03'
   status: 배송완료
@@ -61,6 +65,7 @@ items:
   amount: 33000
   shipping_fee: 3000
   payment_method: 신용카드
+  discount: 0
 - id,link: 20260909-100954
   registration_date: '2026-09-09'
   status: 입금대기
@@ -71,6 +76,7 @@ items:
   amount: 142900
   shipping_fee: 0
   payment_method: 간편결제
+  discount: 0
 - id,link: 20260625-101007
   registration_date: '2026-06-25'
   status: 배송완료
@@ -82,6 +88,7 @@ items:
   amount: 47280
   shipping_fee: 3000
   payment_method: 간편결제
+  discount: 4920
 - id,link: 20260906-101060
   registration_date: '2026-09-06'
   status: 취소
@@ -92,6 +99,7 @@ items:
   amount: 473800
   shipping_fee: 0
   payment_method: 무통장입금
+  discount: 0
 - id,link: 20260626-101113
   registration_date: '2026-06-26'
   status: 배송완료
@@ -103,6 +111,7 @@ items:
   amount: 152500
   shipping_fee: 0
   payment_method: 신용카드
+  discount: 0
 - id,link: 20260407-101166
   registration_date: '2026-04-07'
   status: 배송완료
@@ -114,6 +123,7 @@ items:
   amount: 132570
   shipping_fee: 0
   payment_method: 신용카드
+  discount: 14730
 - id,link: 20260423-101219
   registration_date: '2026-04-23'
   status: 상품준비중
@@ -124,6 +134,7 @@ items:
   amount: 225900
   shipping_fee: 0
   payment_method: 무통장입금
+  discount: 25100
 - id,link: 20260714-101272
   registration_date: '2026-07-14'
   status: 결제완료
@@ -134,4 +145,5 @@ items:
   amount: 75100
   shipping_fee: 0
   payment_method: 무통장입금
+  discount: 0
 title: 주문내역 관리

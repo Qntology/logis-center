@@ -109,7 +109,7 @@ def order_cols(sv, w, o, detail=False) -> list:
         Col(T(sv, "수량", "Qty"), str(sum(l["qty"] for l in o["lines"])), "quantity", sum(l["qty"] for l in o["lines"])),
         Col(T(sv, "결제금액", "Total"), money(sv, o["amount"]), "amount", mtruth(sv, o["amount"])),
         Col(T(sv, "결제수단", "Payment"), W.label(sv, o["payment"]), "payment_method", W.label(sv, o["payment"])),
-        Col(T(sv, "쿠폰할인", "Discount"), money(sv, o["discount"]), "", None),
+        Col(T(sv, "쿠폰할인", "Discount"), money(sv, o["discount"]), "discount", mtruth(sv, o["discount"])),
     ]
     cp = by_cp.get(o["coupon"])
     cols.append(Col(T(sv, "쿠폰", "Coupon"), cp["title"] if cp else "-", "", None, href=coupon_href(cp["id"]) if cp else ""))
@@ -149,7 +149,7 @@ def ship_cols(sv, w, s, detail=False) -> list:
         Col(T(sv, "배송상태", "Status"), W.label(sv, status), "status", W.label(sv, status)),
         Col(T(sv, "상품", "Items"), label_text, "title", main, href=goods_href(s["goods"][0])),
         Col(T(sv, "발송일", "Shipped on"), dt(sv, s["shipped"]), "shipping_date", iso(s["shipped"])),
-        Col(T(sv, "배송완료일", "Delivered on"), dt(sv, s["delivered"]) if s["delivered"] else "-", "", None),
+        Col(T(sv, "배송완료일", "Delivered on"), dt(sv, s["delivered"]) if s["delivered"] else "-", "delivered_at" if s["delivered"] else "", iso(s["delivered"]) if s["delivered"] else None),
         Col(T(sv, "받는분", "Recipient"), s["receiver"]["name"], "recipient_name", s["receiver"]["name"]),
         Col(T(sv, "주문번호", "Order #"), s["order"], "", None, href=order_href(s["order"])),
     ]
@@ -161,10 +161,10 @@ def review_cols(sv, w, x, detail=False) -> list:
         Col(T(sv, "번호", "ID"), x["id"], "id,link", x["id"], href=f"/admin/review/view?rv_id={x['id']}"),
         Col(T(sv, "상태", "Status"), W.label(sv, x["status"]), "status", W.label(sv, x["status"])),
         Col(T(sv, "내용", "Review"), x["text"], "title", x["text"]),
-        Col(T(sv, "상품", "Product"), by[x["goods"]]["title"], "", None, href=goods_href(x["goods"])),
+        Col(T(sv, "상품", "Product"), by[x["goods"]]["title"], "goods", by[x["goods"]]["title"], href=goods_href(x["goods"])),
         Col(T(sv, "주문번호", "Order #"), x["order"], "", None, href=order_href(x["order"])),
         Col(T(sv, "작성자", "Author"), x["author"], "name", x["author"]),
-        Col(T(sv, "평점", "Rating"), "★" * x["rating"] + "☆" * (5 - x["rating"]), "", None),
+        Col(T(sv, "평점", "Rating"), "★" * x["rating"] + "☆" * (5 - x["rating"]), "rating", x["rating"]),
         Col(T(sv, "작성일", "Posted"), dt(sv, x["posted"]), "registration_date", iso(x["posted"])),
     ]
 

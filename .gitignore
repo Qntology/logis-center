@@ -29,6 +29,7 @@ trade/model_offload/
 trade/conda_env/
 
 apps/mobile/target/
+/target-*/
 apps/mobile/gen/android/app/build/outputs
 apps/desktop/browser_profiles/*
 workers/*/node_modules/

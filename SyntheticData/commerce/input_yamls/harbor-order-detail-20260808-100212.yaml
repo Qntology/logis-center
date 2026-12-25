@@ -18,6 +18,7 @@ fields:
   amount: 68.85
   shipping_fee: 0.0
   payment_method: Credit card
+  discount: 7.65
   sender_phone: +1-909-555-0117
   sender_address: 795 Willow Ct, Madison, WI 53703
   recipient_phone: +1-909-555-0117

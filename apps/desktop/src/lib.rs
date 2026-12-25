@@ -545,8 +545,7 @@ async fn check_model_status() -> Result<serde_json::Value, String> {
 }
 
 async fn check_model_status_body() -> Result<serde_json::Value, String> {
-    let app_dir = crate::utils::get_app_dir();
-    let base_path = app_dir.join("models");
+    use logis_app::utils::paths;
 
     // 🌟 [CRITICAL FIX] 특정 폴더 내에 10MB 이상의 GGUF 또는 SAFETENSORS 파일이 존재하는지 검사하도록 조건 확장
     let has_valid_model = |dir: &std::path::PathBuf| -> bool {
@@ -560,9 +559,9 @@ async fn check_model_status_body() -> Result<serde_json::Value, String> {
         }
     };
     
-    let qwen3_dir = base_path.join("Qwen3-0.6B-Instruct-gguf");
-    let qwen3_5_dir = base_path.join("Qwen3.5-2B-Instruct-gguf");
-    let embed_dir = base_path.join(logis_app::models::embedding::EMBED_MODEL_DIR_NAME);
+    let qwen3_dir = paths::model_dir(&paths::QWEN3_DIRS, paths::has_weights);
+    let qwen3_5_dir = paths::model_dir(&paths::QWEN35_DIRS, paths::has_weights);
+    let embed_dir = paths::embedding_dir();
 
     let embed_ready = has_valid_model(&embed_dir)
         && embed_dir.join("config.json").exists()
@@ -575,7 +574,7 @@ async fn check_model_status_body() -> Result<serde_json::Value, String> {
 
     // 🌟 [STANZA] 변환본이 있는 12개 언어 (stanza-onnx-export format 2). vocab.json 과 그 파일 목록이 모두 있어야 설치로 봅니다.
     for (lang, code) in crate::stanza::UI_LANGS.iter() {
-        let stanza_dir = base_path.join("stanza").join(code);
+        let stanza_dir = crate::stanza::models_root().join(code);
         status_map.insert(format!("stanza_{}", lang), serde_json::json!(crate::stanza::is_installed(&stanza_dir)));
     }
 

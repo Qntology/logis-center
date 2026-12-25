@@ -13,6 +13,7 @@ items:
   quantity: 4
   amount: 152920
   payment_method: Wire transfer
+  discount: 26980
 - id,link: 20260621-300710
   registration_date: '2026-06-21'
   status: 배송완료
@@ -23,6 +24,7 @@ items:
   quantity: 6
   amount: 240040
   payment_method: Credit card
+  discount: 42360
 - id,link: 20260612-300142
   registration_date: '2026-06-12'
   status: 배송완료
@@ -33,6 +35,7 @@ items:
   quantity: 1
   amount: 45400
   payment_method: Credit card
+  discount: 0
 - id,link: 20260609-300923
   registration_date: '2026-06-09'
   status: 배송완료
@@ -43,6 +46,7 @@ items:
   quantity: 3
   amount: 96800
   payment_method: Credit card
+  discount: 3000
 - id,link: 20260608-300071
   registration_date: '2026-06-08'
   status: 배송완료
@@ -53,6 +57,7 @@ items:
   quantity: 6
   amount: 241800
   payment_method: Digital wallet
+  discount: 0
 - id,link: 20260528-301633
   registration_date: '2026-05-28'
   status: 배송완료
@@ -63,6 +68,7 @@ items:
   quantity: 3
   amount: 181600
   payment_method: Credit card
+  discount: 0
 - id,link: 20260527-301136
   registration_date: '2026-05-27'
   status: 배송완료
@@ -73,6 +79,7 @@ items:
   quantity: 2
   amount: 79800
   payment_method: Credit card
+  discount: 3000
 - id,link: 20260520-300355
   registration_date: '2026-05-20'
   status: 배송완료
@@ -83,6 +90,7 @@ items:
   quantity: 1
   amount: 46500
   payment_method: Credit card
+  discount: 0
 - id,link: 20260519-301562
   registration_date: '2026-05-19'
   status: 배송완료
@@ -93,6 +101,7 @@ items:
   quantity: 1
   amount: 34050
   payment_method: Wire transfer
+  discount: 3450
 - id,link: 20260517-301704
   registration_date: '2026-05-17'
   status: 배송완료
@@ -103,6 +112,7 @@ items:
   quantity: 3
   amount: 51000
   payment_method: Credit card
+  discount: 0
 - id,link: 20260428-300852
   registration_date: '2026-04-28'
   status: 배송완료
@@ -113,6 +123,7 @@ items:
   quantity: 4
   amount: 183300
   payment_method: Wire transfer
+  discount: 0
 - id,link: 20260425-301420
   registration_date: '2026-04-25'
   status: 배송중
@@ -123,6 +134,7 @@ items:
   quantity: 3
   amount: 108200
   payment_method: Wire transfer
+  discount: 0
 - id,link: 20260423-301917
   registration_date: '2026-04-23'
   status: 배송완료
@@ -133,6 +145,7 @@ items:
   quantity: 5
   amount: 326900
   payment_method: Digital wallet
+  discount: 0
 - id,link: 20260419-301775
   registration_date: '2026-04-19'
   status: 배송완료
@@ -143,6 +156,7 @@ items:
   quantity: 1
   amount: 18800
   payment_method: Wire transfer
+  discount: 0
 - id,link: 20260417-300426
   registration_date: '2026-04-17'
   status: 배송완료
@@ -153,6 +167,7 @@ items:
   quantity: 1
   amount: 17220
   payment_method: Credit card
+  discount: 1580
 - id,link: 20260403-301491
   registration_date: '2026-04-03'
   status: 배송완료
@@ -163,3 +178,4 @@ items:
   quantity: 5
   amount: 206400
   payment_method: Digital wallet
+  discount: 0

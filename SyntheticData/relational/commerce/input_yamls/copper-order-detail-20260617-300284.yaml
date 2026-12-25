@@ -13,6 +13,7 @@ fields:
   quantity: 3
   amount: 33.41
   payment_method: Credit card
+  discount: 5.49
   sender_phone: +1-309-555-0112
   recipient_address: 6984 Cedar Ln, Portland, OR 97205
   recipient_phone: +1-309-555-0112

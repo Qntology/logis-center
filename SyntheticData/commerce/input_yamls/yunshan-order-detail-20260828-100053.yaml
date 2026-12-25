@@ -19,6 +19,7 @@ fields:
   amount: 197.4
   shipping_fee: 15.8
   payment_method: 银行转账
+  discount: 0.0
   sender_phone: 138 7936 7420
   sender_address: 上海市浦东新区和平街26号3栋1203室
   recipient_phone: 139 7491 2518

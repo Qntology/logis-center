@@ -11,6 +11,8 @@ fields:
   id,link: RV7011
   status: 승인
   title: 포장이 꼼꼼했고 튼튼해서 괜찮습니다.
+  goods: 서류 정리함
   name: 오주원
+  rating: 4
   registration_date: '2026-06-01'
 title: 후기 보기

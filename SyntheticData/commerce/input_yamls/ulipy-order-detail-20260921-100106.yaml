@@ -18,6 +18,7 @@ fields:
   amount: 1140
   shipping_fee: 0
   payment_method: Digitální peněženka
+  discount: 0
   sender_phone: +420 705 675 843
   sender_address: Školní 77, 110 00 Praha
   recipient_phone: +420 764 312 732

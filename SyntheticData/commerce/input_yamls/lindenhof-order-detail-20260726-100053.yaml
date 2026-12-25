@@ -18,6 +18,7 @@ fields:
   amount: 174.42
   shipping_fee: 0.0
   payment_method: Kreditkarte
+  discount: 19.38
   sender_phone: +49 164 53197375
   sender_address: Bahnhofstraße 148, 79098 Freiburg
   recipient_phone: +49 110 20175125

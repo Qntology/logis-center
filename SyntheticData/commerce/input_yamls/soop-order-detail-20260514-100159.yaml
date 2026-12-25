@@ -18,6 +18,7 @@ fields:
   amount: 67600
   shipping_fee: 0
   payment_method: 간편결제
+  discount: 0
   sender_phone: 010-2836-2736
   sender_address: 부산광역시 수영구 광남로 345
   recipient_phone: 010-4345-5225

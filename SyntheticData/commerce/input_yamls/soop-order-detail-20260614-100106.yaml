@@ -18,6 +18,7 @@ fields:
   amount: 105800
   shipping_fee: 0
   payment_method: 무통장입금
+  discount: 0
   sender_phone: 010-3828-4580
   sender_address: 경기도 고양시 일산동구 중앙로 22
   recipient_phone: 010-3828-4580

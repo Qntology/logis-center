@@ -18,6 +18,7 @@ fields:
   amount: 596.3
   shipping_fee: 0.0
   payment_method: 银行转账
+  discount: 0.0
   sender_phone: 131 6488 6100
   sender_address: 浙江省杭州市西湖区解放路48号2栋602室
   recipient_phone: 130 9589 7408

@@ -19,6 +19,7 @@ fields:
   amount: 182.07
   shipping_fee: 0.0
   payment_method: Carte bancaire
+  discount: 20.23
   sender_phone: +33 6 70 13 71 46
   sender_address: 112 rue du Moulin, 44000 Nantes
   recipient_phone: +33 6 70 13 71 46

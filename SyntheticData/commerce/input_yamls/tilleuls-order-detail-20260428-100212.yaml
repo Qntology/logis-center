@@ -18,6 +18,7 @@ fields:
   amount: 14.6
   shipping_fee: 2.05
   payment_method: Carte bancaire
+  discount: 0.0
   sender_phone: +33 6 54 30 38 37
   sender_address: 33 rue du Moulin, 75011 Paris
   recipient_phone: +33 6 54 30 38 37

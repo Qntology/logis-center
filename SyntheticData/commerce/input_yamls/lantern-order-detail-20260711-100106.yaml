@@ -19,6 +19,7 @@ fields:
   amount: 44.91
   shipping_fee: 0.0
   payment_method: Credit card
+  discount: 4.99
   sender_phone: +1-445-555-0174
   sender_address: 1757 Alder St, Burlington, VT 05401
   recipient_phone: +1-445-555-0174

@@ -18,6 +18,7 @@ fields:
   amount: 4875
   shipping_fee: 330
   payment_method: クレジットカード
+  discount: 505
   sender_phone: 090-0202-2431
   sender_address: 〒530-0001 大阪府大阪市北区桜丘4-10-8
   recipient_phone: 090-6962-0561

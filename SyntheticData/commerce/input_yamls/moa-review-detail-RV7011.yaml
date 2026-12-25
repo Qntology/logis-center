@@ -11,6 +11,8 @@ fields:
   id,link: RV7011
   status: 대기중
   title: 생각보다 튼튼해서 만족합니다.
+  goods: 노트북 거치대
   name: 권지우
+  rating: 5
   registration_date: '2026-08-27'
 title: 후기 보기

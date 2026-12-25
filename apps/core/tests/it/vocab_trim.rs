@@ -95,12 +95,11 @@ impl Gen {
     fn load(kind: &str, dev: &Device) -> anyhow::Result<Self> {
         Ok(match kind {
             "q3" => {
-                let dir = models_dir().join("Qwen3-0.6B-Instruct-gguf");
+                let dir = crate::common::qwen3_dir();
                 Self::Q3(logis_app::models::qwen3::generate::Qwen3GenerateModel::init_from_gguf(dir.to_str().unwrap(), Some(dev), Some(DType::BF16))?)
             }
             "q35" => {
-                let f = models_dir().join("Qwen3.5-2B-Instruct-gguf").join("Qwen3.5-2B-Q8_0.gguf");
-                Self::Q35(Box::new(logis_app::models::qwen3_5::generate::Qwen3_5GenerateModel::init_from_gguf(f.to_str().unwrap(), None, Some(dev))?))
+                Self::Q35(Box::new(logis_llm::base_gguf::load_qwen35(&crate::common::qwen35_dir(), false, dev)?))
             }
             _ => {
                 let dir = logis_app::model::lang_llm::model_dir(logis_app::model::lang_llm::LANG_ENGINE);
@@ -111,8 +110,8 @@ impl Gen {
 
     fn available(kind: &str) -> bool {
         match kind {
-            "q3" => models_dir().join("Qwen3-0.6B-Instruct-gguf").join("Qwen3-0.6B-Q8_0.gguf").exists(),
-            "q35" => models_dir().join("Qwen3.5-2B-Instruct-gguf").join("Qwen3.5-2B-Q8_0.gguf").exists(),
+            "q3" => logis_app::utils::paths::has_weights(&crate::common::qwen3_dir()),
+            "q35" => logis_app::utils::paths::has_weights(&crate::common::qwen35_dir()),
             _ => logis_app::model::lang_llm::is_ready(logis_app::model::lang_llm::LANG_ENGINE),
         }
     }
@@ -130,7 +129,7 @@ impl Gen {
             Self::Q35(g) => g.tokenizer.tokenizer.clone(),
             Self::Q3(_) => {
                 let _ = kind;
-                logis_app::tokenizer::TokenizerModel::init(models_dir().join("Qwen3-0.6B-Instruct-gguf").to_str().unwrap())?.tokenizer
+                logis_app::tokenizer::TokenizerModel::init(crate::common::qwen3_dir().to_str().unwrap())?.tokenizer
             }
         })
     }
@@ -467,8 +466,10 @@ fn vocab_trim_image() -> R {
         return Ok(());
     };
     let Some(dev) = gpu() else { return Ok(()) };
-    let base = models_dir().join("Qwen3.5-2B-Instruct-gguf");
-    let (model, mmproj) = (base.join("Qwen3.5-2B-Q8_0.gguf"), base.join("mmproj-BF16.gguf"));
+    let base = crate::common::qwen35_dir();
+    let none = std::path::PathBuf::new;
+    let model = logis_llm::base_gguf::text_gguf(&base, &|_, _| {}).unwrap_or_else(|_| none());
+    let mmproj = logis_llm::base_gguf::vision_gguf(&base).ok().flatten().unwrap_or_else(none);
     if !model.exists() || !mmproj.exists() {
         println!("[TRIM-TEST] {base:?} 없음 → 건너뜀");
         return Ok(());
@@ -857,8 +858,8 @@ fn alphaedge_head_to_head() -> R {
     let Some(dev) = gpu() else { return Ok(()) };
     let kind = std::env::var("LOGIS_BENCH_MODEL_KIND").unwrap_or_else(|_| "q3".into());
     let default_ref = match kind.as_str() {
-        "q3" => models_dir().join("Qwen3-0.6B-Instruct-gguf"),
-        "q35" => models_dir().join("Qwen3.5-2B-Instruct-gguf"),
+        "q3" => crate::common::qwen3_dir(),
+        "q35" => crate::common::qwen35_dir(),
         _ => logis_app::model::lang_llm::model_dir(logis_app::model::lang_llm::LANG_ENGINE),
     };
     let ref_dir = std::env::var("LOGIS_BENCH_REF_DIR").map(PathBuf::from).unwrap_or(default_ref);

@@ -21,6 +21,8 @@ pub use logis_bias::entity;
 pub mod relay_ledger;
 pub mod trading;
 pub mod list_census;
+pub mod label_table;
+pub mod page_kind;
 
 use crate::scheduler::translit::generate_transliteration_aliases;
 use crate::scheduler::indexing::{upsert_alias_chunks, index_item_chunks, save_item};
@@ -788,16 +790,8 @@ pub async fn process_task(
 
         let _ = app_handle.emit("extraction-progress", &payload);
 
-        let extracted_text = crate::parsers::extract_document_text(file_path).unwrap_or_else(|e| format!("Document Parsing Error: {}", e));
-
-        let fake_html = extracted_text.lines()
-            .map(|line| {
-                let safe_line = line.replace("<", "&lt;").replace(">", "&gt;");
-                format!("<div>{}</div>", safe_line)
-            })
-            .collect::<Vec<_>>()
-            .join("\n");
-        format!("<html><body>{}</body></html>", fake_html)
+        // 표와 제목의 구조를 살려 읽어 웹 화면과 같은 길에 태웁니다
+        crate::parsers::document_html(file_path).unwrap_or_else(|e| format!("<html><body><div>Document Parsing Error: {}</div></body></html>", e))
     } else if let Some(raw_html) = task_data.get("html").and_then(|s| s.as_str()) {
         let content = raw_html.to_string();
         if let Some(obj) = task_data.as_object_mut() { obj.remove("html"); }
@@ -861,17 +855,7 @@ pub async fn process_task(
     //
     //  ── 수정 ──
     //   판정 입력을 '본문 텍스트만' 으로 통일합니다. 어휘 사전이 아니라 입력 정제입니다.
-    let lang_probe_text: String = {
-        let mut out = String::new();
-        for line in light_pug.lines() {
-            let t = match line.find('|') { Some(p) => line[p + 1..].trim(), None => continue };
-            if t.chars().count() < 2 { continue; }
-            out.push_str(t);
-            out.push('\n');
-            if out.len() > 8000 { break; }
-        }
-        if out.trim().is_empty() { light_pug.clone() } else { out }
-    };
+    let lang_probe_text = crate::utils::lang_utils::text_of_pug(&light_pug);
     doc_lang = crate::utils::lang_utils::detect_document_language(&lang_probe_text);
     println!(
         "[Scheduler] 🌐 [DOC LANG] Early detection (cache-independent): '{}'",
@@ -899,7 +883,12 @@ pub async fn process_task(
     //  ── 비용 ──
     //   자기선언 라벨이 없는 페이지(커머스 목록/상세)는 라벨 임베딩 몇 개만 쓰고 즉시 빠집니다.
     // =====================================================================
-    if search_mode != "shipping"
+    // 행마다 제 기록으로 가는 목록은 무역 서식이 아닙니다. 상태 탭 "예정 (42)" 하나가 이벤트 목록을 견적송장으로 보낸 일이 있습니다.
+    let linked_rows = if search_mode != "shipping" { page_kind::rows_with_own_link(&clean_html_content, &url) } else { 0 };
+    if linked_rows >= page_kind::MIN_LINKED_ROWS {
+        emit_term(&format!("  🛒 [MODE PROBE] 제 링크를 가진 행이 {}개인 목록이라 무역 서식인지 묻지 않습니다.", linked_rows));
+    }
+    if search_mode != "shipping" && linked_rows < page_kind::MIN_LINKED_ROWS
         && (task.r#type == "html_extraction" || task.r#type == "document_extraction")
     {
         model.check_embedding_downloaded().await?;
@@ -1065,6 +1054,12 @@ pub async fn process_task(
                 emit_term("[Scheduler] Cache miss or elements not found in DOM. Falling back to AI Analysis.");
             }
         }
+    }
+
+    // 다른 가게에서 기억한 유형도 이 화면의 라벨이 부정하면 따르지 않습니다
+    if skip_ai_analysis && page_kind::KINDS.contains(&page_type.as_str()) {
+        model.enter_embedding_phase("remembered page kind").await?;
+        page_type = page_kind::kind_by_labels(&model, &clean_html_content, &url, &doc_lang, &page_type, &[], &emit_term).await;
     }
 
     let base_session_id = format!("{}_base", task.id);
@@ -1612,7 +1607,7 @@ pub async fn process_task(
                 }
             }
 
-            let refined_lang = crate::utils::lang_utils::detect_document_language(&filtered_light_pug);
+            let refined_lang = crate::utils::lang_utils::detect_document_language(&crate::utils::lang_utils::text_of_pug(&filtered_light_pug));
             if refined_lang != doc_lang {
                 emit_term(&format!(
                     "  🌐 [DOC LANG REFINE] 노이즈 제거 후 언어 재확정: '{}' → '{}' (음차 캐시 키가 함께 이동합니다)",
@@ -2433,7 +2428,8 @@ pub async fn process_task(
             }
             emit_term(&format!("  Anchor Bias Sample (winner '{}'): '{}'...", best_type, crate::parsing::get_page_type_classification_bias(&best_type, &doc_lang).chars().take(120).collect::<String>()));
             emit_term("[PAGE-TYPE CLASSIFICATION] ====================================\n");
-            page_type = best_type;
+            let by_text: Vec<(String, f32)> = category_scores.iter().map(|(cat, score, _, _)| (cat.clone(), *score)).collect();
+            page_type = page_kind::kind_by_labels(&model, &clean_html_content, &url, &doc_lang, &best_type, &by_text, &emit_term).await;
             println!("[Scheduler] Deterministic Classified Page Type: {} (Max Score: {:.4})", page_type, max_total_score);
             // 🌟 [SDS SCOPE] 1차 키를 확정된 page_type 으로 교체합니다.
             //    이 시점 이후의 관측은 'commerce|goods|' 처럼 도메인별로 격리됩니다.
@@ -3119,7 +3115,7 @@ pub async fn process_task(
                         
     if cancellation_token.load(Ordering::Relaxed) { return Err(anyhow::anyhow!("Task cancelled")); }
     let mut census_selector_used = false;
-    let list_census: Option<crate::scheduler::list_census::ListCensus> = if !is_detail && !skip_ai_analysis {
+    let list_census: Option<crate::scheduler::list_census::ListCensus> = if !is_detail {
         let mut census = crate::scheduler::list_census::run(&clean_html_content);
         crate::scheduler::list_census::score_content(&mut census, &model, &page_type, &doc_lang).await;
         for line in census.report_lines() {
@@ -3157,11 +3153,25 @@ pub async fn process_task(
  
     crate::utils::resources::wait_for_resources_settled(1200, 800, Some(&cancellation_token), model.device_config.gpu_id as u32).await?;
 
+    // 구조가 뚜렷하면 행은 구조가 정합니다. 기억한 셀렉터와 모델이 적은 제목은 그렇지 않을 때만 씁니다
+    let mut rows_decided = false;
+    if let Some(list) = list_census.as_ref().and_then(|c| c.decisive_list()) {
+        rows_decided = true;
+        let remembered = selector_info.get("final_target_selector").and_then(|v| v.as_str()).unwrap_or("");
+        emit_term(&format!(
+            "  🧮 [CENSUS FIRST] 되풀이 구조 하나가 뚜렷해 행으로 정합니다: '{}' | 행 {} · 칸 평균 {:.1} · 내용마진 {:+.4}{}",
+            list.item_selector, list.members, list.avg_cells, list.content_margin.unwrap_or(0.0),
+            if remembered.is_empty() || remembered == list.item_selector { String::new() } else { format!(" | 기억한 '{}' 대신", remembered) }
+        ));
+        crate::utils::score_dynamics::record_baseline("commerce.census_first", 1.0);
+        selector_info = list.selector_json();
+    }
+
     let mut extracted_data = json!({});
 
     if !is_detail {
         
-        if !skip_ai_analysis {
+        if !skip_ai_analysis && !rows_decided {
 
             {
                 use boa_engine::{Context, Source};
@@ -3325,7 +3335,7 @@ pub async fn process_task(
                         crate::utils::score_dynamics::leave_scope();
                         return Ok(());
                     }
-                    match census.and_then(|c| c.decisive_fallback()) {
+                    match census.and_then(|c| c.decisive_list()) {
                         Some(g) => {
                             emit_term(&format!(
                                 "  🧮 [CENSUS FALLBACK / NO TITLES] LLM 제목이 비어 Boa 가 기준으로 삼을 텍스트가 없지만, DOM 전수 조사가 결정적인 목록 1개를 찾았습니다: '{}' | 행 {} · 칸 평균 {:.1} · 내용마진 {:+.4} · 2위 대비 구조점수 2배 이상. 이 셀렉터로 이어 가되 페이지 캐시에는 남기지 않습니다.",
@@ -3410,7 +3420,7 @@ pub async fn process_task(
                     let boa_count = selector_info.get("matchCount").and_then(|v| v.as_u64()).unwrap_or(0);
                     let boa_items = selector_info.get("itemSelector").and_then(|v| v.as_str()).unwrap_or("").to_string();
                     if boa_count == 0 {
-                        match list_census.as_ref().and_then(|c| c.anchor_titles(&titles).or_else(|| c.decisive_fallback())) {
+                        match list_census.as_ref().and_then(|c| c.anchor_titles(&titles).or_else(|| c.decisive_list())) {
                             Some(g) => {
                                 emit_term(&format!(
                                     "  🧮 [CENSUS FALLBACK / BOA MISS] Boa 가 제목 {:?} 로 반복 구조를 찾지 못했습니다 (matchCount 0 이면 기본값 'body div' 가 페이지의 모든 div 를 아이템으로 만듭니다). DOM 전수 조사에서 제목을 품은 반복 구조 '{}' (행 {} · 칸 평균 {:.1}) 로 대신하고, 페이지 캐시에는 남기지 않습니다.",
@@ -3443,7 +3453,7 @@ pub async fn process_task(
         }
 
         
-        let target_selector = selector_info.get("final_target_selector")
+        let mut target_selector = selector_info.get("final_target_selector")
             .and_then(|s| s.as_str())
             .map(|s| s.to_string())
             .unwrap_or_else(|| {
@@ -3465,11 +3475,19 @@ pub async fn process_task(
                     node_selector.to_string() 
                 }
             }).replace(">", " "); 
-            
+        // 모델이 적은 제목이나 기억이 고른 행이 되풀이 구조의 일부뿐이면, 행은 그 구조 전체입니다. 고친 것을 기억합니다
+        if let Some(whole) = list_census.as_ref().and_then(|census| census.whole_of(&clean_html_content, &target_selector)) {
+            emit_term(&format!("  🧮 [CENSUS WHOLE] 고른 '{}' 는 되풀이 구조 {}개의 일부라 전체를 행으로 씁니다: '{}'", target_selector, whole.members, whole.item_selector));
+            crate::utils::score_dynamics::record_baseline("commerce.census_whole", 1.0);
+            target_selector = whole.item_selector.clone();
+            selector_info = whole.selector_json();
+        }
+
         emit_term(&format!("[Scheduler] Target Selector configured as: '{}'", target_selector));
 
         let mut final_thead_selector = String::new();
-        let mut cache_updated = false;
+        // 다른 가게에서 기억한 셀렉터를 구조로 바로잡았으면 이 가게의 것으로 다시 기억합니다
+        let mut cache_updated = rows_decided && skip_ai_analysis;
         let mut thead_pug = String::new();
 
 
@@ -3891,6 +3909,12 @@ pub async fn process_task(
 
         if !pug_list.is_empty() {
             let total_items = pug_list.len();
+            let row_texts: Vec<String> = pug_list
+                .iter()
+                .take(60)
+                .map(|item| item.lines().filter_map(|line| line.split_once('|')).map(|(_, text)| text.trim()).filter(|text| !text.is_empty()).collect::<Vec<_>>().join(" ").chars().take(400).collect())
+                .collect();
+            emit_term(&format!("  📦 [LIST ROWS] {}건 | {}", total_items, serde_json::to_string(&row_texts).unwrap_or_default()));
             let mut text_frequency: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
             
             
@@ -3971,8 +3995,7 @@ pub async fn process_task(
             let mut control_boilerplate: std::collections::HashSet<String> = std::collections::HashSet::new();
             let mut hard_drop_texts: std::collections::HashSet<String> = std::collections::HashSet::new();
 
-            let fields = parsing::get_list_schema_fields(&page_type, &url, &doc_lang);
-            let total_fields = fields.len();
+            let mut fields = parsing::get_list_schema_fields(&page_type, &url, &doc_lang);
 
             let enum_guard_embs: Vec<Vec<f32>> = {
                 let mut phrases: Vec<String> = Vec::new();
@@ -4158,6 +4181,56 @@ pub async fn process_task(
             //   Qwen3 는 아이템 루프 진입 직전에 올립니다(아래 참조).
             //   코드 이동만으로 이 구간의 피크가 통째로 사라집니다.
             model.enter_embedding_phase("list schema field bank").await?;
+
+            // 열이 어느 필드인지는 값을 읽기 전에, 표 전체를 보고 한 번에 정합니다
+            let header_grid = HeaderGrid::new(parse_pug_grid(&thead_pug.lines().map(|s| s.to_string()).collect::<Vec<_>>()));
+            let mut item_grids: Vec<Vec<GridCell>> = Vec::with_capacity(pug_list.len());
+            let mut interleaved_items = 0usize;
+            for item_pug in pug_list.iter() {
+                let item_cell_lines: Vec<String> = item_pug.lines().map(|s| s.to_string()).collect();
+                let cells = parse_pug_grid(&item_cell_lines);
+                if header_grid.interleaved_with(&cells) {
+                    interleaved_items += 1;
+                }
+                item_grids.push(cells);
+            }
+            let page_interleaved = interleaved_items > 0 && interleaved_items * 2 > pug_list.len();
+            let item_links: Vec<String> = pug_list.iter().map(|item_pug| label_table::row_links(item_pug)).collect();
+            let mut list_columns = label_table::list_columns(&header_grid, &item_grids, &pug_list, page_interleaved);
+            // 머리글이 없으면 줄마다 되풀이되는 라벨이 열입니다
+            let mut row_labels: Vec<label_table::RowLabels> = Vec::new();
+            if list_columns.is_empty() {
+                (list_columns, row_labels) = label_table::columns_from_labels(&pug_list, &item_links);
+                if !list_columns.is_empty() {
+                    emit_term(&format!("  🏷️ [ROW LABEL COLUMNS] 머리글 표가 없어, 줄마다 되풀이되는 라벨 {}개를 열로 씁니다: {:?}", list_columns.len(), list_columns.iter().map(|column| column.header.as_str()).collect::<Vec<_>>()));
+                }
+            }
+            // 화면에 열이 있는 필드는 목록 스키마에 없어도 읽습니다 (배송 목록의 발송일, 상품 목록의 브랜드)
+            let mut askable = fields.clone();
+            if !list_columns.is_empty() {
+                askable.extend(parsing::get_detail_schema_fields(&page_type, &url, &doc_lang).into_iter().filter(|(name, _, _, _)| {
+                    detect_field_format(name) != FieldFormat::Synthesis && !fields.iter().any(|(listed, _, _, _)| listed == name)
+                }));
+            }
+            let column_table = label_table::list_table(&model, &list_columns, &askable, fields.len(), &doc_lang, &page_type).await;
+            let column_assign = column_table.assign();
+            // 다른 기록으로 가는 열은 이 기록의 필드가 아니라 연결입니다. 상품으로 가는 열의 글은 연결한 상품의 이름으로 곁에 둡니다
+            let away: Vec<(usize, &'static str)> = list_columns.iter().enumerate().filter_map(|(h, column)| column.leads_to().filter(|kind| *kind != page_type).map(|kind| (h, kind))).collect();
+            if !away.is_empty() {
+                emit_term(&format!("  🔗 [LINK COLUMNS] 다른 기록으로 가는 열: {}", away.iter().map(|(h, kind)| format!("'{}' → {}", list_columns[*h].header, kind)).collect::<Vec<_>>().join(", ")));
+            }
+            let goods_names: Vec<String> = away
+                .iter()
+                .find(|(h, kind)| *kind == "goods" && !column_assign.iter().flatten().any(|(taken, _, _)| taken == h) && crate::logic::related(&page_type).contains(kind))
+                .map(|(h, _)| list_columns[*h].values.clone())
+                .unwrap_or_default();
+            for (f, assigned) in column_assign.iter().enumerate() {
+                let name = &column_table.fields[f];
+                if assigned.is_some() && !fields.iter().any(|(listed, _, _, _)| listed == name) {
+                    fields.extend(askable.iter().find(|(known, _, _, _)| known == name).cloned());
+                }
+            }
+            let total_fields = fields.len();
             let mut field_embeddings = Vec::new();
             
             
@@ -4235,8 +4308,6 @@ pub async fn process_task(
             let mut thead_embeddings = vec![vec![0.0; logis_schema::embed_space::EMBED_DIM]; thead_lines.len()];
             
 
-            let header_grid = HeaderGrid::new(parse_pug_grid(&thead_lines));
-
             if !thead_lines.is_empty() {
                 emit_term(&format!("\n[PRE-PROCESSING] Vectorizing Table Header ({} lines)...", thead_lines.len()));
                 
@@ -4292,40 +4363,10 @@ pub async fn process_task(
             }
 
 
-            let mut unique_headers: Vec<String> = Vec::new();
-            let mut item_grids: Vec<Vec<GridCell>> = Vec::with_capacity(pug_list.len());
-            let mut interleaved_items = 0usize;
-            for item_pug in pug_list.iter() {
-                let item_cell_lines: Vec<String> = item_pug.lines().map(|s| s.to_string()).collect();
-                let cells = parse_pug_grid(&item_cell_lines);
-                if header_grid.interleaved_with(&cells) {
-                    interleaved_items += 1;
-                }
-                item_grids.push(cells);
-            }
-            let page_interleaved = interleaved_items > 0 && interleaved_items * 2 > pug_list.len();
-            for cells in item_grids.iter() {
-                for cell in cells.iter() {
-                    let label = header_grid.cell_label(cell.row, cell.col, cell.colspan, cell.rowspan, page_interleaved);
-                    let clean_h = label.trim();
-                    if !clean_h.is_empty() && !unique_headers.iter().any(|h| h == clean_h) {
-                        unique_headers.push(clean_h.to_string());
-                    }
-                }
-            }
-            if unique_headers.is_empty() {
-                for col in 0..header_grid.column_count() {
-                    let label = header_grid.column_label(col);
-                    let clean_h = label.trim();
-                    if !clean_h.is_empty() && !unique_headers.iter().any(|h| h == clean_h) {
-                        unique_headers.push(clean_h.to_string());
-                    }
-                }
-            }
             if page_interleaved {
                 emit_term(&format!(
-                    "  🧩 [HEADER GRID LABEL] 헤더 {}행과 본문 칸 배치가 행마다 겹치는 교차 배치 아이템 {}/{}개 (과반) → 좌표가 정확히 겹치는 헤더 칸은 그 칸 라벨을, 나머지 칸은 조인 라벨을 씁니다. | 라벨 {}개: {:?}",
-                    header_grid.rows, interleaved_items, pug_list.len(), unique_headers.len(), unique_headers
+                    "  🧩 [HEADER GRID LABEL] 헤더 {}행과 본문 칸 배치가 행마다 겹치는 교차 배치 아이템 {}/{}개 (과반) → 좌표가 정확히 같은 헤더 칸 하나를 라벨로 씁니다. | 라벨 {}개: {:?}",
+                    header_grid.rows, interleaved_items, pug_list.len(), list_columns.len(), list_columns.iter().map(|column| column.header.as_str()).collect::<Vec<_>>()
                 ));
             }
             crate::utils::score_dynamics::record_baseline(
@@ -4334,7 +4375,11 @@ pub async fn process_task(
             );
 
             let mut header_to_field_map = std::collections::HashMap::new();
-            let mut header_evaluated: std::collections::HashSet<String> = std::collections::HashSet::new();
+            // 견주어 본 머리글과, 필드마다 그 필드의 것일 수 있는 머리글. 표 전체를 보고 정했으므로 제 열 말고는 없습니다
+            let header_evaluated: std::collections::HashSet<String> = (0..list_columns.len())
+                .filter(|&h| column_table.own.iter().any(|row| row[h] > label_table::ABSENT))
+                .map(|h| list_columns[h].header.clone())
+                .collect();
             let mut header_plausible: std::collections::HashMap<String, std::collections::HashSet<String>> =
                 std::collections::HashMap::new();
             let list_field_vocab: Vec<Vec<String>> = fields
@@ -4362,168 +4407,31 @@ pub async fn process_task(
                 ));
             }
 
-            if !unique_headers.is_empty() {
-                let header_embs: Vec<Vec<f32>> = model
-                    .get_embedding_batch(unique_headers.clone())
-                    .await
-                    .unwrap_or_else(|_| vec![vec![0.0; logis_schema::embed_space::EMBED_DIM]; unique_headers.len()]);
-                let header_terminal: Vec<String> = unique_headers
-                    .iter()
-                    .map(|h| h.rsplit(" > ").next().unwrap_or("").trim().to_string())
-                    .collect();
-                let header_leaf_texts: Vec<Option<String>> = unique_headers
-                    .iter()
-                    .zip(header_terminal.iter())
-                    .map(|(h, leaf)| {
-                        if leaf.is_empty() || leaf == h.trim() { return None; }
-                        let shared = header_terminal.iter().filter(|t| *t == leaf).count();
-                        if shared == 1 { Some(leaf.clone()) } else { None }
-                    })
-                    .collect();
-                let leaf_batch: Vec<String> = header_leaf_texts.iter().filter_map(|x| x.clone()).collect();
-                let leaf_batch_embs: Vec<Vec<f32>> = if leaf_batch.is_empty() {
-                    Vec::new()
-                } else {
-                    model.get_embedding_batch(leaf_batch.clone()).await
-                        .unwrap_or_else(|_| vec![vec![0.0; logis_schema::embed_space::EMBED_DIM]; leaf_batch.len()])
-                };
-                let mut header_leaf_embs: Vec<Option<Vec<f32>>> = Vec::with_capacity(unique_headers.len());
-                {
-                    let mut k = 0usize;
-                    for lt in header_leaf_texts.iter() {
-                        if lt.is_some() {
-                            header_leaf_embs.push(leaf_batch_embs.get(k).cloned());
-                            k += 1;
-                        } else {
-                            header_leaf_embs.push(None);
-                        }
-                    }
+            for note in &column_table.notes { emit_term(note); }
+            for (column, leaders) in list_columns.iter().zip(column_table.leaders(4)) {
+                let shown: Vec<String> = leaders.iter().map(|(field, score)| format!("{} {:+.4}", field, score)).collect();
+                emit_term(&format!("    🔎 [COLUMN SCORES] '{}' | {}", column.header, shown.join(", ")));
+            }
+            for (f, assigned) in column_assign.iter().enumerate() {
+                let name = &column_table.fields[f];
+                if !fields.iter().any(|(asked, _, _, _)| asked == name) { continue; }
+                if !header_evaluated.is_empty() {
+                    crate::utils::score_dynamics::record_field_seen(name);
+                    header_plausible.insert(name.clone(), assigned.iter().map(|&(h, _, _)| list_columns[h].header.clone()).collect());
                 }
-
-                let mut hdr_field_names: Vec<String> = Vec::new();
-                let mut hdr_label_embs: Vec<Vec<Vec<f32>>> = Vec::new();
-                let mut hdr_label_weights: Vec<Vec<f32>> = Vec::new();
-                let mut hdr_prej_embs: Vec<Vec<Vec<f32>>> = Vec::new();
-
-                // 🌟 [EMBED-PREFETCH] 필드마다 2번씩(라벨 구 · 편견 구) 나뉘던 LABEL BANK 임베딩을 한 번의 배치로 미리 올립니다.
-                model
-                    .prefetch_embeddings_pinned(crate::utils::ai_utils::label_bank_prefetch_texts(&fields, &doc_lang, &page_type))
-                    .await;
-                for (fname, _, _, _) in &fields {
-                    let (label_phrases, label_weights) = label_phrase_bank(&doc_lang, &page_type, fname);
-                    if label_phrases.is_empty() { continue; }
-                    let prej_phrases = prejudice_phrase_bank(&doc_lang, &page_type, fname);
-
-                    let l_embs = model.get_embedding_batch(label_phrases.clone()).await
-                        .unwrap_or_else(|_| vec![vec![0.0; logis_schema::embed_space::EMBED_DIM]; label_phrases.len()]);
-                    let p_embs = if prej_phrases.is_empty() {
-                        Vec::new()
-                    } else {
-                        model.get_embedding_batch(prej_phrases.clone()).await
-                            .unwrap_or_else(|_| vec![vec![0.0; logis_schema::embed_space::EMBED_DIM]; prej_phrases.len()])
-                    };
-
-                    emit_term(&format!("  🏷️ [LABEL BANK] '{}' | 라벨 구 {}개 | 편견 구 {}개", fname, label_phrases.len(), p_embs.len()));
-                    hdr_field_names.push(fname.clone());
-                    hdr_label_embs.push(l_embs);
-                    hdr_label_weights.push(label_weights);
-                    hdr_prej_embs.push(p_embs);
-                }
-
-                let hdr_abs_floor = 0.62f32;
-                let hdr_score_floor = 0.025f32;
-                let hdr_margin = 0.01f32;
-
-                let mut hdr_matrix: Vec<Vec<f32>> = vec![vec![-1.0f32; unique_headers.len()]; hdr_field_names.len()];
-                let mut hdr_leaf_won: Vec<Vec<bool>> = vec![vec![false; unique_headers.len()]; hdr_field_names.len()];
-                for f in 0..hdr_field_names.len() {
-                    for h in 0..unique_headers.len() {
-                        if header_embs[h].iter().all(|&v| v == 0.0) { continue; }
-                        crate::utils::score_dynamics::record_field_seen(&hdr_field_names[f]);
-                        let score_of = |emb: &Vec<f32>| -> (f32, f32, f32) {
-                            let own = weighted_max_pool_sim(emb, &hdr_label_embs[f], &hdr_label_weights[f]);
-                            let prej = if hdr_prej_embs[f].is_empty() { 0.0 } else { max_pool_sim(emb, &hdr_prej_embs[f]) };
-                            (own, prej, own - prej)
-                        };
-                        let joined = score_of(&header_embs[h]);
-                        let joined_ok = joined.0 >= hdr_abs_floor && joined.2 >= hdr_score_floor;
-                        let mut chosen = joined;
-                        let mut is_leaf = false;
-                        if let Some(Some(le)) = header_leaf_embs.get(h) {
-                            if !le.iter().all(|&v| v == 0.0) {
-                                let leaf = score_of(le);
-                                let leaf_ok = leaf.0 >= hdr_abs_floor && leaf.2 >= hdr_score_floor;
-                                if leaf_ok && (!joined_ok || leaf.2 > joined.2 || (leaf.0 >= 0.995 && joined.0 < 0.995)) {
-                                    chosen = leaf;
-                                    is_leaf = true;
-                                }
-                            }
-                        }
-                        let (own, prej, score) = chosen;
-                        if own < hdr_abs_floor {
-                            crate::utils::score_dynamics::record_near_miss(&hdr_field_names[f]);
-                            continue;
-                        }
-                        if score < hdr_score_floor {
-                            emit_term(&format!("    🚫 [HEADER PREJUDICE DROP] '{}' → '{}' | LabelMaxPool: {:.4} | PrejMaxPool: {:.4} | Score: {:+.4} < {:.2}", unique_headers[h], hdr_field_names[f], own, prej, score, hdr_score_floor));
-                            crate::utils::score_dynamics::record_field_reject(
-                                &hdr_field_names[f],
-                                crate::utils::score_dynamics::GateKind::Prejudice,
-                            );
-                            continue;
-                        }
-                        if is_leaf {
-                            if joined_ok {
-                                crate::utils::score_dynamics::record_baseline("commerce.header_leaf_evidence", 1.0);
-                                emit_term(&format!("    🌿 [HEADER LEAF EVIDENCE] '{}' → '{}' | 조인 라벨 Score {:+.4} 보다 헤더 전체에서 한 번만 나오는 하위 라벨 '{}' 의 Score {:+.4} 가 높아 하위 라벨을 근거로 씁니다. 상위 그룹명은 형제 칼럼 전부에 같이 붙어 조인 라벨끼리의 마진을 깎으므로, 조인 라벨이 하한을 겨우 넘긴 칼럼은 배타 배정의 마진에서 떨어집니다.", unique_headers[h], hdr_field_names[f], joined.2, header_terminal[h], score));
-                            } else {
-                                emit_term(&format!("    🌿 [HEADER LEAF RESCUE] '{}' → '{}' | 조인 라벨 Score {:+.4} 가 하한 미달이라, 헤더 전체에서 한 번만 나오는 하위 라벨 '{}' 로 다시 쟀습니다 → Score {:+.4}", unique_headers[h], hdr_field_names[f], joined.2, header_terminal[h], score));
-                            }
-                        }
-                        hdr_matrix[f][h] = score;
-                        hdr_leaf_won[f][h] = is_leaf;
-                    }
-                }
-
-                for h in 0..unique_headers.len() {
-                    if !header_embs[h].iter().all(|&v| v == 0.0) {
-                        header_evaluated.insert(unique_headers[h].clone());
-                    }
-                }
-                for f in 0..hdr_field_names.len() {
-                    if hdr_label_embs[f].iter().all(|e| e.iter().all(|&v| v == 0.0)) {
-                        continue;
-                    }
-                    let set: std::collections::HashSet<String> = (0..unique_headers.len())
-                        .filter(|&h| hdr_matrix[f][h] >= hdr_score_floor)
-                        .map(|h| unique_headers[h].clone())
-                        .collect();
-                    header_plausible.insert(hdr_field_names[f].clone(), set);
-                }
-                let hdr_assign = exclusive_assign(&hdr_matrix, hdr_score_floor, hdr_margin);
-                for (f, a) in hdr_assign.iter().enumerate() {
-                    match a {
-                        Some((h, score, margin)) => {
-                            header_to_field_map.insert(unique_headers[*h].clone(), hdr_field_names[f].clone());
-                            emit_term(&format!("    ✨ [HEADER COSINE MAP] Header '{}' → Field '{}' | Score: {:+.4} | Margin: {:+.4}{}", unique_headers[*h], hdr_field_names[f], score, margin, if hdr_leaf_won[f][*h] { " | 하위 라벨 기준" } else { "" }));
-                            if hdr_leaf_won[f][*h] {
-                                crate::utils::score_dynamics::record_baseline("commerce.header_leaf_win", 1.0);
-                            }
-                            crate::utils::score_dynamics::record_field_assigned(
-                                &hdr_field_names[f],
-                                *margin,
-                            );
-                        },
-                        None => {
-                            emit_term(&format!("    ⚪ [HEADER UNMAPPED] Field '{}' | 확정 가능한 헤더 없음. 값 라인 벡터 매칭으로 폴백합니다.", hdr_field_names[f]));
-                        }
-                    }
+                match assigned {
+                    Some((h, score, margin)) => {
+                        header_to_field_map.insert(list_columns[*h].header.clone(), name.clone());
+                        emit_term(&format!("    ✨ [HEADER COSINE MAP] Header '{}' → Field '{}' | Score: {:+.4} | Margin: {:+.4}", list_columns[*h].header, name, score, margin));
+                        crate::utils::score_dynamics::record_field_assigned(name, *margin);
+                    },
+                    None if !list_columns.is_empty() => {
+                        emit_term(&format!("    ⚪ [HEADER UNMAPPED] Field '{}' | 확정 가능한 헤더 없음. 값 라인 벡터 매칭으로 폴백합니다.", name));
+                    },
+                    None => {}
                 }
             }
 
-            
-            
-            
             let (idlink_label_phrases, idlink_label_weights) = label_phrase_bank(&doc_lang, &page_type, "id,link");
             let idlink_label_embs: Vec<Vec<f32>> = if idlink_label_phrases.is_empty() {
                 Vec::new()
@@ -4629,6 +4537,20 @@ pub async fn process_task(
                 }
                 let mut line_aux_control: Vec<bool> = vec![false; item_lines.len()];
                 let mut line_sole_value: Vec<bool> = vec![false; item_lines.len()];
+                if let Some(labels) = row_labels.get(idx) {
+                    for (&line_idx, &column) in &labels.column_of {
+                        if line_idx >= item_lines.len() { continue; }
+                        let header = &list_columns[column].header;
+                        line_header_label[line_idx] = Some(header.clone());
+                        line_owner_field[line_idx] = header_to_field_map.get(header).cloned();
+                        line_sole_value[line_idx] = labels.column_of.iter().filter(|(l, c)| **c == column && pug_line_visible_data(&item_lines[**l])).count() == 1;
+                        line_aux_control[line_idx] = pug_line_is_ui_control(&item_lines[line_idx]) && !line_sole_value[line_idx];
+                    }
+                    for &line_idx in &labels.label_lines {
+                        if line_idx >= item_lines.len() { continue; }
+                        if let Some(bar) = item_lines[line_idx].find('|') { item_lines[line_idx].truncate(bar + 1); }
+                    }
+                }
                 for cell in &item_cells {
                     let visible: Vec<usize> = cell.line_indices.iter().copied()
                         .filter(|&li| li < item_lines.len() && pug_line_visible_data(&item_lines[li]))
@@ -4861,6 +4783,7 @@ pub async fn process_task(
                 let mut header_forced_assign: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
                 let mut header_owned_lines: std::collections::HashSet<usize> = std::collections::HashSet::new();
                 let mut header_id_tokens: Vec<String> = Vec::new();
+                let mut id_cell = String::new();
 
                 let mut owner_line_counts: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
                 let mut owner_real_href: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
@@ -4920,6 +4843,8 @@ pub async fn process_task(
                     }
 
                     if is_id_link_field(&owner_field) {
+                        id_cell.push(' ');
+                        id_cell.push_str(clean_text);
                         for tok in clean_text.split(|c: char| !c.is_alphanumeric()) {
                             if tok.chars().count() < 6 { continue; }
                             if !tok.chars().any(|c| c.is_ascii_digit()) { continue; }
@@ -4932,7 +4857,7 @@ pub async fn process_task(
                     let owner_fmt_ok = match owner_fmt {
                         FieldFormat::Link | FieldFormat::Synthesis => true,
                         FieldFormat::Identifier => {
-                            clean_text.chars().any(|c| c.is_ascii_digit()) || value_token_in_url_pool(clean_text, &url_pool)
+                            clean_text.chars().any(|c| c.is_ascii_digit()) || value_token_in_url_pool(clean_text, &url_pool) || is_capital_word(clean_text)
                         }
                         FieldFormat::Enum => {
                             value_matches_format(owner_fmt, clean_text) && enum_value_reject(&owner_field, clean_text).is_none()
@@ -5094,7 +5019,7 @@ pub async fn process_task(
                 
                 
                 
-                let idlink_cands = collect_id_link_candidates(&item_lines_ref);
+                let idlink_cands = candidates_of_id_cell(collect_id_link_candidates(&item_lines_ref), &id_cell);
                 let mut det_id_link: Option<(String, String)> = None;
 
                 if !idlink_cands.is_empty() && !idlink_label_embs.is_empty() {
@@ -5237,14 +5162,17 @@ pub async fn process_task(
                                 enum_value_blocked += 1;
                                 continue;
                             }
+                            let owner_of_line = line_header_label[l].as_ref().map(|h| header_to_field_map.get(h.as_str()).map(|o| o.as_str()) == Some(fields[f].0.as_str()));
                             if field_header_mapped.get(f).copied().unwrap_or(false) {
-                                if let Some(h) = &line_header_label[l] {
-                                    let owner_of_line = header_to_field_map.get(h.as_str()).map(|o| o.as_str());
-                                    if owner_of_line != Some(fields[f].0.as_str()) {
-                                        column_contract_blocked += 1;
-                                        continue;
-                                    }
+                                if owner_of_line == Some(false) {
+                                    column_contract_blocked += 1;
+                                    continue;
                                 }
+                            } else if line_header_label[l].as_ref().map_or(false, |h| header_evaluated.contains(h)) {
+                                // 열의 주인은 머리글 전체를 견주어 이미 정했습니다. 제 열이 없는 필드가 남의 칸을 빌리면 택배사가 보내는 사람이 되고
+                                // 상품 이름이 색상이 됩니다(목록 213줄 가운데 134줄). 화면에 없는 필드는 비워 둡니다
+                                column_absent_blocked[f] += 1;
+                                continue;
                             } else if crate::utils::ai_utils::header_column_foreign(
                                 &fields[f].0,
                                 line_header_label[l].as_deref(),
@@ -5654,8 +5582,7 @@ pub async fn process_task(
                         && !is_id_link_field(&field_name)
                         && !premap_handoff_fields.contains(&field_name)
                         && !field_header_mapped.get(f_idx).copied().unwrap_or(false)
-                        && column_absent_blocked.get(f_idx).copied().unwrap_or(0) > 0
-                        && vector_raw_matrix[f_idx].iter().all(|v| *v < 0.0)
+                        && (!header_evaluated.is_empty() || column_absent_blocked.get(f_idx).copied().unwrap_or(0) > 0 && vector_raw_matrix[f_idx].iter().all(|v| *v < 0.0))
                     {
                         emit_term(&format!("    ⛔ [HEADER ABSENT SKIP] Field: '{}' ({:?}) | 이 필드에 매핑된 헤더가 없고 후보 라인이 모두 막혔습니다. 그중 {}건은 헤더 판정에서 이 필드의 칸이 될 수 없다고 나왔고 값도 이 필드의 어휘에 걸리지 않은 라인입니다. 다른 칸에서 빌려 오지 않도록 LLM 호출 없이 빈 값으로 확정합니다.", field_name, field_format, column_absent_blocked[f_idx]));
                         crate::utils::score_dynamics::record_field_reject(
@@ -5673,6 +5600,12 @@ pub async fn process_task(
                             crate::utils::score_dynamics::record_field_assigned(&field_name, 0.0);
                             crate::utils::score_dynamics::record_baseline("commerce.status_pivot_hit", 1.0);
                             emit_term(&format!("    🌉 [STATUS EXACT] '{}' ← Item Line {} (\"{}\") → '{}' | {} | 배정된 상태 칸의 값 전체가 닫힌 상태 어휘와 정확히 맞아 LLM 없이 확정합니다.", field_name, best_item_idx + 1, raw_status, key, route));
+                            continue;
+                        }
+                        if header_forced_assign.contains_key(&field_name) && !raw_status.is_empty() {
+                            item_val.as_object_mut().unwrap().insert(field_name.clone(), json!(raw_status.clone()));
+                            crate::utils::score_dynamics::record_field_assigned(&field_name, best_item_margin);
+                            emit_term(&format!("    ⚡ [STATUS CELL] Successfully mapped without LLM: \"{}\": \"{}\"", field_name, raw_status));
                             continue;
                         }
                     }
@@ -6694,6 +6627,10 @@ pub async fn process_task(
                     let mut verify_swapped = 0usize;
                     let mut relay_bound = 0usize;
                     for item_idx in 0..total_extracted_items {
+                        let named = goods_names.get(item_idx).map(|name| name.trim()).filter(|name| name.chars().any(char::is_alphanumeric));
+                        if let (Some(name), Some(item)) = (named, all_extracted_items[item_idx].as_object_mut()) {
+                            item.entry("goods").or_insert_with(|| json!(name));
+                        }
                         let raw_lines = match all_item_raw_lines.get(item_idx) {
                             Some(l) => l,
                             None => continue,
@@ -6810,8 +6747,9 @@ pub async fn process_task(
         println!("[Scheduler] Starting DISK BRIDGE RELAY for Details");
         
         let content_pug = {
-            let clean_content = &clean_html_content;
-            let full_pug = parsing::convert_to_clean_pug(clean_content, PugMode::DetailMode, Some(&url));
+            // 메뉴와 바닥글의 글자가 필드를 차지하지 않게 사이트의 틀을 벗기고 읽습니다
+            let clean_content = crate::utils::main_content::without_frame(&clean_html_content);
+            let full_pug = parsing::convert_to_clean_pug(&clean_content, PugMode::DetailMode, Some(&url));
             model.truncate_pug_context(&full_pug, true, 2000, None).await
         };
 
@@ -6857,7 +6795,7 @@ pub async fn process_task(
             
             let detail_pairs: Vec<DetailPair> = {
                 let refs: Vec<&str> = pug_lines.iter().map(|s| s.as_str()).collect();
-                collect_detail_label_value_pairs(&refs)
+                collect_record_pairs(&refs)
             };
             let (form_labeled, form_controls) = {
                 let refs: Vec<&str> = pug_lines.iter().map(|s| s.as_str()).collect();
@@ -7234,10 +7172,12 @@ pub async fn process_task(
                     control_noise.len()
                 ));
             }
+            // 머리글(th) 없이 쓴 기록의 라벨 칸도 라벨입니다 (`<td>Coupon</td><td>…</td>` 의 'Coupon' 은 제목이 아닙니다)
+            let pair_labels = pair_label_lines(&detail_pairs);
             let line_is_non_value: Vec<bool> = line_parts
                 .iter()
                 .enumerate()
-                .map(|(i, p)| is_non_value_role_tag(&p.1) || control_noise.contains(&i))
+                .map(|(i, p)| is_non_value_role_tag(&p.1) || control_noise.contains(&i) || pair_labels.contains(&i))
                 .collect();
             
             let line_is_selected_option: Vec<bool> = line_parts.iter()
@@ -7406,342 +7346,45 @@ pub async fn process_task(
             let mut pair_judged_fields: std::collections::HashSet<String> = std::collections::HashSet::new();
 
             if !detail_pairs.is_empty() {
-                
-                let mut label_count: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
-                for p in &detail_pairs { *label_count.entry(p.label.clone()).or_insert(0) += 1; }
-
-                let mut pair_phrases: Vec<String> = Vec::with_capacity(detail_pairs.len());
-                for p in &detail_pairs {
-                    let dup = label_count.get(&p.label).copied().unwrap_or(0) > 1;
-                    if dup && !p.section.trim().is_empty() {
-                        pair_phrases.push(format!("{} {}", p.section.trim(), p.label));
-                    } else {
-                        pair_phrases.push(p.label.clone());
-                    }
-                }
-
-                
-                
-                
-                
-                let mut unique_phrases: Vec<String> = Vec::new();
-                let mut unique_leaf: Vec<String> = Vec::new();
-                let mut unique_section: Vec<String> = Vec::new();
-                for (pi, ph) in pair_phrases.iter().enumerate() {
-                    if unique_phrases.iter().any(|e| e == ph) { continue; }
-                    unique_phrases.push(ph.clone());
-                    unique_leaf.push(detail_pairs[pi].label.clone());
-                    unique_section.push(detail_pairs[pi].section.trim().to_string());
-                }
-
-                let leaf_embs: Vec<Vec<f32>> = model.get_embedding_batch(unique_leaf.clone()).await
-                    .unwrap_or_else(|_| vec![vec![0.0; logis_schema::embed_space::EMBED_DIM]; unique_leaf.len()]);
-                let section_texts: Vec<String> = unique_section.iter()
-                    .map(|s| if s.is_empty() { " ".to_string() } else { s.clone() })
-                    .collect();
-                let section_embs: Vec<Vec<f32>> = model.get_embedding_batch(section_texts.clone()).await
-                    .unwrap_or_else(|_| vec![vec![0.0; logis_schema::embed_space::EMBED_DIM]; section_texts.len()]);
-
-                let mut d_field_names: Vec<String> = Vec::new();
-                let mut d_label_embs: Vec<Vec<Vec<f32>>> = Vec::new();
-                let mut d_label_weights: Vec<Vec<f32>> = Vec::new();
-                let mut d_prej_raw: Vec<Vec<Vec<f32>>> = Vec::new();
-                let mut d_prej_texts: Vec<Vec<String>> = Vec::new();
-
-                // 🌟 [EMBED-PREFETCH] 필드마다 2번씩(라벨 구 · 편견 구) 나뉘던 LABEL BANK 임베딩을 한 번의 배치로 미리 올립니다.
-                model
-                    .prefetch_embeddings_pinned(crate::utils::ai_utils::label_bank_prefetch_texts(&fields, &doc_lang, &page_type))
-                    .await;
-                for (fname, _, _, _) in &fields {
-                    let (lp, lw) = label_phrase_bank(&doc_lang, &page_type, fname);
-                    if lp.is_empty() { continue; }
-                    let pp = prejudice_phrase_bank(&doc_lang, &page_type, fname);
-                    let le = model.get_embedding_batch(lp.clone()).await
-                        .unwrap_or_else(|_| vec![vec![0.0; logis_schema::embed_space::EMBED_DIM]; lp.len()]);
-                    let pe = if pp.is_empty() {
-                        Vec::new()
-                    } else {
-                        model.get_embedding_batch(pp.clone()).await
-                            .unwrap_or_else(|_| vec![vec![0.0; logis_schema::embed_space::EMBED_DIM]; pp.len()])
-                    };
-                    d_field_names.push(fname.clone());
-                    d_label_embs.push(le);
-                    d_label_weights.push(lw);
-                    d_prej_raw.push(pe);
-                    d_prej_texts.push(pp);
-                }
-
-                
-                
-                
-                let mut d_prej_embs: Vec<Vec<Vec<f32>>> = Vec::with_capacity(d_field_names.len());
-                for f in 0..d_field_names.len() {
-                    let mask = self_poisoned_prejudice_mask(&d_label_embs[f], &d_prej_raw[f], &d_label_embs, f);
-                    let mut kept: Vec<Vec<f32>> = Vec::new();
-                    let mut dropped = 0usize;
-                    for (pi, poisoned) in mask.iter().enumerate() {
-                        if *poisoned {
-                            dropped += 1;
-                            if dropped <= 6 {
-                                emit_term(&format!("    🧪 [SELF-POISON DROP] '{}' 의 편견 구 '{}' 는 경쟁 필드보다 자기 자신을 더 잘 설명하므로 편견 자격을 박탈합니다.",
-                                    d_field_names[f], d_prej_texts[f].get(pi).cloned().unwrap_or_default()));
-                            }
-                        } else {
-                            kept.push(d_prej_raw[f][pi].clone());
-                        }
-                    }
-                    emit_term(&format!("  🏷️ [LABEL BANK] '{}' | 라벨 구 {}개 | 편견 구 {}개 (자기오염 {}개 제거)",
-                        d_field_names[f], d_label_embs[f].len(), kept.len(), dropped));
-                    d_prej_embs.push(kept);
-                }
-
-                
-                
-                
-                
-                
-                let mut phrase_single_value: Vec<String> = vec![String::new(); unique_phrases.len()];
-                let mut phrase_multi_value: Vec<String> = vec![String::new(); unique_phrases.len()];
-                for (pi, ph) in pair_phrases.iter().enumerate() {
-                    let h = match unique_phrases.iter().position(|u| u == ph) { Some(v) => v, None => continue };
-                    let p = &detail_pairs[pi];
-                    if p.primary_line >= pug_lines_ref.len() { continue; }
-                    if pug_lines_ref[p.primary_line].trim().is_empty() { continue; }
-                    if phrase_single_value[h].is_empty() && !p.value.trim().is_empty() {
-                        phrase_single_value[h] = p.value.clone();
-                    }
-                    let av = p.value_all.trim();
-                    if !av.is_empty() && !phrase_multi_value[h].contains(av) {
-                        if phrase_multi_value[h].is_empty() {
-                            phrase_multi_value[h] = av.to_string();
-                        } else {
-                            phrase_multi_value[h].push(' ');
-                            phrase_multi_value[h].push_str(av);
-                        }
-                    }
-                }
-
-                
-                
-                
-                let pair_abs_floor = 0.50f32;
+                // 라벨과 필드를 견준 점수표. 배정은 아래에서 이 표만 보고 정합니다
+                let table = label_table::label_table(&model, &detail_pairs, &pug_lines_ref, &fields, &doc_lang, &page_type, det_id_link.as_ref().map(|(id, _)| id.as_str())).await;
+                for note in &table.notes { emit_term(note); }
+                let pair_phrases: Vec<String> = table.column_of.iter().map(|&h| table.phrases[h].clone()).collect();
+                let (unique_phrases, d_field_names) = (&table.phrases, &table.fields);
+                let (phrase_single_value, phrase_multi_value) = (&table.values, &table.all_values);
+                // 배정은 표 전체를 보고 한 번에 합니다. 칸마다 문을 세우면 0.01 차이로 정답 필드가 지워집니다
+                let d_assign = table.assign();
+                emit_term(&format!(
+                    "  🧮 [LABEL TABLE] 라벨 {}개 · 필드 {}개 | 배정 {}개 | 뜻은 이중 중심화한 점수로, 짝은 합이 가장 크게 고릅니다.",
+                    unique_phrases.len(), d_field_names.len(), d_assign.iter().flatten().count()
+                ));
+                // 아래의 두 판단(이 문서에 없는 필드, 남의 줄 빌리기)은 라벨이 그 필드의 말일 때만 합니다
                 let mut leaf_raw: Vec<Vec<f32>> = vec![vec![-1.0f32; unique_phrases.len()]; d_field_names.len()];
-                let mut sec_raw: Vec<Vec<f32>> = vec![vec![-1.0f32; unique_phrases.len()]; d_field_names.len()];
-                let mut pair_own: Vec<Vec<f32>> = vec![vec![-1.0f32; unique_phrases.len()]; d_field_names.len()];
-                let mut value_failed_own: Vec<Vec<f32>> = vec![vec![-1.0f32; unique_phrases.len()]; d_field_names.len()];
-
+                let mut sec_raw = leaf_raw.clone();
+                let mut value_failed_own = leaf_raw.clone();
+                let pair_own = &table.own;
                 for f in 0..d_field_names.len() {
-                    let f_fmt = detect_field_format(&d_field_names[f]);
-                    let f_multi = is_multi_value_field(&d_field_names[f]);
-                    
-                    let f_strict = matches!(
-                        f_fmt,
-                        FieldFormat::Date | FieldFormat::TrackingCode | FieldFormat::Numeric
-                            | FieldFormat::Phone | FieldFormat::Address | FieldFormat::Text
-                    );
-
                     for h in 0..unique_phrases.len() {
-                        if leaf_embs[h].iter().all(|&v| v == 0.0) { continue; }
-                        let own = weighted_max_pool_sim(&leaf_embs[h], &d_label_embs[f], &d_label_weights[f]);
-                        pair_own[f][h] = own;
+                        let own = table.own[f][h];
+                        if own <= label_table::ABSENT { continue; }
                         crate::utils::score_dynamics::record_field_seen(&d_field_names[f]);
-                        if own < pair_abs_floor {
+                        if own < 0.50 {
                             crate::utils::score_dynamics::record_near_miss(&d_field_names[f]);
                             continue;
                         }
-                        let prej = if d_prej_embs[f].is_empty() { 0.0 } else { max_pool_sim(&leaf_embs[h], &d_prej_embs[f]) };
-                        if prej >= own {
-                            crate::utils::score_dynamics::record_field_reject(
-                                &d_field_names[f],
-                                crate::utils::score_dynamics::GateKind::Prejudice,
-                            );
-                            emit_term(&format!("    🚫 [PAIR PREJUDICE GATE] '{}' → '{}' | LabelMaxPool: {:.4} <= PrejMaxPool: {:.4}. 경쟁 개념이 우세하여 후보 제외.",
-                                unique_phrases[h], d_field_names[f], own, prej));
+                        let assigned = d_assign[f].map_or(false, |(label, _, _)| label == h);
+                        if table.against[f][h] >= own && !assigned {
+                            crate::utils::score_dynamics::record_field_reject(&d_field_names[f], crate::utils::score_dynamics::GateKind::Prejudice);
                             continue;
                         }
-
-                        
-                        
-                        let pair_val = if f_multi { &phrase_multi_value[h] } else { &phrase_single_value[h] };
-                        if f_strict {
-                            if pair_val.trim().is_empty() || !value_matches_format(f_fmt, pair_val) {
-                                value_failed_own[f][h] = own;
-                                crate::utils::score_dynamics::record_field_reject(
-                                    &d_field_names[f],
-                                    crate::utils::score_dynamics::GateKind::Format,
-                                );
-                                emit_term(&format!("    🚫 [PAIR VALUE FORMAT GATE] '{}' → '{}' ({:?}) | 값 \"{}\" 이 형식과 불일치하여 후보 제외.",
-                                    unique_phrases[h], d_field_names[f], f_fmt, pair_val));
-                                continue;
-                            }
-                        }
-                        
-                        
-                        
-                        let enum_reject = if f_fmt == FieldFormat::Enum { enum_value_reject(&d_field_names[f], pair_val) } else { None };
-                        if let Some(why) = enum_reject {
+                        if !table.allowed[f][h] {
                             value_failed_own[f][h] = own;
-                            crate::utils::score_dynamics::record_field_reject(
-                                &d_field_names[f],
-                                crate::utils::score_dynamics::GateKind::Enum,
-                            );
-                            emit_term(&format!("    🚫 [ENUM VALUE GATE] '{}' → '{}' | 값 \"{}\" 은 열거형 후보가 될 수 없습니다 ({}).",
-                                unique_phrases[h], d_field_names[f], pair_val, why));
+                            crate::utils::score_dynamics::record_field_reject(&d_field_names[f], crate::utils::score_dynamics::GateKind::Format);
                             continue;
                         }
-
                         leaf_raw[f][h] = own;
-
-                        if unique_section[h].is_empty() { continue; }
-                        if section_embs[h].iter().all(|&v| v == 0.0) { continue; }
-                        sec_raw[f][h] = weighted_max_pool_sim(&section_embs[h], &d_label_embs[f], &d_label_weights[f]);
+                        sec_raw[f][h] = table.section[f][h];
                     }
-                }
-                let label_key = |s: &str| -> String {
-                    s.chars().filter(|c| !c.is_whitespace()).collect::<String>().to_lowercase()
-                };
-                let bank_keys: Vec<Vec<String>> = d_field_names
-                    .iter()
-                    .map(|n| {
-                        label_phrase_bank(&doc_lang, &page_type, n)
-                            .0
-                            .iter()
-                            .map(|p| label_key(p.as_str()))
-                            .collect()
-                    })
-                    .collect();
-                for h in 0..unique_phrases.len() {
-                    let leaf = label_key(unique_leaf[h].as_str());
-                    if leaf.chars().count() < 2 { continue; }
-                    let owners: Vec<usize> = (0..d_field_names.len())
-                        .filter(|&f| bank_keys[f].iter().any(|k| *k == leaf))
-                        .collect();
-                    if owners.len() != 1 { continue; }
-                    let o = owners[0];
-                    if leaf_raw[o][h] >= 0.0 { continue; }
-                    let mut blocked: Vec<String> = Vec::new();
-                    for f in 0..d_field_names.len() {
-                        if f == o || leaf_raw[f][h] < 0.0 { continue; }
-                        leaf_raw[f][h] = -1.0;
-                        sec_raw[f][h] = -1.0;
-                        blocked.push(d_field_names[f].clone());
-                    }
-                    if !blocked.is_empty() {
-                        crate::utils::score_dynamics::record_baseline("commerce.detail_pair_owner_hold", blocked.len() as f32);
-                        emit_term(&format!(
-                            "    🔒 [DETAIL PAIR OWNER HOLD] Label '{}' | 인쇄 라벨이 '{}' 라벨 뱅크의 구와 글자가 같은데 그 필드가 이 칸의 값을 형식 게이트에서 받지 못했습니다. 이 칸은 '{}' 의 칸이므로 다른 필드 {:?} 에 배정하지 않습니다.",
-                            unique_phrases[h], d_field_names[o], d_field_names[o], blocked
-                        ));
-                    }
-                }
-                const SECTION_WEIGHT: f32 = 0.5f32;
-                let mut d_matrix: Vec<Vec<f32>> = vec![vec![-1.0f32; unique_phrases.len()]; d_field_names.len()];
-                for h in 0..unique_phrases.len() {
-                    let mut sec_sum = 0.0f32;
-                    let mut sec_cnt = 0usize;
-                    for f in 0..d_field_names.len() {
-                        if leaf_raw[f][h] < 0.0 { continue; }
-                        if sec_raw[f][h] < 0.0 { continue; }
-                        sec_sum += sec_raw[f][h];
-                        sec_cnt += 1;
-                    }
-                    let sec_mean = if sec_cnt > 0 { sec_sum / (sec_cnt as f32) } else { 0.0 };
-                    for f in 0..d_field_names.len() {
-                        if leaf_raw[f][h] < 0.0 { continue; }
-                        
-                        let sec_term = if sec_cnt > 1 && sec_raw[f][h] >= 0.0 {
-                            sec_raw[f][h] - sec_mean
-                        } else {
-                            0.0
-                        };
-                        d_matrix[f][h] = leaf_raw[f][h] + SECTION_WEIGHT * sec_term;
-                    }
-                }
-
-                
-                
-                
-                // 🌟 [T-2] 상세 페어 배정에도 잡음 마진 게이트를 적용합니다.
-                //
-                //  ── 왜 이 경로도 필요한가 ──
-                //   여기는 라벨-값 구조 페어를 필드에 배정합니다.
-                //   섹션 축(SECTION_WEIGHT)까지 더한 뒤 마진 0.0 으로 확정하므로,
-                //   섹션이 비어 있는 문서에서는 라벨 코사인만으로 동점 확정이 납니다.
-                //
-                //  ── 혼동 사전을 쓰는 이유 ──
-                //   커머스 상세는 필드 이름 공간이 안정적이고
-                //   (sender_name / recipient_name / bank / card 등)
-                //   같은 쌍이 반복 충돌하면 실제로 역사적 승자가 존재합니다.
-                //   트레이딩 배열 행과 달리 사전 조회가 유효합니다.
-                let (d_assign, d_diags) = {
-                    let names = d_field_names.clone();
-                    crate::utils::ai_utils::exclusive_assign_by_score_adaptive(
-                        &d_matrix,
-                        0.0,
-                        0.0,
-                        |f: usize, rival: usize, kind: crate::utils::ai_utils::TieKind| -> bool {
-                            if kind == crate::utils::ai_utils::TieKind::Flat { return false; }
-                            let (a, b) = match (names.get(f), names.get(rival)) {
-                                (Some(x), Some(y)) => (x.as_str(), y.as_str()),
-                                _ => return false,
-                            };
-                            crate::utils::score_dynamics::tie_break_allows(a, b)
-                        },
-                    )
-                };
-                for d in d_diags.iter() {
-                    if d.tie == crate::utils::ai_utils::TieKind::Decisive { continue; }
-                    let fname = d_field_names.get(d.field).cloned().unwrap_or_default();
-                    let rname = d_field_names.get(d.rival).cloned().unwrap_or_default();
-                    emit_term(&format!(
-                        "    ⚖️ [DETAIL TIE] '{}' vs '{}' | 마진 {:+.4} < 잡음 마진 {:.4} ({:?}) → {}",
-                        fname, rname, d.margin, d.noise_margin, d.tie,
-                        if d.accepted { "혼동 사전 승자로 확정" } else { "보류 (LLM 패스로 이관)" }
-                    ));
-                    if d.tie == crate::utils::ai_utils::TieKind::PairConfusion && !d.accepted && d.margin > f32::EPSILON {
-                        crate::utils::score_dynamics::record_confusion(&fname, &rname, d.margin);
-                    } else if !d.accepted {
-                        crate::utils::score_dynamics::record_confusion_tie(&fname, &rname, d.margin);
-                    }
-                }
-                let mut d_assign = d_assign;
-                for f in 0..d_assign.len() {
-                    let (h, own, margin) = match d_assign[f] {
-                        Some(v) => v,
-                        None => continue,
-                    };
-                    if margin > 1e-6 { continue; }
-                    let twin = (0..d_field_names.len()).find(|&g| {
-                        g != f && d_assign[g].is_none() && (d_matrix[g][h] - own).abs() <= 1e-6
-                    });
-                    if let Some(g) = twin {
-                        d_assign[f] = None;
-                        crate::utils::score_dynamics::record_baseline("commerce.detail_pair_dead_heat", 1.0);
-                        emit_term(&format!(
-                            "    ⚖️ [DETAIL PAIR DEAD HEAT] Label '{}' | '{}' 와 '{}' 의 점수가 {:.4} 로 같아 필드 순서로 한쪽을 고르지 않고 둘 다 보류합니다. 두 필드의 라벨 뱅크가 같은 구를 갖고 있어 이 라벨만으로는 어느 필드의 칸인지 정할 수 없습니다.",
-                            unique_phrases[h], d_field_names[f], d_field_names[g], own
-                        ));
-                    }
-                }
-                let residual_eligible: Vec<bool> = (0..d_field_names.len())
-                    .map(|f| {
-                        let name = d_field_names[f].as_str();
-                        !is_id_link_field(name)
-                            && !d_diags.iter().any(|d| d.field == f && !d.accepted)
-                            && matches!(
-                                detect_field_format(name),
-                                FieldFormat::Date | FieldFormat::TrackingCode | FieldFormat::Numeric
-                                    | FieldFormat::Phone | FieldFormat::Address
-                            )
-                    })
-                    .collect();
-                let residual = crate::utils::ai_utils::residual_assign_blocked(&d_matrix, &mut d_assign, &residual_eligible, 0.0);
-                for (f, h, blocker, margin) in residual.iter() {
-                    crate::utils::score_dynamics::record_baseline("commerce.detail_pair_residual", *margin);
-                    emit_term(&format!(
-                        "    🧩 [DETAIL PAIR RESIDUAL] Label '{}' → Field '{}' | 이 라벨의 1위 필드 '{}' 는 다른 라벨로 이미 확정되어 이 칸이 비어 있었습니다. 남은 필드 가운데 1위(2위와의 차 {:+.4} · 2위가 없으면 자기 점수)이고 이 필드에게도 남은 칸 중 최선이라 배정합니다. 값 형식으로 검증되는 필드(날짜 · 수치 · 전화 · 주소 · 운송장)에만 적용합니다.",
-                        unique_phrases[*h], d_field_names[*f], d_field_names[*blocker], margin
-                    ));
                 }
                 let mut contested_floor: Option<f32> = None;
                 for (f, a) in d_assign.iter().enumerate() {
@@ -8445,6 +8088,40 @@ pub async fn process_task(
                 }
             }
 
+            // 라벨이 넉넉한 화면은 제 라벨이 없는 필드를 보여 주지 않습니다. 그런 필드를 남의 줄로 채우면 가게 이름이 택배사가 되고 안내문이 배송
+            // 방법이 됩니다. 라벨 없이 보여 주는 것은 셋뿐입니다: 이름(제 번호 바로 다음 줄), 설명, 그리고 말 자체가 상태인 글
+            let own_labels: std::collections::HashSet<&str> = detail_pairs.iter().filter(|pair| !pair.under_header).map(|pair| pair.label.as_str()).collect();
+            let mut cell_answers: std::collections::HashMap<&str, usize> = header_forced_assign.get("status").map(|&line| ("status", line)).into_iter().collect();
+            let mut label_absent: std::collections::HashSet<String> = std::collections::HashSet::new();
+            if own_labels.len() >= label_table::RECORD_MIN_LABELS {
+                let of_a_pair = |line: usize| detail_pairs.iter().any(|pair| pair.label_line == line || (pair.cell_start..=pair.cell_end).contains(&line));
+                let said: Vec<usize> = (0..pug_lines_ref.len()).filter(|&line| {
+                    let tag = pug_lines_ref[line].trim_start();
+                    !line_values[line].trim().is_empty() && !of_a_pair(line) && !["head", "title", "button", "input", "select", "option", "label"].iter().any(|name| tag.starts_with(name))
+                }).collect();
+                if !cell_answers.contains_key("status") {
+                    let states: Vec<(usize, String)> = said.iter().filter_map(|&line| status_exact_key(line_values[line].trim(), &page_type).map(|key| (line, key))).collect();
+                    if states.first().is_some_and(|(_, key)| states.iter().all(|(_, other)| other == key)) {
+                        cell_answers.insert("status", states[0].0);
+                    }
+                }
+                let own_number = det_id_link.as_ref().map(|(token, _)| token.as_str()).unwrap_or("");
+                let after_number = said.iter().position(|&line| same_id_token(line_values[line].trim(), own_number)).and_then(|at| said.get(at + 1).copied());
+                if let Some(line) = after_number.filter(|&line| page_type != "tracking" && !pair_line_map.contains_key("title") && crate::utils::value_fit::value_fits_field("title", line_values[line].trim()) && status_exact_key(line_values[line].trim(), &page_type).is_none()) {
+                    cell_answers.insert("title", line);
+                }
+                for (f, (name, _, _, _)) in fields.iter().enumerate() {
+                    let labelled = pair_line_map.contains_key(name) || header_forced_assign.contains_key(name);
+                    if labelled || field_is_analytic[f] || is_id_link_field(name) || cell_answers.contains_key(name.as_str()) || name.contains("currency") { continue; }
+                    let free_text = ["title", "description"].contains(&name.as_str()) && vector_assignment[f].is_some_and(|(line, _, _)| said.contains(&line));
+                    if !free_text {
+                        vector_assignment[f] = None;
+                        label_absent.insert(name.clone());
+                    }
+                }
+                emit_term(&format!("  🏷️ [LABEL ABSENT] 라벨 {}개인 화면에서 제 라벨이 없는 필드 {}개는 비워 둡니다: {:?}", own_labels.len(), label_absent.len(), label_absent));
+            }
+
             {
                 for (f_i, (fname, _, _, _)) in fields.iter().enumerate() {
                     if field_is_analytic[f_i] { continue; }
@@ -8618,6 +8295,18 @@ pub async fn process_task(
                         emit_term(&format!("  ⚡ [ID/LINK BYPASS] LLM 없이 확정: \"id\": \"{}\", \"link\": \"{}\"", det_id, det_link));
                         continue;
                     }
+                }
+                if let Some(&line) = cell_answers.get(field_name.as_str()) {
+                    // 어느 상태인지는 저장 직전에 사전과 뜻으로 고릅니다. 작은 모델에게 다시 물으면 "Devolvido"(반품)가 완료가 됩니다
+                    let said = line_values[line].trim().to_string();
+                    crate::utils::score_dynamics::record_field_assigned(&field_name, 0.0);
+                    emit_term(&format!("  ⚡ [CELL ANSWER] Successfully mapped without LLM: \"{}\": \"{}\"", field_name, said));
+                    extracted_data.as_object_mut().unwrap().insert(field_name.clone(), json!(said));
+                    continue;
+                }
+                if label_absent.contains(&field_name) {
+                    crate::utils::score_dynamics::record_baseline("commerce.label_absent_skip", 1.0);
+                    continue;
                 }
                 if pair_absent_fields.contains(&field_name) {
                     crate::utils::score_dynamics::record_baseline("commerce.pair_absent_skip", 1.0);
@@ -9373,6 +9062,12 @@ pub async fn process_task(
             );
         }
         if let Some(obj) = item.as_object_mut() {
+            // 쿠폰과 이벤트의 "종류"(정액, 추첨)는 기록의 유형과 이름이 같아 저장할 때 유형에 덮입니다. 연결의 이름처럼 곁에 둡니다
+            let said = obj.get("type").and_then(|v| v.as_str()).map(|v| v.trim().to_string()).filter(|v| !v.is_empty() && v != "null" && *v != page_type);
+            if let Some(said) = said {
+                obj.insert("type_title".to_string(), json!(said));
+                obj.remove("type");
+            }
             if obj.get("type").is_none() { obj.insert("type".to_string(), json!(page_type.clone())); }
             
             if obj.get("mode").is_none() { obj.insert("mode".to_string(), json!(search_mode_str.clone())); }
@@ -9393,7 +9088,7 @@ pub async fn process_task(
             let numeric_keys: Vec<String> = logis_schema::json_order::sorted_keys(obj).cloned().collect();
             for k in numeric_keys {
                 let lk = k.to_lowercase();
-                if lk.ends_with("_at") || lk.ends_with("_date") || crate::utils::canonical::is_structural_key(&lk) {
+                if lk.ends_with("_at") || lk.ends_with("_date") || lk == "rating" || crate::utils::canonical::is_structural_key(&lk) {
                     continue;
                 }
                 if crate::utils::canonical::kind_of(&lk) != crate::utils::canonical::CanonKind::Numeric {
@@ -9840,7 +9535,7 @@ pub async fn process_task(
             } else {
                 url.clone()
             };
-            if let Ok(Some((found_id, json_val))) = store.find_item_by_property(&target_table, "link", &json!(normalized_link)).await {
+            if let Ok(Some((found_id, json_val))) = store.find_item_of_site(&target_table, &team_id, &task.cc, "link", &json!(normalized_link)).await {
                 target_id = found_id.clone();
 
                 if let Ok(Some(existing_item)) = store.get_item_by_id(&target_table, &target_id).await {

@@ -18,6 +18,7 @@ items:
   amount: 53300
   shipping_fee: 0
   payment_method: 신용카드
+  discount: 0
 - id,link: 20260614-100106
   registration_date: '2026-06-14'
   status: 상품준비중
@@ -28,6 +29,7 @@ items:
   amount: 105800
   shipping_fee: 0
   payment_method: 무통장입금
+  discount: 0
 - id,link: 20260514-100159
   registration_date: '2026-05-14'
   status: 결제완료
@@ -38,6 +40,7 @@ items:
   amount: 67600
   shipping_fee: 0
   payment_method: 간편결제
+  discount: 0
 - id,link: 20260527-100212
   registration_date: '2026-05-27'
   status: 상품준비중
@@ -48,6 +51,7 @@ items:
   amount: 68040
   shipping_fee: 0
   payment_method: 무통장입금
+  discount: 7560
 - id,link: 20260925-100265
   registration_date: '2026-09-25'
   status: 상품준비중
@@ -58,6 +62,7 @@ items:
   amount: 192870
   shipping_fee: 0
   payment_method: 무통장입금
+  discount: 21430
 - id,link: 20260406-100318
   registration_date: '2026-04-06'
   status: 배송완료
@@ -69,6 +74,7 @@ items:
   amount: 108360
   shipping_fee: 0
   payment_method: 신용카드
+  discount: 12040
 - id,link: 20260606-100371
   registration_date: '2026-06-06'
   status: 배송중
@@ -80,6 +86,7 @@ items:
   amount: 11500
   shipping_fee: 3000
   payment_method: 신용카드
+  discount: 0
 - id,link: 20260624-100424
   registration_date: '2026-06-24'
   status: 입금대기
@@ -90,6 +97,7 @@ items:
   amount: 115020
   shipping_fee: 0
   payment_method: 신용카드
+  discount: 12780
 - id,link: 20260421-100477
   registration_date: '2026-04-21'
   status: 반품
@@ -101,6 +109,7 @@ items:
   amount: 40170
   shipping_fee: 3000
   payment_method: 무통장입금
+  discount: 4130
 - id,link: 20260603-100530
   registration_date: '2026-06-03'
   status: 입금대기
@@ -111,6 +120,7 @@ items:
   amount: 122310
   shipping_fee: 0
   payment_method: 신용카드
+  discount: 13590
 - id,link: 20260622-100583
   registration_date: '2026-06-22'
   status: 결제완료
@@ -121,6 +131,7 @@ items:
   amount: 143300
   shipping_fee: 0
   payment_method: 무통장입금
+  discount: 0
 - id,link: 20260405-100636
   registration_date: '2026-04-05'
   status: 상품준비중
@@ -131,4 +142,5 @@ items:
   amount: 103800
   shipping_fee: 0
   payment_method: 신용카드
+  discount: 0
 title: 주문내역 관리

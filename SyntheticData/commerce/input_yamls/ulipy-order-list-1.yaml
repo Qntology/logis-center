@@ -19,6 +19,7 @@ items:
   amount: 1260
   shipping_fee: 0
   payment_method: Platební karta
+  discount: 0
 - id,link: 20260921-100106
   registration_date: '2026-09-21'
   status: Zpracovává se
@@ -29,6 +30,7 @@ items:
   amount: 1140
   shipping_fee: 0
   payment_method: Digitální peněženka
+  discount: 0
 - id,link: 20260825-100159
   registration_date: '2026-08-25'
   status: Čeká na platbu
@@ -39,6 +41,7 @@ items:
   amount: 1458
   shipping_fee: 0
   payment_method: Digitální peněženka
+  discount: 162
 - id,link: 20260822-100212
   registration_date: '2026-08-22'
   status: Odesláno
@@ -50,6 +53,7 @@ items:
   amount: 5400
   shipping_fee: 0
   payment_method: Platební karta
+  discount: 600
 - id,link: 20260613-100265
   registration_date: '2026-06-13'
   status: Zrušeno
@@ -60,6 +64,7 @@ items:
   amount: 972
   shipping_fee: 0
   payment_method: Platební karta
+  discount: 108
 - id,link: 20260603-100318
   registration_date: '2026-06-03'
   status: Doručeno
@@ -71,6 +76,7 @@ items:
   amount: 837
   shipping_fee: 0
   payment_method: Platební karta
+  discount: 93
 - id,link: 20260712-100371
   registration_date: '2026-07-12'
   status: Odesláno
@@ -82,6 +88,7 @@ items:
   amount: 1470
   shipping_fee: 0
   payment_method: Bankovní převod
+  discount: 0
 - id,link: 20260702-100424
   registration_date: '2026-07-02'
   status: Odesláno
@@ -93,6 +100,7 @@ items:
   amount: 2150
   shipping_fee: 0
   payment_method: Digitální peněženka
+  discount: 0
 - id,link: 20260517-100477
   registration_date: '2026-05-17'
   status: Čeká na platbu
@@ -103,6 +111,7 @@ items:
   amount: 1110
   shipping_fee: 0
   payment_method: Digitální peněženka
+  discount: 0
 - id,link: 20260706-100530
   registration_date: '2026-07-06'
   status: Zaplaceno
@@ -113,6 +122,7 @@ items:
   amount: 1080
   shipping_fee: 0
   payment_method: Platební karta
+  discount: 0
 - id,link: 20260513-100583
   registration_date: '2026-05-13'
   status: Zrušeno
@@ -123,6 +133,7 @@ items:
   amount: 3440
   shipping_fee: 0
   payment_method: Platební karta
+  discount: 0
 - id,link: 20261010-100636
   registration_date: '2026-10-10'
   status: Zrušeno
@@ -133,4 +144,5 @@ items:
   amount: 4790
   shipping_fee: 0
   payment_method: Bankovní převod
+  discount: 0
 title: Objednávky

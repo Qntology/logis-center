@@ -19,6 +19,7 @@ fields:
   amount: 337100
   shipping_fee: 0
   payment_method: 신용카드
+  discount: 0
   sender_phone: 010-7234-4057
   sender_address: 강원특별자치도 춘천시 공지로 261
   recipient_phone: 010-7234-4057

@@ -18,6 +18,7 @@ fields:
   amount: 100.76
   shipping_fee: 0.0
   payment_method: Bonifico
+  discount: 11.19
   sender_phone: +39 354 281 5153
   sender_address: Via Roma 167, 37121 Verona
   recipient_phone: +39 354 281 5153

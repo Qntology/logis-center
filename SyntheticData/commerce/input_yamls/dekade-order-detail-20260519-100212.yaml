@@ -19,6 +19,7 @@ fields:
   amount: 13.98
   shipping_fee: 2.05
   payment_method: Creditcard
+  discount: 1.32
   sender_phone: +31 6 6505 5018
   sender_address: Dorpsstraat 63, 9711 LV Groningen
   recipient_phone: +31 6 3108 7546

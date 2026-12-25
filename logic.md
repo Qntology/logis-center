@@ -52,6 +52,9 @@
 │              ▼
 │     (Selected: goods basket / Score: 2.7249)
 │
+│   The labels of the page have the last word (page_kind.rs): for every kind each label is matched to one field,
+│   and a kind whose fields explain the labels better corrects the basket.
+│
 =============================================================================
 ```
 
@@ -62,6 +65,10 @@
 ```text
 =============================================================================
 [ LAYER 4 ]          ⚙️ STRUCTURE ROUTING (is_detail determination)
+│
+│   The structure is asked first (list_census.rs): repeated groups, label-value rows, and their share of the text.
+│   Menus are not text of the page, whether they say <nav> or are only boxes full of links. The boxes a page is built
+│   of (head, body, foot) are no label-value rows. The pegs below decide only where the structure stays silent.
 │
 │        ┌──────────────────┐     ┌──────────────────┐
 │        │  🧲 LIST peg     │     │  🚫 FORM peg     │
@@ -74,9 +81,12 @@
 =============================================================================
 [ LAYER 5 ]          🔍 SELECTOR LOCK (DOM Chunking)
 │
-│   Qwen3 Titles → ["Test Product 3", "Test Product - Flower..."]
-│   Boa Engine CSS Selector → table#sodr_list.tablef tr.list0, tr.list1...
-│   matchCount: 13 (each row separated into 13 independent item balls)
+│   1. DOM census: one repeated structure that clearly dominates gives the rows. Two class names that take turns are
+│      stripes of one list, whatever they are called; a record in two lines is one record.
+│   2. Otherwise a remembered selector, or Qwen3 Titles → ["Test Product 3", "Test Product - Flower..."] → Boa Engine.
+│   3. If that selects only a part of a repeated structure, the whole structure is taken.
+│
+│   table#sodr_list.tablef tr.list0, tr.list1...  (each row separated into 13 independent item balls)
 │
 =============================================================================
 [ LAYER 6 ]          🎰 FIELD EXTRACTION PLINKO (The Core Engine)
@@ -103,7 +113,8 @@
 │   │ [qty][price]   [status][curr]  [status][title]         │
 │   │  ★               ★      ★        ★                      │
 │   │                                                         │
-│   │  * Exclusive assignment: the field with the largest margin preempts the ball 1:1 │
+│   │  * Labels and fields of the whole table are assigned at once, one to one (label_table.rs). A label that is a word │
+│   │    of the field beats one that only sounds like it, and a field without a label of its own stays empty.          │
 │   └─────────────────────────────────────────────────────────┘
 │    │       │            │
 │    ▼       ▼            ▼

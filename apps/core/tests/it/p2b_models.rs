@@ -218,11 +218,10 @@ fn p2b_qwen35_2b_fused_gdn() -> R {
         return Ok(());
     }
     let Some(dev) = gpu() else { return Ok(()) };
-    let file = models_dir().join("Qwen3.5-2B-Instruct-gguf").join("Qwen3.5-2B-Q8_0.gguf");
-    if !file.exists() {
-        println!("[P2B-TEST] {file:?} 없음 → 건너뜀");
+    let Ok(file) = logis_llm::base_gguf::text_gguf(&crate::common::qwen35_dir(), &|_, _| {}) else {
+        println!("[P2B-TEST] {:?} 없음 → 건너뜀", crate::common::qwen35_dir());
         return Ok(());
-    }
+    };
     let rt = tokio::runtime::Runtime::new()?;
     let mut g = logis_app::models::qwen3_5::generate::Qwen3_5GenerateModel::init_from_gguf(
         file.to_str().unwrap(),
@@ -271,11 +270,10 @@ fn p2b_qwen35_2b_lm_head_q8() -> R {
         return Ok(());
     }
     let Some(dev) = gpu() else { return Ok(()) };
-    let file = models_dir().join("Qwen3.5-2B-Instruct-gguf").join("Qwen3.5-2B-Q8_0.gguf");
-    if !file.exists() {
-        println!("[P2B-TEST] {file:?} 없음 → 건너뜀");
+    let Ok(file) = logis_llm::base_gguf::text_gguf(&crate::common::qwen35_dir(), &|_, _| {}) else {
+        println!("[P2B-TEST] {:?} 없음 → 건너뜀", crate::common::qwen35_dir());
         return Ok(());
-    }
+    };
     let rt = tokio::runtime::Runtime::new()?;
     let decode = 40;
     let mut runs: Vec<(&str, Q35Run, f64)> = Vec::new();
@@ -648,7 +646,7 @@ fn p2b_qwen3_q8_resident() -> R {
         return Ok(());
     }
     let Some(dev) = gpu() else { return Ok(()) };
-    let dir = models_dir().join("Qwen3-0.6B-Instruct-gguf");
+    let dir = crate::common::qwen3_dir();
     if !dir.exists() {
         println!("[P2B-TEST] {dir:?} 없음 → 건너뜀");
         return Ok(());
@@ -759,7 +757,7 @@ fn p2b_qwen3_kv_tier_forced() -> R {
         return Ok(());
     }
     let Some(dev) = gpu() else { return Ok(()) };
-    let dir = models_dir().join("Qwen3-0.6B-Instruct-gguf");
+    let dir = crate::common::qwen3_dir();
     if !dir.exists() {
         println!("[P2B-TEST] {dir:?} 없음 → 건너뜀");
         return Ok(());
@@ -826,7 +824,7 @@ fn p2b_qwen3_generate_resets_kv_tier() -> R {
         return Ok(());
     }
     let Some(dev) = gpu() else { return Ok(()) };
-    let dir = models_dir().join("Qwen3-0.6B-Instruct-gguf");
+    let dir = crate::common::qwen3_dir();
     if !dir.exists() {
         println!("[P2B-TEST] {dir:?} 없음 → 건너뜀");
         return Ok(());

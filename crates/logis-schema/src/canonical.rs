@@ -43,7 +43,7 @@ const NUM_CONTAINS: &[&str] = &[
 const NUM_EXACT: &[&str] = &[
     "width", "height", "length",
     // 🌟 단독 명사형 수치 축
-    "premium", "rate", "debit", "credit", "dosage",
+    "premium", "rate", "debit", "credit", "dosage", "rating",
 ];
 const BOOL_PREFIX: &[&str] = &["is_", "has_", "allow_", "use_"];
 
@@ -64,9 +64,51 @@ const TRUTHY_WORDS: &[&str] = &[
     "نعم", "متاح", "مسموح", "مشمول", "مفعل",
 ];
 
+const FALSY_WORDS: &[&str] = &[
+    "no", "n", "off", "x", "false", "excluded", "disabled", "unavailable", "exempt", "none",
+    "아니오", "아니요", "없음", "불가", "불가능", "미포함", "별도", "미적용", "면세", "비과세", "미사용", "사용안함",
+    "いいえ", "なし", "無し", "無", "不可", "含まない", "税別", "税抜", "対象外", "非課税",
+    "否", "不允许", "不允許", "不可以", "不含", "不包含", "未含税", "未含稅", "无", "停用", "免税", "免稅",
+    "nein", "exklusive", "exkl", "deaktiviert", "steuerfrei",
+    "excluido", "excluida", "desactivado", "exento",
+    "non", "exclu", "exclue", "desactive", "exonere",
+    "nao", "desativado", "isento",
+    "escluso", "esclusa", "disattivato", "esente",
+    "nee", "exclusief", "uitgeschakeld", "vrijgesteld",
+    "ne", "vypnuto", "osvobozeno",
+    "لا", "معطل", "معفى",
+];
+
 pub fn truthy_word(raw: &str) -> bool {
     let t = fold_word(raw);
     !t.is_empty() && TRUTHY_WORDS.iter().any(|w| *w == t)
+}
+
+pub fn falsy_word(raw: &str) -> bool {
+    let t = fold_word(raw);
+    !t.is_empty() && FALSY_WORDS.iter().any(|w| *w == t)
+}
+
+/// 예, 아니오로 읽을 수 있는 글인가: `Yes`, `부가세 포함`, `0`. 이벤트의 이름은 "신규 고객만" 의 값이 아닙니다
+pub fn says_yes_or_no(raw: &str) -> bool {
+    std::iter::once(raw).chain(raw.split_whitespace()).any(|w| matches!(w.trim(), "0" | "1") || truthy_word(w) || falsy_word(w))
+}
+
+/// 별점: `★★★★☆` 는 4, `4.5 / 5` · `4,5 von 5` · `4점` 은 앞의 수입니다. 열을 넘는 수, 금액, 날짜, 번호는 별점이 아닙니다
+pub fn rating_of(raw: &str) -> Option<f64> {
+    const FULL: [char; 3] = ['★', '⭐', '🌟'];
+    let text = raw.trim();
+    if text.contains(FULL) {
+        let half = text.contains(['½', '⯪', '⯨']);
+        return Some(text.chars().filter(|c| FULL.contains(c)).count() as f64 + if half { 0.5 } else { 0.0 }).filter(|n| *n <= 10.0);
+    }
+    if text.chars().count() > 24 || text.contains(['$', '€', '£', '¥', '₩', '%', ':']) || iso_to_epoch_ms(text).is_some() {
+        return None;
+    }
+    let numbers: Vec<String> = number_text(text).split(|c: char| !(c.is_ascii_digit() || c == '.' || c == ',')).filter(|run| run.chars().any(|c| c.is_ascii_digit())).map(str::to_string).collect();
+    let first = parse_number_run(numbers.first()?, true).or_else(|| parse_number_run(numbers.first()?, false))?;
+    let scale = numbers.get(1).and_then(|run| run.parse::<f64>().ok());
+    (numbers.len() <= 2 && (0.0..=10.0).contains(&first) && scale.map_or(true, |top| top == 5.0 || top == 10.0)).then_some(first)
 }
 
 /// 🌟 필드 이름만으로 저장 타입을 판정합니다.

@@ -18,6 +18,7 @@ items:
   amount: 223600
   shipping_fee: 0
   payment_method: 신용카드
+  discount: 0
 - id,link: 20260731-100742
   registration_date: '2026-07-31'
   status: 배송완료
@@ -29,6 +30,7 @@ items:
   amount: 202000
   shipping_fee: 0
   payment_method: 무통장입금
+  discount: 0
 - id,link: 20260514-100795
   registration_date: '2026-05-14'
   status: 상품준비중
@@ -39,6 +41,7 @@ items:
   amount: 142300
   shipping_fee: 0
   payment_method: 간편결제
+  discount: 0
 - id,link: 20260901-100848
   registration_date: '2026-09-01'
   status: 반품
@@ -50,6 +53,7 @@ items:
   amount: 340000
   shipping_fee: 0
   payment_method: 간편결제
+  discount: 0
 - id,link: 20260617-100901
   registration_date: '2026-06-17'
   status: 상품준비중
@@ -60,6 +64,7 @@ items:
   amount: 547500
   shipping_fee: 0
   payment_method: 무통장입금
+  discount: 0
 - id,link: 20260407-100954
   registration_date: '2026-04-07'
   status: 결제완료
@@ -70,6 +75,7 @@ items:
   amount: 278400
   shipping_fee: 0
   payment_method: 신용카드
+  discount: 0
 - id,link: 20260716-101007
   registration_date: '2026-07-16'
   status: 배송완료
@@ -81,6 +87,7 @@ items:
   amount: 39540
   shipping_fee: 3000
   payment_method: 무통장입금
+  discount: 4060
 - id,link: 20261011-101060
   registration_date: '2026-10-11'
   status: 반품
@@ -92,6 +99,7 @@ items:
   amount: 417690
   shipping_fee: 0
   payment_method: 신용카드
+  discount: 46410
 - id,link: 20260918-101113
   registration_date: '2026-09-18'
   status: 상품준비중
@@ -102,6 +110,7 @@ items:
   amount: 67950
   shipping_fee: 0
   payment_method: 신용카드
+  discount: 7550
 - id,link: 20260524-101166
   registration_date: '2026-05-24'
   status: 반품
@@ -113,6 +122,7 @@ items:
   amount: 85200
   shipping_fee: 0
   payment_method: 신용카드
+  discount: 0
 - id,link: 20260826-101219
   registration_date: '2026-08-26'
   status: 입금대기
@@ -123,6 +133,7 @@ items:
   amount: 280530
   shipping_fee: 0
   payment_method: 신용카드
+  discount: 31170
 - id,link: 20260813-101272
   registration_date: '2026-08-13'
   status: 입금대기
@@ -133,4 +144,5 @@ items:
   amount: 59600
   shipping_fee: 0
   payment_method: 간편결제
+  discount: 0
 title: 주문내역 관리

@@ -13,6 +13,7 @@ fields:
   quantity: 2
   amount: 79800
   payment_method: Credit card
+  discount: 3000
   sender_phone: 010-4344-6030
   recipient_address: 경기도 고양시 일산동구 중앙로 416 14층
   recipient_phone: 010-4344-6030

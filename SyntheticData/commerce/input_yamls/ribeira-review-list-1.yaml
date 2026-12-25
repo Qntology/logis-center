@@ -11,61 +11,85 @@ items:
 - id,link: RV7011
   status: Pendente
   title: Segunda compra e continua de uma cor linda.
+  goods: Essência reparadora para cabelo
   name: Leonor Silva
+  rating: 5
   registration_date: '2026-06-23'
 - id,link: RV7022
   status: Oculta
   title: Melhor do que esperava, mesmo bem acabado.
+  goods: Estaladiços de arroz integral tostado
   name: Carolina Santos
+  rating: 4
   registration_date: '2026-08-29'
 - id,link: RV7033
   status: Aprovada
   title: Melhor do que esperava, mesmo leve.
+  goods: Ração hipoalergénica
   name: João Rodrigues
+  rating: 5
   registration_date: '2026-05-11'
 - id,link: RV7044
   status: Pendente
   title: Melhor do que esperava, mesmo leve.
+  goods: Conjunto de cozinha portátil
   name: Mariana Silva
+  rating: 5
   registration_date: '2026-09-03'
 - id,link: RV7055
   status: Aprovada
   title: Bem embalado e, no geral, leve.
+  goods: Suporte elevatório para monitor
   name: Inês Rodrigues
+  rating: 5
   registration_date: '2026-07-24'
 - id,link: RV7066
   status: Oculta
   title: Bem embalado e, no geral, leve.
+  goods: Casaco de pelo sherpa
   name: Miguel Pereira
+  rating: 4
   registration_date: '2026-06-06'
 - id,link: RV7077
   status: Pendente
   title: Melhor do que esperava, mesmo bem acabado.
+  goods: Coelhinho de peluche
   name: Rodrigo Oliveira
+  rating: 5
   registration_date: '2026-06-01'
 - id,link: RV7088
   status: Aprovada
   title: Melhor do que esperava, mesmo resistente.
+  goods: Sandálias arejadas
   name: Rodrigo Rodrigues
+  rating: 4
   registration_date: '2026-08-13'
 - id,link: RV7099
   status: Aprovada
   title: Bem embalado e, no geral, de uma cor linda.
+  goods: Aquecedor de mãos recarregável
   name: Beatriz Santos
+  rating: 4
   registration_date: '2026-07-29'
 - id,link: RV7110
   status: Pendente
   title: Bem embalado e, no geral, bem acabado.
+  goods: Powerbank de grande capacidade
   name: Miguel Pereira
+  rating: 5
   registration_date: '2026-07-13'
 - id,link: RV7121
   status: Aprovada
   title: Segunda compra e continua resistente.
+  goods: Carregador rápido de 65 W
   name: João Pereira
+  rating: 4
   registration_date: '2026-05-08'
 - id,link: RV7132
   status: Aprovada
   title: Bem embalado e, no geral, bem acabado.
+  goods: Concentrado de café cold brew
   name: Beatriz Rodrigues
+  rating: 3
   registration_date: '2026-06-05'
 title: Avaliações de produtos

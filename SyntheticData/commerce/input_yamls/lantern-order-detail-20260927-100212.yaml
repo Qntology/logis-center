@@ -18,6 +18,7 @@ fields:
   amount: 191.5
   shipping_fee: 0.0
   payment_method: Digital wallet
+  discount: 0.0
   sender_phone: +1-611-555-0176
   sender_address: 4710 Maple Dr, Asheville, NC 28801
   recipient_phone: +1-611-555-0176

@@ -421,6 +421,10 @@ impl Qwen3GenerateModel {
     /// 🌟 [Q8-RESIDENT] CUDA/ROCm/Vulkan 에서는 Q8_0 가중치를 그대로 GPU 에 상주시키고(정확 W8A16), 그 외 장치나
     /// `LOGIS_QWEN3_DENSE=1` 이면 기존처럼 BF16/F32 로 역양자화해 올립니다.
     pub fn init_from_gguf(path: &str, device: Option<&Device>, dtype: Option<DType>) -> Result<Self> {
+        Self::init_from_gguf_with(path, device, dtype, Self::q8_wanted(device))
+    }
+
+    fn q8_wanted(device: Option<&Device>) -> bool {
         let dense_env = std::env::var("LOGIS_QWEN3_DENSE")
             .map(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "on" | "true" | "yes"))
             .unwrap_or(false);
@@ -428,11 +432,20 @@ impl Qwen3GenerateModel {
         if dense_env {
             println!("[QWEN3-Q8] LOGIS_QWEN3_DENSE=1 → 기존 BF16 역양자화 경로로 로드합니다.");
         }
-        Self::init_from_gguf_with(path, device, dtype, q8)
+        q8
     }
 
     /// 🌟 [Q8-RESIDENT] `q8_resident` 를 직접 고르는 로더 (테스트·A/B 용). Q8 로드가 실패하면 기존 경로로 돌아갑니다.
     pub fn init_from_gguf_with(path: &str, device: Option<&Device>, dtype: Option<DType>, q8_resident: bool) -> Result<Self> {
+        Self::init_from_parts(path, path, device, dtype, q8_resident)
+    }
+
+    /// `model_dir` 의 가중치(원본이면 한 번 GGUF 로 만든다)를 `settings_dir` 의 대화 틀 · 토크나이저 · 설정으로 올린다.
+    pub fn init_from_original(model_dir: &str, settings_dir: &str, device: Option<&Device>, dtype: Option<DType>) -> Result<Self> {
+        Self::init_from_parts(model_dir, settings_dir, device, dtype, Self::q8_wanted(device))
+    }
+
+    fn init_from_parts(model_dir: &str, path: &str, device: Option<&Device>, dtype: Option<DType>, q8_resident: bool) -> Result<Self> {
         let load_t0 = std::time::Instant::now();
         let chat_template = ChatTemplate::init(path)?;
         let tokenizer = TokenizerModel::init(path)?;
@@ -443,8 +456,7 @@ impl Qwen3GenerateModel {
         let cfg_dtype = cfg.torch_dtype.as_str();
         let dtype = get_dtype(dtype, cfg_dtype);
 
-        let gguf_files = crate::utils::find_type_files(path, "gguf")?;
-        let model_file = gguf_files.first().ok_or_else(|| anyhow::anyhow!("No GGUF found"))?;
+        let model_file = &crate::base_gguf::text_gguf(std::path::Path::new(model_dir), &|_, _| {})?;
 
         let generation_config_path = std::path::Path::new(path).join("generation_config.json");
         if q8_resident {

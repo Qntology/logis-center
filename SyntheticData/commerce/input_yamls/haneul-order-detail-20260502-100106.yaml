@@ -19,6 +19,7 @@ fields:
   amount: 95040
   shipping_fee: 0
   payment_method: 신용카드
+  discount: 10560
   sender_phone: 010-5851-8854
   sender_address: 서울특별시 마포구 합정로 208 13층
   recipient_phone: 010-5851-8854

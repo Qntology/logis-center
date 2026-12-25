@@ -3217,7 +3217,7 @@ pub async fn process_trading_task(
         .await;
 
     
-    doc_lang = crate::utils::lang_utils::detect_document_language(&light_pug);
+    doc_lang = crate::utils::lang_utils::detect_document_language(&crate::utils::lang_utils::text_of_pug(&light_pug));
     println!("[TRADING] Detected document language (page {}): {}", page_idx + 1, doc_lang);
     // 🌟 [VOCAB TRIM] 텍스트 맥락: 이 쪽의 문서 언어(현지 언어 + 영어)의 행만 출력 투영에 남깁니다.
     let _vocab_scope = crate::models::common::vocab_trim::DocLangScope::text(&doc_lang, &light_pug);
@@ -6785,7 +6785,7 @@ mod continuation_tests {
         use crate::models::embedding::{forward_mode, EmbeddingModel};
         let model_dir = std::env::var("LOGIS_EMBED_MODEL_DIR")
             .map(std::path::PathBuf::from)
-            .unwrap_or_else(|_| crate::utils::get_app_dir().join("models").join(logis_schema::embed_space::EMBED_MODEL_DIR_NAME));
+            .unwrap_or_else(|_| logis_schema::paths::embedding_dir());
         let device = candle_core::Device::new_cuda(0).unwrap_or(candle_core::Device::Cpu);
         let m = EmbeddingModel::new_with_device_and_mode(&model_dir, &device, forward_mode()).expect("모델 적재");
         let embed = |texts: &[String]| -> Vec<Vec<f32>> { m.embed_many(texts, &m.batch_opts()).expect("embed_many") };

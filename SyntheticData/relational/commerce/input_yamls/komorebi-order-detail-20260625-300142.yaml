@@ -13,6 +13,7 @@ fields:
   quantity: 6
   amount: 23060
   payment_method: クレジットカード
+  discount: 4070
   sender_phone: 090-3762-8743
   recipient_address: 〒060-0001 北海道札幌市中央区本町5-12-18
   recipient_phone: 090-3762-8743

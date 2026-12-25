@@ -8,94 +8,110 @@ items:
   status: Zugestellt
   title: Proteinriegel mit wenig Zucker
   shipping_date: '2026-09-25'
+  delivered_at: '2026-09-28'
   recipient_name: Lukas Wolf
 - id,link: '183704573456'
   carrier: Nordkurier Logistik
   status: Zugestellt
   title: Aufladbarer Handwärmer
   shipping_date: '2026-09-22'
+  delivered_at: '2026-09-24'
   recipient_name: Felix Wagner
 - id,link: '199257775839'
   carrier: Blitzpaket
   status: Zugestellt
   title: UV-Schutz-Sonnenschirm
   shipping_date: '2026-09-10'
+  delivered_at: '2026-09-13'
   recipient_name: Lukas Wolf
 - id,link: '950621210532'
   carrier: Kiefernexpress
   status: Zugestellt
   title: Plüsch-Hausschuhe
   shipping_date: '2026-09-02'
+  delivered_at: '2026-09-03'
   recipient_name: Felix Wagner
 - id,link: '626675058939'
   carrier: Rheinfracht
   status: Zugestellt
   title: Plüsch-Hausschuhe
   shipping_date: '2026-09-02'
+  delivered_at: '2026-09-04'
   recipient_name: Lukas Wolf
 - id,link: '635677280212'
   carrier: Kiefernexpress
   status: Zugestellt
   title: Geröstete Naturreis-Chips
   shipping_date: '2026-08-26'
+  delivered_at: '2026-08-27'
   recipient_name: Leon Schulz
 - id,link: '364784124712'
   carrier: Rheinfracht
   status: Zugestellt
   title: Parfümfreie Bodylotion
   shipping_date: '2026-08-18'
+  delivered_at: '2026-08-21'
   recipient_name: Lukas Becker
 - id,link: '746032456059'
   carrier: Nordkurier Logistik
   status: Zurückgesendet
   title: Kabelbox
   shipping_date: '2026-08-13'
+  delivered_at: '2026-08-15'
   recipient_name: Kranichhof Handels GmbH
 - id,link: '105026355876'
   carrier: Blitzpaket
   status: Zugestellt
   title: Kabelbox
   shipping_date: '2026-08-09'
+  delivered_at: '2026-08-10'
   recipient_name: Lukas Wolf
 - id,link: '622541545374'
   carrier: Blitzpaket
   status: Zugestellt
   title: Holzbausteine
   shipping_date: '2026-07-30'
+  delivered_at: '2026-08-02'
   recipient_name: Lukas Wolf
 - id,link: '203558536218'
   carrier: Nordkurier Logistik
   status: Zugestellt
   title: Geröstete Naturreis-Chips
   shipping_date: '2026-07-25'
+  delivered_at: '2026-07-26'
   recipient_name: Sophie Braun
 - id,link: '989554366896'
   carrier: Kiefernexpress
   status: Zugestellt
   title: Proteinriegel mit wenig Zucker
   shipping_date: '2026-07-22'
+  delivered_at: '2026-07-23'
   recipient_name: Lukas Wolf
 - id,link: '613745374932'
   carrier: Nordkurier Logistik
   status: Zugestellt
   title: USB-C-Multiport-Hub
   shipping_date: '2026-07-17'
+  delivered_at: '2026-07-18'
   recipient_name: Lukas Wolf
 - id,link: '238325447762'
   carrier: Rheinfracht
   status: Zugestellt
   title: Parfümfreie Bodylotion
   shipping_date: '2026-07-09'
+  delivered_at: '2026-07-12'
   recipient_name: Leon Schulz
 - id,link: '822493770810'
   carrier: Rheinfracht
   status: Zugestellt
   title: Laptopständer
   shipping_date: '2026-07-07'
+  delivered_at: '2026-07-10'
   recipient_name: Leon Schulz
 - id,link: '790538082982'
   carrier: Blitzpaket
   status: Zugestellt
   title: UV-Schutz-Sonnenschirm
   shipping_date: '2026-07-06'
+  delivered_at: '2026-07-09'
   recipient_name: Clara Keller

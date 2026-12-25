@@ -19,6 +19,7 @@ fields:
   amount: 237100
   shipping_fee: 0
   payment_method: 간편결제
+  discount: 0
   sender_phone: 010-5685-6112
   sender_address: 경기도 고양시 일산동구 중앙로 381
   recipient_phone: 010-5685-6112

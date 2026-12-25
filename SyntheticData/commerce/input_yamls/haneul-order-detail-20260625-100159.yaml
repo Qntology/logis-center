@@ -18,6 +18,7 @@ fields:
   amount: 230300
   shipping_fee: 0
   payment_method: 무통장입금
+  discount: 0
   sender_phone: 010-4766-1150
   sender_address: 강원특별자치도 춘천시 공지로 171
   recipient_phone: 010-4766-1150

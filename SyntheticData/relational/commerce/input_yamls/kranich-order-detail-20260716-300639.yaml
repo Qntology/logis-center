@@ -13,6 +13,7 @@ fields:
   quantity: 2
   amount: 35.65
   payment_method: Überweisung
+  discount: 2.05
   sender_phone: +49 174 09542206
   recipient_address: Rosenstraße 167, 79098 Freiburg
   recipient_phone: +49 174 09542206

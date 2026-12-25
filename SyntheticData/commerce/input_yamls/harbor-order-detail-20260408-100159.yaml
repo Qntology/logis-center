@@ -18,6 +18,7 @@ fields:
   amount: 49.5
   shipping_fee: 0.0
   payment_method: Credit card
+  discount: 0.0
   sender_phone: +1-684-555-0194
   sender_address: 140 Willow Ct, Madison, WI 53703
   recipient_phone: +1-501-555-0111

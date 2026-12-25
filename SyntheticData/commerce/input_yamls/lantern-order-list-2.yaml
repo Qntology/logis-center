@@ -19,6 +19,7 @@ items:
   amount: 121.77
   shipping_fee: 0.0
   payment_method: Credit card
+  discount: 13.53
 - id,link: 20260608-100742
   registration_date: '2026-06-08'
   status: Awaiting payment
@@ -29,6 +30,7 @@ items:
   amount: 216.45
   shipping_fee: 0.0
   payment_method: Credit card
+  discount: 24.05
 - id,link: 20260411-100795
   registration_date: '2026-04-11'
   status: Awaiting payment
@@ -39,6 +41,7 @@ items:
   amount: 33.71
   shipping_fee: 2.3
   payment_method: Credit card
+  discount: 3.49
 - id,link: 20260713-100848
   registration_date: '2026-07-13'
   status: Awaiting payment
@@ -49,6 +52,7 @@ items:
   amount: 141.08
   shipping_fee: 0.0
   payment_method: Credit card
+  discount: 15.67
 - id,link: 20260923-100901
   registration_date: '2026-09-23'
   status: Cancelled
@@ -59,6 +63,7 @@ items:
   amount: 41.54
   shipping_fee: 0.0
   payment_method: Digital wallet
+  discount: 4.61
 - id,link: 20260606-100954
   registration_date: '2026-06-06'
   status: Processing
@@ -69,6 +74,7 @@ items:
   amount: 142.34
   shipping_fee: 0.0
   payment_method: Credit card
+  discount: 15.81
 - id,link: 20260729-101007
   registration_date: '2026-07-29'
   status: Shipped
@@ -80,6 +86,7 @@ items:
   amount: 197.8
   shipping_fee: 0.0
   payment_method: Credit card
+  discount: 0.0
 - id,link: 20260627-101060
   registration_date: '2026-06-27'
   status: Returned
@@ -91,6 +98,7 @@ items:
   amount: 164.6
   shipping_fee: 0.0
   payment_method: Credit card
+  discount: 0.0
 - id,link: 20260514-101113
   registration_date: '2026-05-14'
   status: Delivered
@@ -102,6 +110,7 @@ items:
   amount: 44.73
   shipping_fee: 0.0
   payment_method: Credit card
+  discount: 4.97
 - id,link: 20260802-101166
   registration_date: '2026-08-02'
   status: Shipped
@@ -113,6 +122,7 @@ items:
   amount: 41.5
   shipping_fee: 0.0
   payment_method: Credit card
+  discount: 0.0
 - id,link: 20260628-101219
   registration_date: '2026-06-28'
   status: Shipped
@@ -124,6 +134,7 @@ items:
   amount: 94.55
   shipping_fee: 0.0
   payment_method: Wire transfer
+  discount: 0.0
 - id,link: 20260924-101272
   registration_date: '2026-09-24'
   status: Delivered
@@ -135,4 +146,5 @@ items:
   amount: 201.45
   shipping_fee: 0.0
   payment_method: Credit card
+  discount: 0.0
 title: Orders

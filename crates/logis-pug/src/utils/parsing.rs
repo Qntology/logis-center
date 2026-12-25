@@ -83,6 +83,10 @@ pub fn sanitize_llm_input(text: &str) -> String {
 }
 
 pub fn pre_clean_html(html: &str) -> String {
+    // 0. 역할(role)로만 그린 격자를 진짜 표로. 역할은 아래에서 지워집니다
+    let with_tables = crate::utils::role_tables::tables_from_roles(html);
+    let html = with_tables.as_deref().unwrap_or(html);
+
     // 1. 주석 제거
     let re_comm = Regex::new(r"(?s)<!--.*?-->").unwrap();
     let html = re_comm.replace_all(html, "");
@@ -258,6 +262,34 @@ pub struct TableContext {
     pub is_in_tbody: bool,
     pub base_url: Option<String>,
     pub doc_lang: String, // 🌟 canonicalize_trade_column 언어 필터용. 빈 문자열이면 전체 매칭.
+}
+
+/// 글이 든 자식들: (요소인가, 그 안의 글)
+fn text_children(node: &NodeRef<Node>) -> Vec<(bool, String)> {
+    let text_of = |n: NodeRef<Node>| -> String {
+        n.descendants().filter_map(|d| if let Node::Text(t) = d.value() { Some(t.trim()) } else { None }).filter(|t| !t.is_empty()).collect::<Vec<_>>().join(" ")
+    };
+    node.children().map(|c| (c.value().is_element(), text_of(c))).filter(|(_, text)| !text.is_empty()).collect()
+}
+
+/// 글이 나란한 칸에 나뉘어 있는 상자인가.
+/// - 글이 모두 자식 둘 이상에 있다: 목록, `<li><span/><span/></li>`
+/// - 조각 하나 뒤에 값이 온다: `<p><b>라벨:</b> 값</p>`. 쌍점이 없으면 같은 모양의 형제가 셋 이상일 때만. 글 속의 굵은 낱말은 칸이 아니다
+fn has_separate_cells(node: &NodeRef<Node>) -> bool {
+    let Node::Element(element) = node.value() else { return false };
+    if node.first_child() == node.last_child() || ["td", "th", "h1", "h2", "h3", "h4", "h5", "h6", "a", "button", "label", "option", "caption", "legend"].contains(&element.name()) {
+        return false; // 자식이 하나 이하면 나란한 칸이 없다. 깊은 쪽에서 되풀이해 글을 모으지 않는다
+    }
+    let label_first = |cells: &[(bool, String)]| cells.len() == 2 && cells[0].0 && !cells[1].0;
+    let cells = text_children(node);
+    if cells.len() >= 2 && cells.iter().all(|(is_element, _)| *is_element) {
+        return true;
+    }
+    label_first(&cells)
+        && (cells[0].1.ends_with([':', '：'])
+            || node.parent().is_some_and(|p| {
+                p.children().filter(|c| matches!(c.value(), Node::Element(e) if e.name() == element.name()) && label_first(&text_children(c))).nth(2).is_some()
+            }))
 }
 
 // 🌟 [STRUCTURE GUARD] el_ref.text() 는 '텍스트 노드'만 수집하므로
@@ -615,6 +647,8 @@ pub fn generate_pug_lines(node: NodeRef<scraper::Node>, indent_level: usize, out
                 } else if !has_data_bearing_descendant(node)
                     // 누를 수 있는 것이 안에 있으면 합치지 않는다. 합치면 어디까지가 링크인지 알 수 없다
                     && !(*mode == PugMode::ActionMode && node.descendants().skip(1).any(|d| matches!(d.value(), Node::Element(e) if is_actionable(e))))
+                    // 상세 화면의 기록은 라벨과 값이 나란한 칸이다. 합치면 어디까지가 라벨인지 알 수 없다
+                    && !(*mode == PugMode::DetailMode && node.descendants().any(|d| has_separate_cells(&d)))
                 {
                     if let Some(el_ref) = scraper::ElementRef::wrap(node) {
                         // 🌟 [요구사항 완벽 반영] 하드코딩된 태그 리스트 검사를 완전히 삭제했습니다!
@@ -726,6 +760,15 @@ pub fn split_doc_to_pug_list(document: &Html, selector_str: &str, mode: PugMode)
     split_doc_to_pug_list_advanced(document, selector_str, mode, None, None)
 }
 
+/// 표의 머리글 줄: `thead` 안에 있거나, 값 칸 없이 머리글 칸만 둘 이상입니다.
+fn is_header_row(row: &scraper::ElementRef) -> bool {
+    if row.value().name() != "tr" {
+        return false;
+    }
+    let count = |tag: &str| row.children().filter_map(scraper::ElementRef::wrap).filter(|cell| cell.value().name() == tag).count();
+    (count("td") == 0 && count("th") >= 2) || row.ancestors().filter_map(|above| above.value().as_element()).take_while(|above| above.name() != "table").any(|above| above.name() == "thead")
+}
+
 pub fn split_doc_to_pug_list_advanced(document: &Html, selector_str: &str, mode: PugMode, headers: Option<Vec<Vec<String>>>, base_url: Option<&str>) -> Vec<String> {
     let selector = match Selector::parse(selector_str) {
         Ok(s) => s,
@@ -733,6 +776,9 @@ pub fn split_doc_to_pug_list_advanced(document: &Html, selector_str: &str, mode:
     };
     let mut pug_list = Vec::new();
     
+    // 셀렉터가 표의 모든 행을 가리키면(`table tr`) 머리글 줄도 걸립니다. 머리글은 기록이 아닙니다. 모든 줄이 그렇게 생겼으면 그대로 둡니다
+    let drop_headers = document.tree.root().descendants().filter_map(scraper::ElementRef::wrap).any(|e| selector.matches(&e) && !is_header_row(&e));
+
     // rowspan으로 묶인 다음 행들을 병합하기 위한 버퍼와 카운터
     let mut skip_next_n_rows = 0;
     let mut combined_pug_buffer = String::new();
@@ -740,6 +786,9 @@ pub fn split_doc_to_pug_list_advanced(document: &Html, selector_str: &str, mode:
     for node in document.tree.root().descendants() {
         if let Some(element_ref) = scraper::ElementRef::wrap(node) {
             if selector.matches(&element_ref) {
+                if drop_headers && is_header_row(&element_ref) {
+                    continue;
+                }
                 
                 let mut pug_output = String::new();
                 pug_output.reserve(2048);
@@ -752,8 +801,9 @@ pub fn split_doc_to_pug_list_advanced(document: &Html, selector_str: &str, mode:
                     ..Default::default()
                 });
                 
-                // 현재 노드의 PUG 라인 생성
-                generate_pug_lines(node, 0, &mut pug_output, &mode, &mut ctx);
+                // 표의 행이 아닌 한 건(카드, 정의 목록)은 라벨과 값이 줄 안에 있습니다. 상세 화면처럼 나란한 칸을 합치지 않습니다
+                let row_mode = if mode == PugMode::ListMode && element_ref.value().name() != "tr" { PugMode::DetailMode } else { mode };
+                generate_pug_lines(node, 0, &mut pug_output, &row_mode, &mut ctx);
 
                 // 개별로 바로 push 하지 않고 rowspan 검사
                 if !pug_output.trim().is_empty() {
@@ -2342,6 +2392,32 @@ pub fn trading_envelope(team: &str, doc_type: &str, data: &Value, fallback_id: &
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_card_keeps_its_labels_apart_from_their_values() {
+        let card = |n: usize| format!("<li class=\"card\"><b>Mug {n}</b><ul><li><span>Total</span> <b>{n}8 $</b></li></ul></li>");
+        let html = format!("<ul class=\"cards\">{}{}</ul>", card(1), card(2));
+        let list = super::split_doc_to_pug_list_advanced(&scraper::Html::parse_document(&html), "ul.cards li.card", super::PugMode::ListMode, None, None);
+        let lines: Vec<Vec<String>> = list.iter().map(|row| row.lines().filter_map(|l| l.split_once('|')).map(|(_, t)| t.trim().to_string()).collect()).collect();
+        assert_eq!(lines, [["Mug 1", "Total", "18 $"], ["Mug 2", "Total", "28 $"]]);
+        let row = super::split_doc_to_pug_list_advanced(&scraper::Html::parse_document("<table><tr><td><span>Mug</span> <b>blue</b></td><td>48</td></tr></table>"), "table tr", super::PugMode::ListMode, None, None);
+        assert!(row[0].contains("| Mug blue"), "표의 칸 하나는 한 줄이다: {}", row[0]);
+    }
+
+    #[test]
+    fn the_header_row_is_no_record() {
+        let rows = |html: &str, selector: &str| {
+            let list = super::split_doc_to_pug_list_advanced(&scraper::Html::parse_document(html), selector, super::PugMode::ListMode, None, None);
+            list.iter().map(|row| row.lines().filter_map(|l| l.split_once('|')).map(|(_, t)| t.trim()).collect::<Vec<_>>().join("/")).collect::<Vec<_>>()
+        };
+        let body = "<tr><td>A-1</td><td>Mug</td></tr><tr><td>A-2</td><td>Cup</td></tr>";
+        assert_eq!(rows(&format!("<table><thead><tr><th>No</th><th>Item</th></tr></thead><tbody>{body}</tbody></table>"), "table tr"), ["A-1/Mug", "A-2/Cup"]);
+        assert_eq!(rows(&format!("<table><tr><th>No</th><th>Item</th></tr>{body}</table>"), "table tr"), ["A-1/Mug", "A-2/Cup"], "thead 가 없어도 머리글 칸뿐인 줄은 머리글이다");
+        let two = "<table><thead><tr><th rowspan=2>No</th><th>Item</th></tr><tr><th>Total</th></tr></thead><tbody><tr><td rowspan=2>A-1</td><td>Mug</td></tr><tr><td>48</td></tr><tr><td rowspan=2>A-2</td><td>Cup</td></tr><tr><td>7</td></tr></tbody></table>";
+        assert_eq!(rows(two, "table tr"), ["A-1/Mug/48", "A-2/Cup/7"], "두 층 머리글이 첫 기록과 붙지 않는다");
+        assert_eq!(rows("<table><tr><th>No</th><td>A-1</td></tr><tr><th>Item</th><td>Mug</td></tr></table>", "table tr"), ["No/A-1", "Item/Mug"], "라벨과 값이 나란한 줄은 머리글이 아니다");
+        assert_eq!(rows("<table><tr><th>A</th><th>B</th></tr><tr><th>C</th><th>D</th></tr></table>", "table tr").len(), 2, "모두 머리글 칸이면 그것이 줄이다");
+    }
+
     use super::*;
 
     #[test]

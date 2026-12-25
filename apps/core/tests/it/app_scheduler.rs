@@ -273,13 +273,32 @@ fn census_finds_order_rows() -> anyhow::Result<()> {
     assert_eq!(lines.len(), 3, "{lines:?}");
     assert!(lines[0].contains("반복 구조 후보 2개"), "{}", lines[0]);
 
-    // 내용 마진이 없으면 결정적 폴백을 내지 않고, 양수 마진이 붙으면 tr 그룹을 냅니다.
-    assert!(census.decisive_fallback().is_none());
+    // 내용 마진이 없으면 정하지 않고, 양수 마진이 붙으면 tr 그룹을 냅니다.
+    assert!(census.decisive_list().is_none());
     let mut scored = census.clone();
     scored.groups[0].content_margin = Some(0.1);
-    let fallback = scored.decisive_fallback().expect("dominant data-grade rows");
-    assert_eq!(fallback.item_selector, "table#orders tr");
+    let list = scored.decisive_list().expect("dominant data-grade rows");
+    assert_eq!(list.item_selector, "table#orders tr");
     Ok(())
+}
+
+/// 표가 아니어도 한 건이 되풀이되면 목록이고, 상태 탭이나 한 건 안의 칸은 목록이 아닙니다.
+#[test]
+fn cards_and_definition_lists_are_lists_too() {
+    let tabs = "<div class=\"tabs\"><a class=\"tab\">All</a><a class=\"tab\">Paid</a><a class=\"tab\">Sent</a><a class=\"tab\">Done</a></div>";
+    let card = |n: usize| format!("<li class=\"card\"><span>A-{n}</span><b>Mug {n}</b><i>{n}0 $</i><em>Paid {n}</em></li>");
+    let item = |n: usize| format!("<section class=\"item\"><dl><dt>No</dt><dd>A-{n}</dd><dt>Item</dt><dd>Mug {n}</dd><dt>Total</dt><dd>{n}0</dd></dl></section>");
+    for (html, selector) in [
+        (format!("{tabs}<ul class=\"cards\">{}{}{}</ul>", card(1), card(2), card(3)), "ul.cards li.card"),
+        (format!("{tabs}<div class=\"list\">{}{}{}</div>", item(1), item(2), item(3)), "div.list section.item"),
+    ] {
+        let mut census = list_census::run(&html);
+        for group in census.groups.iter_mut() {
+            group.content_margin = Some(if group.item_selector == selector { 0.1 } else { -0.1 });
+        }
+        let list = census.decisive_list().unwrap_or_else(|| panic!("{selector}: {:?}", census.groups));
+        assert_eq!((list.item_selector.as_str(), list.members), (selector, 3));
+    }
 }
 
 #[test]
@@ -393,6 +412,62 @@ fn layout_evidence_reads_record_rows_as_a_list() {
     assert_eq!(ev.rows, 8);
 }
 
+/// 두 줄이 한 건인 표에서 건마다 번갈아 칠한 줄무늬. 이름은 아는 낱말일 수도, 기계가 지은 것일 수도 있습니다.
+#[test]
+fn striped_rows_are_one_list_whatever_the_stripes_are_called() {
+    let page = |stripes: [&str; 2]| {
+        let rows: String = (0..6)
+            .map(|i| format!("<tr class=\"{0}\"><td rowspan=\"2\">{i}</td><td>No {i}</td><td>Item {i}</td><td>Buyer {i}</td></tr><tr class=\"{0}\"><td>{1}</td><td>Paid {i}</td><td>Seoul {i}</td></tr>", stripes[i % 2], i * 10))
+            .collect();
+        format!("<html><body><main><table><tbody>{rows}</tbody></table></main></body></html>")
+    };
+    for stripes in [["odd", "even"], ["bg0", "bg1"], ["css-1k2j9x", "css-9q8w7e"], ["Row_a1", "Tile"]] {
+        let census = list_census::run(&page(stripes));
+        assert_eq!(census.groups[0].members, 12, "{stripes:?}: {:?}", census.groups[0].item_selector);
+        assert!(census.groups[0].exact, "{stripes:?}");
+        // 둘째 줄이 훨씬 짧으면 첫 줄만 묶음에 듭니다. 셀렉터는 두 줄을 다 고르지만 기록의 수는 같으니 정확합니다
+        let rows: String = (0..6)
+            .map(|i| format!("<tr class=\"{0}\"><td rowspan=\"2\"><input type=\"checkbox\"></td><td rowspan=\"2\">{i}</td><td>No {i}</td><td>Item {i}</td><td>Buyer {i}</td><td>{1}</td><td>Paid {i}</td></tr><tr class=\"{0}\"><td>Seoul {i}</td><td>Edit</td></tr>", stripes[i % 2], i * 10))
+            .collect();
+        let html = format!("<html><body><main><table id=\"list\"><tbody>{rows}</tbody></table></main></body></html>");
+        let census = list_census::run(&html);
+        assert_eq!((census.groups[0].members, census.groups[0].exact), (6, true), "{stripes:?}: {:?}", census.groups[0].item_selector);
+        assert_eq!(census.whole_of(&html, &format!("table#list tr.{}", stripes[0])).map(|g| g.members), Some(6), "{stripes:?}");
+    }
+    // 줄무늬 하나만 고른 셀렉터는 기록의 절반입니다. 옛 길이나 기억이 그렇게 골랐으면 전체로 바로잡습니다
+    let html = page(["css-1k2j9x", "css-9q8w7e"]);
+    let census = list_census::run(&html);
+    assert_eq!(census.whole_of(&html, "table tr.css-1k2j9x").map(|g| g.item_selector.contains("css-9q8w7e")), Some(true));
+    assert!(census.whole_of(&html, "table tr.css-1k2j9x, table tr.css-9q8w7e").is_none(), "다 골랐으면 그대로");
+    assert!(census.whole_of(&html, "table tr.none").is_none() && census.whole_of(&html, "td").is_none());
+    // 건마다 소계 줄이 따라오는 표. 번갈아 나오지만 칸의 수가 다르면 기록이 아닙니다
+    let rows: String = (0..6).map(|i| format!("<tr class=\"css-1k2j9x\"><td>No {i}</td><td>Item {i}</td><td>{i}0</td><td>Paid</td></tr><tr class=\"css-9q8w7e\"><td colspan=\"3\">Sum</td><td>{i}0</td></tr>")).collect();
+    let census = list_census::run(&format!("<html><body><main><table><tbody>{rows}</tbody></table></main></body></html>"));
+    assert_eq!(census.groups[0].members, 6, "{:?}", census.groups[0].item_selector);
+}
+
+/// 작은 목록이 큰 메뉴 아래에 있습니다. 메뉴가 `nav` 라고 밝히지 않아도 목록입니다.
+#[test]
+fn layout_evidence_does_not_drown_a_small_list_in_menus() {
+    let menu: String = ["Dashboard", "Orders", "Products", "Shipping", "Customers", "Marketing", "Content", "Statistics", "Settings"].iter().map(|m| format!("<li><a href=\"/{m}\">{m} and more</a></li>")).collect();
+    let rows: String = (1..=5).map(|i| format!("<tr><td><a href=\"/view?id=EV{i}\">EV{i}</a></td><td>Walk {i}</td><td>06.04.2026</td><td>Open</td></tr>")).collect();
+    let page = |tag: &str| format!("<html><body><{tag}><ul>{menu}</ul></{tag}><div><h2>Campaigns</h2><table><tbody>{rows}</tbody></table></div><{tag}><p><a href=\"/a\">Terms of use</a> <a href=\"/b\">Privacy notice</a> <a href=\"/c\">Help centre</a></p></{tag}></body></html>");
+    let (said, unsaid) = (evidence(&page("nav")), evidence(&page("div")));
+    assert_eq!((said.verdict, unsaid.verdict), (list_census::StructuralLayout::List, list_census::StructuralLayout::List), "{unsaid:?}");
+    assert!((said.share - unsaid.share).abs() < 0.1, "{said:?} {unsaid:?}");
+    // 그림과 글이 나란한 메뉴의 줄도 라벨과 값이 아닙니다
+    let icons = page("div").replace("<li><a href", "<li><span>▸</span><a href");
+    assert_eq!((evidence(&icons).pairs, evidence(&icons).verdict), (0, list_census::StructuralLayout::List));
+    // 기록이 셋뿐인 목록. 머리 · 본체 · 바닥이 모두 닮은 상자여도 그 셋은 라벨과 값의 줄이 아닙니다
+    let few = evidence(&page("div").replace(&format!("<tbody>{rows}"), &format!("<tbody>{}", rows.split_inclusive("</tr>").take(3).collect::<String>())));
+    assert_eq!((few.rows, few.pairs), (3, 0), "{few:?}");
+    assert_ne!(few.verdict, list_census::StructuralLayout::Detail);
+    // 카드가 통째로 링크인 상품 목록은 메뉴가 아니라 목록입니다
+    let cards: String = (1..=8).map(|i| format!("<li><a href=\"/p/{i}\"><img src=\"{i}.jpg\"><strong>Trail lamp {i}</strong><em>${i}9.90</em><span>{i} reviews</span></a></li>")).collect();
+    let census = list_census::run(&format!("<html><body><div><h2>Outdoor</h2><ul>{cards}</ul></div></body></html>"));
+    assert_eq!(census.groups[0].members, 8, "{:?}", census.groups);
+}
+
 #[test]
 fn layout_evidence_reads_label_value_rows_as_a_detail() {
     let rows: String = (1..=8).map(|i| format!("<tr><th>Label {i}</th><td>Value {i}</td></tr>")).collect();
@@ -416,6 +491,38 @@ fn layout_evidence_keeps_a_detail_with_a_small_item_table() {
     let items: String = (1..=5).map(|i| format!("<tr><td>Thing {i}</td><td>{i}</td><td>{}</td></tr>", i * 100)).collect();
     let html = format!("<html><body><main><table>{kv}</table><table><tbody>{items}</tbody></table></main></body></html>");
     assert_eq!(evidence(&html).verdict, list_census::StructuralLayout::Detail);
+}
+
+/// 값이 여섯 쌍뿐이라 상품 표가 본문의 절반 가까이 되는 이벤트 상세도 상세입니다.
+#[test]
+fn layout_evidence_keeps_a_detail_whose_item_table_is_nearly_half_of_it() {
+    let kv: String = ["ID", "Campaign", "Starts", "Ends", "Status", "Coupon"].iter().map(|k| format!("<tr><td>{k}</td><td>Value of {k}</td></tr>")).collect();
+    let items: String = (1..=5).map(|i| format!("<tr><td>CL2045{i}</td><td>Featured item {i}</td><td>${i}1.90</td></tr>")).collect();
+    let html = format!("<html><body><main><h2>Campaign</h2><table>{kv}</table><div class=\"event-goods\"><h3>Featured products</h3><table><thead><tr><th>Product ID</th><th>Product</th><th>Price</th></tr></thead><tbody>{items}</tbody></table></div></main></body></html>");
+    let ev = evidence(&html);
+    assert!(ev.rows == 5 && ev.share >= 0.35, "표가 작으면 이 시험은 아무것도 보지 않는다: {ev:?}");
+    assert_eq!(ev.verdict, list_census::StructuralLayout::Detail, "{ev:?}");
+}
+
+/// 값 하나가 상품 표인 라벨-값 표. 표를 품고 있어도 라벨로 시작하는 줄들입니다.
+#[test]
+fn layout_evidence_keeps_a_detail_with_a_table_inside_a_value() {
+    let items: String = (1..=5).map(|i| format!("<tr><td>CL2045{i}</td><td>Featured item number {i}</td><td>{i}</td><td>${i}1.90</td></tr>")).collect();
+    let kv: String = ["Order", "Customer", "Phone", "Address", "Payment", "Status", "Shipped", "Carrier"].iter().map(|k| format!("<tr><td>{k}</td><td>Value of {k}</td></tr>")).collect();
+    let html = format!("<html><body><div><table>{kv}<tr><td>Items</td><td><table><tbody>{items}</tbody></table></td></tr></table></div></body></html>");
+    let ev = evidence(&html);
+    assert_eq!(ev.verdict, list_census::StructuralLayout::Detail, "{ev:?}");
+    assert!(ev.pairs >= 8, "{ev:?}");
+}
+
+/// 검색 조건이 많은 목록은 목록입니다. 양식의 라벨-값은 보여 주는 값이 아닙니다.
+#[test]
+fn layout_evidence_keeps_a_list_with_a_long_search_form() {
+    let form: String = (1..=8).map(|i| format!("<tr><th>Condition {i}</th><td><input name=\"c{i}\"></td></tr>")).collect();
+    let rows: String = (1..=12).map(|i| format!("<tr><td>{i}</td><td>Item {i}</td><td>{}</td><td>Paid</td></tr>", i * 10)).collect();
+    let html = format!("<html><body><main><form><table>{form}</table></form><table><tbody>{rows}</tbody></table></main></body></html>");
+    let ev = evidence(&html);
+    assert_eq!(ev.verdict, list_census::StructuralLayout::List, "{ev:?}");
 }
 
 /// 레코드가 없고 값이 서너 쌍뿐인 기획전 · 후기 상세도 상세입니다.
