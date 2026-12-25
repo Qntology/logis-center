@@ -2139,6 +2139,33 @@ fn merge_trading_page_map(
     }
 }
 
+/// The printed numbers of a paper as numbers, before they are added and compared. "3.730,0" in a German paper is 3730; the checks read 3.73, took
+/// the right weight of a shipment for too small and removed it. A number with a word ("20 PLTS") stays as it is: the word is still needed.
+pub(crate) fn numbers_in_one_form(paper: &mut serde_json::Map<String, Value>, doc_lang: &str) {
+    use crate::utils::canonical::{decimal_comma_lang, kind_of, parse_number_run, point_decimal_currency, CanonKind};
+    fn walk(value: &mut Value, decimal_comma: bool) {
+        match value {
+            Value::Object(map) => {
+                for (key, value) in map.iter_mut() {
+                    let counts = matches!(kind_of(key), CanonKind::Numeric) && !key.ends_with("_date") && !key.ends_with("_at");
+                    let number = value.as_str().filter(|text| counts && !text.chars().any(char::is_alphabetic)).and_then(|text| parse_number_run(text, decimal_comma));
+                    match number {
+                        Some(number) => *value = json!(number),
+                        None => walk(value, decimal_comma),
+                    }
+                }
+            }
+            Value::Array(rows) => rows.iter_mut().for_each(|row| walk(row, decimal_comma)),
+            _ => {}
+        }
+    }
+    let currency = paper.get("currency").or_else(|| paper.get("financials")?.get("currency")).and_then(|v| v.as_str()).unwrap_or("");
+    let decimal_comma = decimal_comma_lang(doc_lang) && !point_decimal_currency(&crate::utils::ai_utils::normalize_currency_value(currency, doc_lang));
+    let mut whole = Value::Object(std::mem::take(paper));
+    walk(&mut whole, decimal_comma);
+    if let Value::Object(map) = whole { *paper = map; }
+}
+
 pub(crate) fn normalize_trading_data(item: &mut Value, doc_lang: &str) {
     // 🌟 [NUMERIC KEY / RULE-BASED] 이름 화이트리스트를 규칙 판정으로 대체합니다.
     //
@@ -5595,6 +5622,7 @@ pub async fn process_trading_task(
 
     let mut extracted_data = Value::Object(merged_map);
     if let Some(map) = extracted_data.as_object_mut() {
+        numbers_in_one_form(map, &doc_lang);
         crate::model::merge::drop_row_echo_columns(map, &emit_term);
         crate::model::merge::reconcile_monetary_axes(map, &emit_term);
         crate::model::merge::reconcile_package_axes(map, &emit_term);
@@ -6904,6 +6932,24 @@ mod continuation_tests {
             let mut read = json!({ "header": { "doc_number": number } }).as_object().unwrap().clone();
             drop_an_invented_number(&mut read, page, &|_: &str| {});
             assert_eq!(read["header"].get("doc_number").is_some(), stays, "{number}");
+        }
+    }
+
+    /// 검산이 독일어 숫자 "3.730,0" 을 3.73 으로 읽고, 품목의 합보다 작다며 맞는 총중량을 지웠습니다
+    #[test]
+    fn a_right_total_stays_whatever_the_country_writes_its_numbers_like() {
+        for (lang, currency, net, gross, first, second) in [
+            ("de", "EUR", "3.420,0", "3.730,0", "2.880,0", "540,0"),
+            ("cs", "EUR", "3 420,0", "3 730,0", "2 880,0", "540,0"),
+            ("en", "GBP", "3,420.0", "3,730.0", "2,880.0", "540.0"),
+        ] {
+            let mut read = json!({ "financials": { "currency": currency }, "cargo": { "weight_net": net, "weight_gross": gross, "package_count": "20 PLTS" },
+                "line_items": [{ "item_net_weight": first, "quantity": "6", "description": "3.5 inch" }, { "item_net_weight": second, "quantity": "12" }] }).as_object().unwrap().clone();
+            numbers_in_one_form(&mut read, lang);
+            assert_eq!((read["cargo"]["weight_net"].as_f64(), read["line_items"][0]["item_net_weight"].as_f64()), (Some(3420.0), Some(2880.0)), "{lang}");
+            assert_eq!((read["cargo"]["package_count"].as_str(), read["line_items"][0]["description"].as_str()), (Some("20 PLTS"), Some("3.5 inch")));
+            crate::model::merge::reconcile_weight_basis(&mut read, &|_: &str| {});
+            assert_eq!((read["cargo"]["weight_net"].as_f64(), read["cargo"]["weight_gross"].as_f64()), (Some(3420.0), Some(3730.0)), "{lang}");
         }
     }
 

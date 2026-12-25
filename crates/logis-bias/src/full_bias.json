@@ -12108,12 +12108,12 @@
       },
       "weight_gross": {
         "semantic": "Hrubá hmotnost, brutto hmotnost",
-        "bias": "hrubá hmotnost, brutto, G.W., celková hrubá hmotnost, KG, KGS, T, MT",
+        "bias": "hrubá hmotnost, hmotnost brutto, brutto, G.W., celková hrubá hmotnost, KG, KGS, T, MT",
         "prejudice": "čistá hmotnost, objem, rozměry, množství, počet balení, částka, měna, číslo dokumentu, datum vystavení, přístav, číslo kontejneru"
       },
       "weight_net": {
         "semantic": "Čistá hmotnost, netto hmotnost",
-        "bias": "čistá hmotnost, netto, N.W., celková čistá hmotnost, KG, KGS",
+        "bias": "čistá hmotnost, hmotnost netto, netto, N.W., celková čistá hmotnost, KG, KGS",
         "prejudice": "hrubá hmotnost, objem, rozměry, množství, počet balení, částka, měna, číslo dokumentu, datum vystavení, přístav, číslo kontejneru"
       },
       "volume": {
@@ -12333,12 +12333,12 @@
       },
       "item_net_weight": {
         "semantic": "Čistá hmotnost položky",
-        "bias": "čistá hmotnost, netto, N.W., čistá hmotnost za položku",
+        "bias": "čistá hmotnost, hmotnost netto, netto, N.W., čistá hmotnost za položku",
         "prejudice": "celková hrubá hmotnost, hrubá hmotnost za položku, objem, množství, jednotková cena, částka"
       },
       "item_gross_weight": {
         "semantic": "Hrubá hmotnost položky",
-        "bias": "hrubá hmotnost, brutto, G.W., hrubá hmotnost za položku",
+        "bias": "hrubá hmotnost, hmotnost brutto, brutto, G.W., hrubá hmotnost za položku",
         "prejudice": "celková čistá hmotnost, čistá hmotnost za položku, objem, množství, jednotková cena, částka"
       },
       "item_package_count": {

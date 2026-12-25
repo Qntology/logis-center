@@ -4052,6 +4052,7 @@ impl crate::model::LogisModel {
                 if let Some(map) = extracted_data.as_object_mut() {
                     apply_grounding_verdicts(map, &verdicts, &emit_term);
                     if is_trade_doc {
+                        crate::scheduler::trading::numbers_in_one_form(map, &language);
                         crate::model::merge::drop_row_echo_columns(map, &emit_term);
                         crate::model::merge::reconcile_monetary_axes(map, &emit_term);
                         crate::model::merge::reconcile_package_axes(map, &emit_term);
