@@ -53,13 +53,10 @@ pub async fn stop_current_extraction(state: &AppState, task_id: Option<String>) 
             let _ = db.delete_message_by_task_id(id).await;
             
             // [CLEANUP] 작업 취소 시 해당 세션의 무거운 KV 캐시와 임시 데이터 폴더를 즉각 삭제하여 디스크 용량을 확보합니다.
-            let kv_dir = crate::utils::paths::get_kv_dir().join(id);
-            let base_kv_dir = crate::utils::paths::get_kv_dir().join(format!("{}_base", id));
             let task_data_dir = crate::utils::paths::get_task_specific_dir(id);
             let pug_log_dir = crate::utils::paths::get_pug_logs_dir(id);
 
-            let _ = std::fs::remove_dir_all(&kv_dir);
-            let _ = std::fs::remove_dir_all(&base_kv_dir);
+            crate::utils::paths::remove_task_kv(id);
             let _ = std::fs::remove_dir_all(&task_data_dir);
             let _ = std::fs::remove_dir_all(&pug_log_dir);
 

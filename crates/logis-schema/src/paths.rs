@@ -132,6 +132,30 @@ pub fn init_directories() {
     let _ = get_logs_dir();
 }
 
+/// 끝난 작업의 중간 계산(KV)을 지웁니다. 서류 한 장이 220MB 를 남기고 앱을 끌 때까지 아무도 지우지 않아, 100장을 읽으면 디스크 22GB 가 찼습니다.
+/// 아직 열려 있어 지우지 못한 것은 다음 작업이 끝날 때 다시 지웁니다.
+pub fn remove_task_kv(task_id: &str) {
+    static LEFT: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+    let Ok(mut left) = LEFT.lock() else { return };
+    if !task_id.is_empty() && !left.iter().any(|known| known == task_id) {
+        left.push(task_id.to_string());
+    }
+    let root = get_kv_dir();
+    left.retain(|id| !remove_sessions(&root, id));
+}
+
+/// The sessions of a task are called after it: `T-1`, `T-1_base`, `T-1_p2_items`, `T-1.safetensors`, but not `T-10`. True when nothing is left.
+fn remove_sessions(root: &Path, task_id: &str) -> bool {
+    let of_the_task = |name: &str| name.strip_prefix(task_id).is_some_and(|rest| rest.is_empty() || rest.starts_with(['_', '.']));
+    let Ok(entries) = fs::read_dir(root) else { return true };
+    let mut gone = true;
+    for entry in entries.flatten().filter(|entry| of_the_task(&entry.file_name().to_string_lossy())) {
+        let path = entry.path();
+        gone &= if path.is_dir() { fs::remove_dir_all(&path) } else { fs::remove_file(&path) }.is_ok();
+    }
+    gone
+}
+
 /// Cleanup temporary directories (called on startup or shutdown)
 pub fn cleanup_temp_dirs() {
     let kv = get_kv_dir();
@@ -169,4 +193,24 @@ pub fn copy_model_configs(src: &std::path::Path, dst: &std::path::Path) -> std::
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_finished_task_leaves_no_calculations_behind() {
+        let root = std::env::temp_dir().join(format!("logis_kv_{}", std::process::id()));
+        for name in ["T-1", "T-1_base", "T-1_p2_items", "T-10", "T-10_p1_header", "other"] {
+            fs::create_dir_all(root.join(name).join("inference")).unwrap();
+        }
+        fs::write(root.join("T-1.safetensors"), b"x").unwrap();
+        assert!(remove_sessions(&root, "T-1"));
+        let mut left: Vec<String> = fs::read_dir(&root).unwrap().flatten().map(|entry| entry.file_name().to_string_lossy().into_owned()).collect();
+        left.sort();
+        assert_eq!(left, ["T-10", "T-10_p1_header", "other"], "T-10 is another task");
+        fs::remove_dir_all(&root).unwrap();
+        assert!(remove_sessions(&root, "T-10"), "nothing to remove is no failure");
+    }
 }
