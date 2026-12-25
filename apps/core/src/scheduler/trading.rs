@@ -46,7 +46,9 @@ pub fn self_id_value_possible(label: &str, value: &str) -> bool {
     use crate::utils::ai_utils::{detect_field_format, FieldFormat};
     let v = value.trim();
     let decimal = v.contains('.') && v.replace(',', "").parse::<f64>().is_ok();
-    !decimal && !v.starts_with('+') && !matches!(detect_field_format(label), FieldFormat::Numeric | FieldFormat::Phone | FieldFormat::Date)
+    // 숫자가 든 주소는 번호의 모양을 하고 있습니다. 번호에는 숫자 없는 낱말이 둘을 넘지 않습니다
+    let words = v.split_whitespace().filter(|word| word.chars().any(char::is_alphabetic) && !word.chars().any(char::is_numeric)).count();
+    !decimal && words <= 2 && !v.starts_with('+') && !matches!(detect_field_format(label), FieldFormat::Numeric | FieldFormat::Phone | FieldFormat::Date)
 }
 
 async fn trade_anchor_banks(
@@ -1866,12 +1868,53 @@ fn first_name(label: &str) -> &str {
     label.split(['/', '／', '・', '·', '|']).next().unwrap_or(label).trim()
 }
 
-/// The label is, letter for letter, the name of a field that holds no number of a paper. Goods are numbered too: "Artikelnummer: SR20041"
-/// began like a shipping request, so the invoice's second page became a paper of its own and its goods were lost.
+/// A field of the rows of a paper: of its goods or its containers
+fn is_of_a_row(field: &str) -> bool {
+    matches!(crate::logic::trade_field_category(field), "items" | "containers")
+}
+
+/// The label is a name of a field of the goods or containers, and of no other. They are numbered too: "Artikelnummer: SR20041" began like a
+/// shipping request, so the invoice's second page became a paper of its own and its goods were lost. The number of a policy or of a
+/// certificate is the paper's own ("رقم الوثيقة").
 fn numbers_something_else(label: &str, fields: &[String], names: &[std::collections::HashSet<String>]) -> bool {
-    let of_a_paper = |field: &str| matches!(field, "doc_number" | "document_number") || field.starts_with("reference_");
-    let owners: Vec<usize> = (0..names.len()).filter(|&f| is_own_name(label, &names[f])).collect();
-    !owners.is_empty() && !owners.iter().any(|&f| of_a_paper(&fields[f]))
+    let mut owners = (0..names.len()).filter(|&f| is_own_name(label, &names[f])).peekable();
+    owners.peek().is_some() && owners.all(|f| is_of_a_row(&fields[f]))
+}
+
+/// A label without what stands in brackets behind it: "Poids brut (kg)"
+fn without_unit(label: &str) -> &str {
+    let label = label.trim();
+    if !label.ends_with([')', '）']) { return label }
+    label.rfind(['(', '（']).map_or(label, |at| label[..at].trim())
+}
+
+/// What a total is the total of: "Nettogewicht gesamt" and "총순중량" without the word for it. Scripts without spaces have it at either end.
+fn without_total(label: &str) -> Vec<String> {
+    let lower = label.to_lowercase();
+    let words: Vec<&str> = lower.split_whitespace().collect();
+    let mut out: Vec<String> = Vec::new();
+    for marker in crate::model::merge::AGGREGATE_LABEL_MARKERS.split(',').map(|marker| marker.trim().to_lowercase()).filter(|marker| !marker.is_empty()) {
+        let said: Vec<&str> = marker.split(' ').collect();
+        let at = words.windows(said.len()).position(|part| part == said.as_slice());
+        let rest = match at {
+            Some(at) => Some([&words[..at], &words[at + said.len()..]].concat().join(" ")),
+            None if marker.chars().all(|c| c >= '\u{2E80}') => lower.strip_prefix(marker.as_str()).or_else(|| lower.strip_suffix(marker.as_str())).map(|rest| rest.trim().to_string()),
+            None => None,
+        };
+        out.extend(rest.filter(|rest| !rest.is_empty()));
+    }
+    out
+}
+
+/// The field whose name a line carries, also with a unit behind it, with a second name, or as a total. Fields of a row and of the whole paper
+/// share names ("Gross weight"): in a row it is the row's, outside the paper's own comes first, and a total is never that of a row. Left to
+/// their distance in meaning, the two tied, and the weight of the shipment was lost in five languages.
+fn own_field(label: &str, fields: &[String], names: &[std::collections::HashSet<String>], in_a_row: bool, could: impl Fn(usize) -> bool) -> Option<usize> {
+    let bare = without_unit(label);
+    let plain = [label, bare, first_name(label)].into_iter().find_map(|name| {
+        field_of_own_name(name, names, |f| could(f) && is_of_a_row(&fields[f]) == in_a_row).or_else(|| field_of_own_name(name, names, &could))
+    });
+    plain.or_else(|| if in_a_row { None } else { without_total(bare).iter().find_map(|name| field_of_own_name(name, names, |f| could(f) && !is_of_a_row(&fields[f]))) })
 }
 
 /// How much the name of its own lifts a field above the others. More than the widest noise margin (0.042) that was seen.
@@ -2704,7 +2747,7 @@ fn assign_continuation_pairs(
         }
         // The name of a party stands in several blocks, so there the heading decides. The rows of a table repeat their labels too
         if !qualified || row_index_section[h] {
-            if let Some(f) = field_of_own_name(&labels[h], &own_names, |f| matrix[f][h] >= 0.0) {
+            if let Some(f) = own_field(&labels[h], &banks.names, &own_names, row_index_section[h], |f| matrix[f][h] >= 0.0) {
                 matrix[f][h] += OWN_NAME;
             }
         }
@@ -4748,8 +4791,7 @@ pub async fn process_trading_task(
                 t_matrix[f][h] = leaf_raw[f][h] + SECTION_WEIGHT * sec_term;
             }
             if !qualified || row_index_section[h] {
-                let owner = |label: &str| field_of_own_name(label, &t_own_names, |f| t_matrix[f][h] >= 0.0);
-                if let Some(f) = owner(&unique_leaf[h]).or_else(|| owner(first_name(&unique_leaf[h]))) {
+                if let Some(f) = own_field(&unique_leaf[h], &t_field_names, &t_own_names, row_index_section[h], |f| t_matrix[f][h] >= 0.0) {
                     t_matrix[f][h] += OWN_NAME;
                 }
             }
@@ -6848,6 +6890,9 @@ mod continuation_tests {
         assert!(name_key("Artikelnummer") != name_key("Artikel") && name_key("Nummer") == "#" && name_key("Kr.") == "kr");
         assert!(carries_doc_code("SR20041") && goods("Artikelnummer") && goods("품목 코드"));
         assert!(!goods("Rechnungsnummer") && !goods("Bestellnummer") && !goods("Nummer") && !goods("Policen-Nr."), "names of a paper's number, a name of both, and an unknown one");
+        let policy = [["رقم المستند"], ["رقم الوثيقة"]].map(|names| name_keys(&names.map(String::from)));
+        assert!(!numbers_something_else("رقم الوثيقة", &["doc_number", "policy_number"].map(String::from), &policy), "the number of a policy is the paper's own");
+        assert!(self_id_value_possible("رقم الوثيقة", "IP-SA-213792") && self_id_value_possible("No.", "INV 2026 001") && !self_id_value_possible("العنوان", "طريق الكورنيش 18، الدمام 32241، المملكة العربية السعودية"));
         assert_eq!((first_name("선명 / 항차"), first_name("船名・航海番号"), first_name("Artikelnummer")), ("선명", "船名", "Artikelnummer"));
 
         for (end, goes_on) in [("[ Position 1 ]", true), ("[ Position 1 ]\nArtikelnummer: SR20041", false), ("Rechnungsbetrag: 1.702,80", false), ("Unterschrift:", false)] {
@@ -6859,6 +6904,27 @@ mod continuation_tests {
             let mut read = json!({ "header": { "doc_number": number } }).as_object().unwrap().clone();
             drop_an_invented_number(&mut read, page, &|_: &str| {});
             assert_eq!(read["header"].get("doc_number").is_some(), stays, "{number}");
+        }
+    }
+
+    /// 선하증권의 "Poids brut (kg)" 는 화물의 총중량인데 품목의 총중량과 이름이 같아 보류되었고, 이어지는 쪽에는 물을 모델이 없어 사라졌습니다
+    #[test]
+    fn a_weight_is_the_papers_or_the_rows_by_where_it_stands() {
+        let fields = ["weight_gross", "weight_net", "item_gross_weight", "item_net_weight", "quantity"].map(String::from);
+        let names = [vec!["poids brut", "Bruttogewicht", "총중량"], vec!["Nettogewicht", "순중량", "peso netto totale"], vec!["poids brut", "Bruttogewicht"], vec!["Nettogewicht", "순중량"], vec!["수량", "Menge"]]
+            .map(|names| name_keys(&names.into_iter().map(String::from).collect::<Vec<_>>()));
+        let field = |label: &str, in_a_row: bool| own_field(label, &fields, &names, in_a_row, |_| true).map(|f| fields[f].as_str());
+        for (label, of_the_paper, of_a_row) in [
+            ("Poids brut (kg)", Some("weight_gross"), Some("item_gross_weight")),
+            ("순중량（kg）", Some("weight_net"), Some("item_net_weight")),
+            ("Menge", Some("quantity"), Some("quantity")),
+            ("Nettogewicht gesamt (kg)", Some("weight_net"), None),
+            ("Peso netto totale (kg)", Some("weight_net"), Some("weight_net")),
+            ("총순중량 (kg)", Some("weight_net"), None),
+            ("총중량 합계 (kg)", Some("weight_gross"), None),
+            ("총수량", None, None),
+        ] {
+            assert_eq!((field(label, false), field(label, true)), (of_the_paper, of_a_row), "{label}");
         }
     }
 
