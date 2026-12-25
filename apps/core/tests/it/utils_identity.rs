@@ -242,8 +242,12 @@ fn merge_node_skips_empty_values_but_keeps_false_and_empty_collections() {
     assert_eq!(merge_node(&json!({"a": 1}), &json!("str")), json!({"a": 1}));
 }
 
+/// B29: 0 을 빈 값으로 보아 재고가 0 으로 바뀌지 못했습니다. 이벤트 화면이 먼저 이름을 댄 상품은 품절이라는 값을 아예 잃었습니다.
 #[test]
-#[ignore = "BUG(B29): merge_node treats numeric 0 as empty, so a field can never be updated to 0 (e.g. stock sold out)"]
 fn merge_node_can_set_numeric_zero() {
     assert_eq!(merge_node(&json!({"stock": 5}), &json!({"stock": 0})), json!({"stock": 0}));
+    assert_eq!(merge_node(&json!({"title": "Hub"}), &json!({"quantity": 0, "discount": 0.0})), json!({"title": "Hub", "quantity": 0, "discount": 0.0}));
+    // 연결 · 상태 · 시각의 0 은 아직 모른다는 뜻이라, 알던 것을 지우지 않습니다
+    let known = json!({"goods": 699645022, "event": 1605628741, "status": 2, "updated_at": 1798205690626i64});
+    assert_eq!(merge_node(&known, &json!({"goods": 0, "event": 0, "status": 0, "updated_at": 0})), known);
 }

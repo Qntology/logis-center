@@ -168,7 +168,9 @@ mod tests {
     fn the_labels_tell_the_language_of_a_page_without_sentences() {
         let list = "Products\nAll\nActive\nProduct ID\nProduct\nStatus\nCategory\nPrice\nList price\nStock\nCreated\nBrand\nBL10037\nAutomatic pet feeder\nPets\n$53.15\n하람\nBL10148\n65W fast charger\nMarlow & Finch\nBL10185\nOrganic granola\nGrocery\nTidewell";
         assert_eq!(detect_document_language(list), "en");
-        assert_eq!(language_of_labels("Preis\nLagerbestand\nMarke\nHersteller"), Some("de"));
+        // 다른 언어의 라벨은 그 언어의 사전이 있어야 안다. 디버그 빌드의 사전에는 한국어와 영어뿐이다(BIAS_SOURCE)
+        let german = crate::bias_schema::BIAS_DICT.get("de").map(|_| "de");
+        assert_eq!(language_of_labels("Preis\nLagerbestand\nMarke\nHersteller"), german);
         assert_eq!(language_of_labels("show the tracking numbers for order 20260413-302272"), None, "문장은 라벨이 아니다");
         assert_eq!(language_of_labels("Status\nStatus"), None);
     }

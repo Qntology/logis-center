@@ -1,6 +1,6 @@
 # 하네스: 자식 — 잇는 손 (logis-center)
 
-부모는 [benchmark/HARNESS.md](https://github.com/Qntology/benchmark/blob/main/HARNESS.md)다. 부모는 벤치마크를 세 프로젝트의 이어달리기로 풀어 처음 깨진 마디를 찾고, 이 저장소는 맡은 마디의 실패를 **제 N:N 세계에서 되살려 고친 뒤** 올려 보낸다. 이 문서는 그 자리와 규칙을 정한다. 형제는 [premium-discount](https://github.com/Qntology/premium-discount/blob/main/HARNESS.md)와 [louis-vision](https://github.com/Qntology/louis-vision/blob/main/HARNESS.md)이다.
+부모는 [benchmark/HARNESS.md](https://github.com/Qntology/benchmark/blob/main/HARNESS.md)다. 부모는 문항마다 세 프로젝트에서 알맞은 조합을 골라 풀고 처음 깨진 마디를 찾는다. 이 저장소는 맡은 마디의 실패를 **제 N:N 세계에서 되살려 고친 뒤** 올려 보낸다. 부모와 자식은 같은 일곱 걸음을 걷고, 세 프로젝트는 서로를 쓰는 고리다. 이 문서는 그 자리와 규칙을 정한다. 형제는 [premium-discount](https://github.com/Qntology/premium-discount/blob/main/HARNESS.md)와 [louis-vision](https://github.com/Qntology/louis-vision/blob/main/HARNESS.md)이다.
 
 `loop.py` 명령은 모두 benchmark 저장소의 폴더에서 돌린다. 갈래의 정의와 배운 것은 그곳의 `projects/logis-center.json`이, 지금 상태는 `python scripts/loop.py show logis-center.<갈래>`가 답한다. HTML을 처리하는 일곱 층은 [logic.md](logic.md)에 있다.
 
@@ -8,9 +8,9 @@
 
 **잇는 손.** 어수선한 쪽과 서류를 구조로 바꾸고, 번호로 이어서, 사람의 말로 찾게 한다.
 
-- **맨 위다. 마지막 주자다.** 아래 둘은 위를 부르지 않으므로, 세 프로젝트가 모두 든 답은 **이 앱만** 낼 수 있다. 부모의 자체 벤치마크 [one-world](https://github.com/Qntology/benchmark/blob/main/HARNESS.md#one-world)가 이 앱에서 끝난다.
+- **층 2, 프로젝트 가운데 맨 위다. 마지막 주자다.** `louis-vision`(층 1)과 `premium-discount`의 라이브러리(층 0)를 모두 쓴다. 아래 둘은 이 저장소를 부르지 않으므로, 세 프로젝트가 모두 든 답은 **이 앱만** 낼 수 있다. 부모의 자체 벤치마크 [one-world](https://github.com/Qntology/benchmark/blob/main/HARNESS.md#one-world)가 이 앱에서 끝난다.
 - **실패가 가장 많이 드러나고, 원인은 자주 아래에 있다.** 여기서 고치기 전에 아래의 일인지 본다.
-- **아래의 것을 쓴다.** 문서 형식은 `louis-vision`이 풀고, 배정과 통계는 `premium-discount`가 한다. 사본을 만들지 않는다.
+- **아래의 것을 쓴다.** 문서 형식과 벡터는 `louis-vision`이, 배정과 통계와 질문 나누기는 `premium-discount`가 맡는다. 사본을 만들지 않는다.
 
 하지 않는 것: 그림을 보는 모델과 형식 푸는 코드를 따로 만드는 일, 통계와 배정과 판정 규칙을 따로 만드는 일, HTML을 한 번에 분류하는 일, 점수 때문에 보안 장치를 약하게 하는 일.
 
@@ -44,7 +44,7 @@
 | 필드에 배정 | `apps/core/src/scheduler.rs::[EXCLUSIVE ASSIGN]` | `process_task` → `label_table.rs` → `premium-discount`의 `place_by_scores` · `[LABEL TABLE]` |
 | 모델로 채우기 | `apps/core/src/scheduler.rs::[FORMAT REJECT]` | `process_task`, 빈 칸만 |
 | 원문과 대조 | `crates/logis-pug/src/utils/ai_utils.rs::synthesis_fact_gate` | `process_task` · `[SYNTHESIS GROUNDING]`. 모델이 쓴 문장만 본다 |
-| 저장과 색인 | `apps/core/src/scheduler/indexing.rs::save_item` | `process_task` |
+| 저장과 색인 | `apps/core/src/scheduler/indexing.rs::save_item` | `process_task` · `[RELAY REF BIND]`, `[RELAY LEDGER]`. 화면의 링크가 가리키는 기록을 연결로 함께 남긴다. 어느 유형의 링크인지는 `link_kind.rs`가 주소로 가린다 |
 
 ### 잇고 말로 찾기 — `logis-center.search`
 
@@ -66,11 +66,11 @@
 |---|---|---|---|
 | 쇼핑몰의 세계: `SyntheticData/commerce` 384장 가운데 목록 96, 상세 32 | pages, fields | 여섯 가지 기록 × 열두 언어 × 여섯 모양, 상태 탭과 추천 상품 같은 함정 | `scripts/count_lists.py`, `scripts/count_shop_pages.py`, `scripts/count_lines.py` |
 | 이름을 지운 세계: 같은 화면 150장 | pages, fields | 메뉴와 본체가 모두 `div`이고 이름은 기계가 지었다 | `scripts/unsaid_pages.py`로 만들고 위와 같이 센다 |
-| **이어진 가게의 세계**: `SyntheticData/relational`, 가게 넷 | search, pages, fields | 주문 → 운송장 → 상품 → 리뷰 → 무역 서류가 같은 번호로 이어진 기록 461건, 화면 44장, 서류 28건, 질문 324개 | `scripts/count_search.py`, `scripts/count_shop_pages.py` |
+| **이어진 가게의 세계**: `SyntheticData/relational`, 가게 넷 | search, pages, fields | 주문 → 운송장 → 상품 → 리뷰 → 무역 서류가 같은 번호로 이어진 기록 461건, 화면 44장, 서류 28건, 질문 324개 | `scripts/count_search.py`, `scripts/count_shop_pages.py`. 화면이 이어 준 두 기록을 앱도 이었는지는 `scripts/one_world.py links` |
 | 문서의 세계: `louis-vision`에서 빌린 200건과 인쇄한 PDF 40건 | fields | 여덟 형식, 두 단으로 놓인 쌍 | `scripts/count_documents.py`. 배턴이 건너간 뒤의 쌍도 센다 |
 | 서류의 세계: `SyntheticData/nn` SD-NN 12가지 | 아직 없다 | 숨은 시트, 덧방, 못 읽는 도장, 번호가 비슷한 미끼 | 앱에 먹인 적이 없다. 만든 파일을 되읽는 `selfcheck.py`만 있다 |
 
-- **한 걸음이 비어 있다.** 어느 쪽이 약한지 가르려고 뽑기와 검색을 따로 재어 왔다. 검색은 정답 기록으로 채우고 묻는다. 그래서 뽑기의 실패가 답을 얼마나 망치는지는 아무도 모른다. 둘을 잇는 것이 부모의 `one-world`다.
+- **뽑기와 검색을 따로 재면 그 사이의 고장이 안 보인다.** 어느 쪽이 약한지 가르려고 검색은 정답 기록으로 채우고 묻는다. 둘을 잇는 것이 부모의 `one-world`다. 처음 이어 돌리자 값은 1,738개 중 1,737개가 맞는데 질문 여덟 개가 틀렸다. 주문이 제 쿠폰을 몰랐다. 그래서 이제 값과 함께 연결도 센다.
 - **시험 19개(`nn_relay_scenarios.rs`)는 자식 시나리오로 세지 않는다.** 진짜 저장소를 쓰지만 모델과 앱의 명령을 지나지 않는다. 지키는 데 쓴다.
 - 자료 폴더는 늘 비우고 시작한다. 앱은 앞 쪽에서 본 유형과 셀렉터를 기억해 다음 쪽에 쓴다.
 - 고르는 데는 개발용 가게만 쓴다. `test`로 나눈 가게와 봉인 씨앗은 판정까지 열지 않는다.
@@ -80,7 +80,7 @@
 | 부모의 마디 | 갈래 · 단계 | 세계에서 되살리는 곳 |
 |---|---|---|
 | `one-world.2` | pages · 행 나누기 | 이어진 가게의 세계 |
-| `one-world.4` | fields · 저장과 색인 | 이어진 가게의 세계. 뽑아 저장한 기록을 정답 기록과 견준다 |
+| `one-world.4` | fields · 저장과 색인 | 이어진 가게의 세계. 뽑아 저장한 기록을 정답 기록과 견주고, 화면이 이어 준 두 기록이 이어졌는지 센다 |
 | `one-world.5` | search · 후보 모으기 | 이어진 가게의 세계를 뽑은 기록으로 채운다 |
 | `one-world.6` | search · 건너가기 | 위와 같다. 연결로만 닿는 정답을 따로 센다 |
 | `one-world.7` | search · 순위 합치기 | 위와 같다. 첫 줄이 정답인 질문을 센다 |
@@ -114,7 +114,9 @@
 |---|---|
 | 문서의 형식, 숨은 글, 글자의 자리 | `python scripts/loop.py hand logis-center.fields --to louis-vision.documents --why "…"` |
 | 배정, 견주기, 기권의 계산 | `python scripts/loop.py hand logis-center.fields --to premium-discount.relative --why "…"` |
-| 뜻 벡터와 질문의 접두어 | `python scripts/loop.py hand logis-center.search --to premium-discount.meaning --why "…"` |
+| 글이 벡터가 되는 자리(정밀도, 묶음, 접두어) | `python scripts/loop.py hand logis-center.search --to louis-vision.encode --why "…"` |
+
+부모가 넘긴 실패를 다시 아래로 넘길 때는 `--about one-world.4`처럼 무엇 때문인지 잇는다. 실패는 지나온 자리로 되돌아가지 못한다.
 
 5. 아래가 고쳐져 올라오면 이 저장소의 갈래에 "다시 재기"가 붙는다. 새로 돌린 기록이 있어야 다음 걸음으로 간다. 아래의 이득이 여기서도 이득인지는 재야 안다: 질문에서 언어의 몫을 더는 방법은 여기서 이득이 없었다.
 
@@ -123,7 +125,7 @@
 1. 아래 둘이 먼저 합쳐졌는지 본다. `Cargo.toml`의 고정 버전과 `.github/scripts/verify-pins.py`의 기대값을 함께 올린다. `premium-discount`의 버전은 `crates/logis-sds/Cargo.toml`과 `tools/cpu-embed-bench/Cargo.toml`에도 있다.
 2. `[patch]`로 옆 폴더를 쓰는 설정은 커밋하지 않는다. 옆 폴더로 지은 프로그램의 점수는 고정한 버전의 점수가 아니다. 올리기 전에 **고정한 버전으로 지어** 한 번 더 잰다.
 3. `python .github/scripts/verify-pins.py`가 통과해야 한다.
-4. 부모에 [올리는 쪽지](https://github.com/Qntology/benchmark/blob/main/HARNESS.md#notes)를 보낸다. 답이 달라지는 고침이면 `moves_answers`를 참으로 적는다.
+4. 바퀴를 닫으면 위 갈래에, 부모가 부탁한 고침이면 그 이어달리기에도 "다시 재기"가 붙는다([올리는 쪽지](https://github.com/Qntology/benchmark/blob/main/HARNESS.md#notes)). 부모는 **커밋된 버전으로 지은 프로그램**의 답만 받는다.
 5. 푸시할 때마다 모든 플랫폼의 검증이 돈다. 문서만 바꾼 커밋에는 `[skip ci]`를 적는다.
 
 나아지지 않았으면 되돌린다. 부모가 나빠졌다고 하면 이 저장소만 앞 버전으로 되돌린다.
@@ -141,8 +143,9 @@
 | 곳 | 무엇이 문제인가 |
 |---|---|
 | pages · 본문 고르기 | 앱이 부르지 않는다. 이어지기 전에는 부모의 `webmainbench`가 이 저장소를 느끼지 못한다. `process_task`가 `pre_clean_html`로 `style`과 `hidden`을 지우기 **전의** HTML을 받아야 한다 |
-| search 전체 | 정답 기록으로 채우고 재어, 뽑기의 실패가 검색에서 보이지 않는다 |
-| search · 질의 나누기 | 지난 시나리오는 질의 분석기(Stanza) 없이 돌았다. 136문항을 모두 공백으로 나눈 대체 방법이 답했는데 아무도 몰랐다. 이제 하네스는 대체품이 답한 단계를 까닭 없이 받지 않는다. 분석기 모델을 받는 일은 사용자를 기다린다 |
+| fields · 저장과 색인 | 화면이 이어 준 두 기록 309쌍 가운데 301쌍을 잇는다(고치기 전 234쌍). 남은 8쌍: 쿠폰과 이벤트 4쌍은 두 유형이 담는 칸(`event`) 하나를 함께 써서, 주문의 둘째 상품 4쌍은 대표 상품의 번호 하나만 남겨서 빠진다 |
+| 잠재워 둔 버그 | 시험 38건이 `#[ignore = "BUG(…)"]`로 쉬고 있고 모두 지금도 실패한다. 날짜 `15.03.2026`, 엔 기호 `¥`, 상품 목록의 이름이 글로 옮겨지지 않는 것처럼 세 갈래에 걸친 것이 있다. `python scripts/loop.py show <갈래>`가 그 갈래의 것을 보여 준다. 하나씩 세계로 되살려 고친다 |
+| search · 질의 나누기 | 지난 시나리오는 질의 분석기(Stanza) 없이 돌았다. 136문항을 모두 공백으로 나눈 대체 방법이 답했는데 아무도 몰랐다. 2026-12-25에 12개 언어의 분석기를 받아 앱이 여는 것을 확인했다. 분석기가 답한 점수는 아직 재지 않았다 |
 | search · 건너가기 | 후보 모으기와 같은 수로 세어 연결이 끊겨도 보이지 않는다 |
 | fields · 파일 읽기 뒤 | `louis-vision`이 넘긴 1,576쌍이 HTML로 옮긴 뒤 1,528쌍이 된다. 옮기는 코드는 이 저장소의 것이다 |
 | 무역 서류 | 앱은 뽑지만(`process_trading_task`) 어느 갈래에도 단계가 없다. 같은 파일을 제 판독기로 한 번 더 읽는다 |

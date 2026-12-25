@@ -86,7 +86,7 @@ pub fn related(item_type: &str) -> Vec<&str> {
         "tracking" => vec!["goods", "order", "coupon", "event"],
         "coupon" => vec!["goods", "event"],
         "event" => vec!["goods", "coupon"],
-        "review" => vec!["goods", "coupon", "event"],
+        "review" => vec!["goods", "order", "coupon", "event"],
         _ => vec![],
     }
 }
