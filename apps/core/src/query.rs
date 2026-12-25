@@ -1066,9 +1066,20 @@ fn names_in(query: &str) -> Vec<String> {
         .collect()
 }
 
+/// 낱말이 통째로 들어 있는가. 'Hand' 는 'Handel' 에 들어 있지 않습니다
+fn stands_in(text: &str, word: &str) -> bool {
+    let edge = |c: Option<char>| c.is_none_or(|c| !c.is_alphanumeric());
+    text.match_indices(word).any(|(at, _)| edge(text[..at].chars().next_back()) && edge(text[at + word.len()..].chars().next()))
+}
+
 /// 가게의 기록에는 없고 무역 서류의 당사자 · 항구 · 배로만 있는 이름과 그 칸. 서식의 이름을 대지 않아도 이런 이름을 부르는 질문은
-/// 서류를 묻습니다('6월에 Felixstowe 에서 떠난 화물의 서류'). 가게도 아는 이름이 하나라도 있으면 가게에서 찾습니다.
+/// 서류를 묻습니다('6월에 Felixstowe 에서 떠난 화물의 서류'). 가게도 아는 이름이 하나라도 있으면 가게에서 찾습니다. 주문 · 리뷰 · 쿠폰 · 이벤트를
+/// 말하는 질문도 가게의 것입니다: 독일어는 모든 명사를 대문자로 적어, 'Handel' 하나가 서류의 회사 이름 속 낱말과 같을 수 있습니다.
 pub async fn name_only_papers_know(query: &str, store: &crate::store::VectorStore) -> Option<(String, &'static str)> {
+    let kinds = crate::search_fusion::query_domains(query, &domain_vocabulary("en"));
+    if kinds.iter().any(|kind| matches!(kind.as_str(), "order" | "review" | "coupon" | "event")) {
+        return None;
+    }
     let mut found = None;
     for name in names_in(query) {
         if !store.rows_mentioning("mode = 'commerce'", &name, 1).await.ok()?.is_empty() {
@@ -1076,7 +1087,7 @@ pub async fn name_only_papers_know(query: &str, store: &crate::store::VectorStor
         }
         for row in store.rows_mentioning("mode = 'shipping'", &name, 8).await.ok()? {
             let paper: serde_json::Value = serde_json::from_str(&row).unwrap_or_default();
-            if let Some(field) = PAPER_NAMES.into_iter().find(|field| paper[*field].as_str().is_some_and(|text| text.contains(&name))) {
+            if let Some(field) = PAPER_NAMES.into_iter().find(|field| paper[*field].as_str().is_some_and(|text| stands_in(text, &name))) {
                 found = Some((name, field));
                 break;
             }
@@ -3219,7 +3230,7 @@ pub async fn ai_search_complex(
 
 #[cfg(test)]
 mod tests {
-    use super::{asks_for_document, names_in};
+    use super::{asks_for_document, names_in, stands_in};
     use crate::utils::ai_utils::trade_doc_mentions_exact;
 
     #[test]
@@ -3234,6 +3245,7 @@ mod tests {
         ] {
             assert_eq!(names_in(question), names, "{question}");
         }
+        assert!(stands_in("Felixstowe, United Kingdom", "Felixstowe") && stands_in("(주)새벽공방", "새벽공방") && !stands_in("Nordlicht Handel GmbH", "Hand"));
     }
 
     #[test]

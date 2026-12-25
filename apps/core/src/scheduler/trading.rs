@@ -1740,7 +1740,10 @@ fn reconcile_party_sections(
     }
 
     // What the model made up beside the printed blocks: a name that stands on the paper only as a part of it ("Komorebi Co., Ltd. (주)새벽공방"
-    // are two companies), a heading taken for a name, and the exporter once more as a "Warehouse Operator" that no heading names
+    // are two companies), a heading taken for a name, and the exporter once more as a "Warehouse Operator" that no heading names. The consignee
+    // under "Notify:" is printed there, whatever the model calls that role, and so is a party of which only the address stands
+    let other = |k: usize| ev.verdicts[k] != PartyRole::Undecided && !matches!(ev.verdicts[k], PartyRole::Main(_));
+    let beside: std::collections::HashSet<String> = detail_pairs.iter().filter(|p| sec_of(p).is_some_and(other)).flat_map(|p| [lower_alnum(&p.value), lower_alnum(&p.value_all)]).filter(|key| !key.is_empty()).collect();
     let printed: std::collections::HashSet<String> = detail_pairs.iter().flat_map(|p| [lower_alnum(&p.value), lower_alnum(&p.value_all)]).collect();
     let whole: Vec<String> = names.iter().flatten().map(|name| lower_alnum(name)).filter(|key| key.chars().count() > 1).collect();
     if let Some(rows) = final_data_map.get_mut("other_parties").and_then(|v| v.as_array_mut()).filter(|_| !whole.is_empty()) {
@@ -1749,7 +1752,8 @@ fn reconcile_party_sections(
             let said = |field: &str| row.get(field).and_then(|v| v.as_str()).unwrap_or("").trim();
             let (name, role) = (lower_alnum(said("party_name")), lower_alnum(said("party_role")));
             let mixed = !printed.contains(&name) && whole.iter().any(|own| name.contains(own)) || !name.is_empty() && ev.sections.iter().any(|section| lower_alnum(section) == name);
-            let nobody = !role.is_empty() && (name.is_empty() || whole.contains(&name)) && !ev.sections.iter().any(|section| lower_alnum(section).contains(&role));
+            let elsewhere = ["party_name", "party_address", "party_contact"].iter().any(|field| beside.contains(&lower_alnum(said(field))));
+            let nobody = !elsewhere && !role.is_empty() && (name.is_empty() || whole.contains(&name)) && !ev.sections.iter().any(|section| lower_alnum(section).contains(&role));
             if mixed || nobody {
                 fixes.push(format!("other_parties['{}' · '{}'] 제거 (서류에 그렇게 인쇄된 당사자가 없습니다)", said("party_role"), said("party_name")));
             }
@@ -1785,8 +1789,22 @@ fn page_pairs(pug_lines: &[String]) -> (Vec<crate::utils::ai_utils::DetailPair>,
     (pairs, recovered)
 }
 
-/// The number at the foot of a page is no heading of a row, though it counts too
-const PAGE_WORDS: [&str; 11] = ["page", "seite", "pagina", "página", "strana", "ページ", "페이지", "쪽", "页", "頁", "صفحة"];
+/// What a row is called when its heading has no brackets
+const ROW_WORDS: [&str; 24] = [
+    "item", "items", "line", "position", "pos", "article", "artikel", "artículo", "articulo", "ligne", "posición", "artigo", "articolo", "voce", "regel", "položka", "품목", "항목",
+    "明細", "品目", "项目", "項目", "商品", "بند",
+];
+
+/// The heading that counts a row: "[ Item 1 ]" or "Item 1". A foot of a page has a number too ("Rev. 3", "Page 2", "BL-55432219"): taken for a
+/// heading, it made the paper on the next page a part of this one.
+fn counts_a_row(text: &str) -> bool {
+    let text = text.trim().trim_end_matches([':', '：']).trim();
+    let inside = [('[', ']'), ('【', '】'), ('〔', '〕')].iter().find_map(|(open, close)| text.strip_prefix(*open)?.strip_suffix(*close));
+    let words = inside.unwrap_or(text).to_lowercase();
+    let numbers = words.split(|c: char| !c.is_ascii_digit()).filter(|part| !part.is_empty()).count();
+    let named: String = words.chars().filter(|c| c.is_alphabetic()).collect();
+    numbers == 1 && !named.is_empty() && text.chars().count() <= 24 && is_row_index_section(text) && (inside.is_some() || ROW_WORDS.contains(&named.as_str()))
+}
 
 /// What the next page goes on with: the last heading of this page, also when nothing stands under it here any more ("[ Item 1 ]" on the
 /// last line), or else the heading of the last pair.
@@ -1800,12 +1818,7 @@ fn heading_left_over(pug_lines: &[String], pairs: &[crate::utils::ai_utils::Deta
     pug_lines[after..].iter().rev().find_map(|line| {
         let (_, tag, _, text) = crate::utils::ai_utils::pug_line_parts(line);
         let text = text.trim();
-        let counts_rows = || {
-            let numbers = text.split(|c: char| !c.is_ascii_digit()).filter(|part| !part.is_empty()).count();
-            let said = text.to_lowercase();
-            numbers == 1 && is_row_index_section(text) && text.chars().any(char::is_alphabetic) && text.chars().count() <= 24 && !PAGE_WORDS.iter().any(|word| said.contains(word))
-        };
-        let heading = crate::utils::ai_utils::is_heading_tag(&tag) || text.ends_with([':', '：']) || counts_rows();
+        let heading = crate::utils::ai_utils::is_heading_tag(&tag) || text.ends_with([':', '：']) || counts_a_row(text);
         heading.then(|| text.trim_end_matches([':', '：']).trim().to_string()).filter(|text| text.chars().count() > 1)
     })
 }
@@ -1814,7 +1827,7 @@ fn heading_left_over(pug_lines: &[String], pairs: &[crate::utils::ai_utils::Deta
 fn ends_before_a_row(page_html: &str) -> bool {
     let pug = parsing::convert_to_clean_pug(&parsing::pre_clean_html(page_html), PugMode::ListMode, None);
     let lines: Vec<String> = pug.lines().map(str::to_string).collect();
-    heading_left_over(&lines, &page_pairs(&lines).0).is_some_and(|heading| is_row_index_section(&heading))
+    heading_left_over(&lines, &page_pairs(&lines).0).is_some_and(|heading| counts_a_row(&heading))
 }
 
 /// The number of a paper stands on it. Asked for one that was not there, the model had repeated the question: "POLICY NO. / INSURANCE POLICY NO."
@@ -6923,7 +6936,7 @@ mod continuation_tests {
         assert!(self_id_value_possible("رقم الوثيقة", "IP-SA-213792") && self_id_value_possible("No.", "INV 2026 001") && !self_id_value_possible("العنوان", "طريق الكورنيش 18، الدمام 32241، المملكة العربية السعودية"));
         assert_eq!((first_name("선명 / 항차"), first_name("船名・航海番号"), first_name("Artikelnummer")), ("선명", "船名", "Artikelnummer"));
 
-        for (end, goes_on) in [("[ Position 1 ]", true), ("[ Position 1 ]\nArtikelnummer: SR20041", false), ("Rechnungsbetrag: 1.702,80", false), ("Unterschrift:", false)] {
+        for (end, goes_on) in [("[ Position 1 ]", true), ("[ Position 1 ]\nArtikelnummer: SR20041", false), ("Rechnungsbetrag: 1.702,80", false), ("Unterschrift:", false), ("Item 2", true), ("Rev. 3", false), ("BL-55432219", false), ("Rechnung 2026:", false), ("(Seite 2)", false)] {
             assert_eq!(ends_before_a_row(&paper(&format!("Rechnungsnummer: CI-DE-2608-685\nWarenpositionen:\n{end}"))), goes_on, "{end}");
         }
 
@@ -6996,6 +7009,22 @@ mod continuation_tests {
         reconcile_party_sections(&pairs, Some(&evidence), &fields, &std::collections::HashMap::new(), &mut read, &|_: &str| {});
         assert_eq!((read["parties"]["sender_name"].as_str(), read["parties"]["recipient_name"].as_str()), (Some("(주)새벽공방"), Some("Komorebi Co., Ltd.")));
         assert_eq!(read["other_parties"], json!([{ "party_role": "운송인", "party_name": "한바다해운 (주)" }]));
+
+        // 통지처가 받는 쪽과 같은 회사이면, 모델이 그 역할을 무어라 부르든 서류에 인쇄된 당사자입니다
+        let page = paper("Shipper:\nName: Oak Ltd.\nConsignee:\nName: Elm GmbH\nNotify:\nName: Elm GmbH\nSurveyor:\nAddress: 7 Quay St");
+        let pug = parsing::convert_to_clean_pug(&parsing::pre_clean_html(&page), PugMode::ListMode, None);
+        let (pairs, _) = page_pairs(&pug.lines().map(str::to_string).collect::<Vec<_>>());
+        let evidence = PartySectionEvidence {
+            main_roles: evidence.main_roles,
+            sections: ["Shipper", "Consignee", "Notify", "Surveyor"].map(String::from).to_vec(),
+            verdicts: vec![PartyRole::Main(0), PartyRole::Main(1), PartyRole::Other, PartyRole::Other],
+            kinds: pairs.iter().map(|p| if p.label == "Name" { Some("party_name") } else { Some("party_address") }).collect(),
+            named: pairs.iter().map(|p| p.label == "Name").collect(),
+        };
+        let mut read = json!({ "parties": {}, "other_parties": [{ "party_role": "Notify Party", "party_name": "Elm GmbH" }, { "party_role": "Inspector", "party_address": "7 Quay St" }, { "party_role": "Warehouse Operator", "party_name": "Oak Ltd." }] }).as_object().unwrap().clone();
+        reconcile_party_sections(&pairs, Some(&evidence), &fields, &std::collections::HashMap::new(), &mut read, &|_: &str| {});
+        let kept: Vec<(&str, &str)> = read["other_parties"].as_array().unwrap().iter().map(|row| (row["party_name"].as_str().unwrap_or(""), row["party_address"].as_str().unwrap_or(""))).collect();
+        assert_eq!(kept, [("Elm GmbH", ""), ("", "7 Quay St")]);
     }
 
     /// 무역 서류는 표가 아니라 `라벨: 값` 줄로 적혀 있습니다. 앱이 만드는 두 꼴의 글 모두에서 줄마다 제 라벨을 지키고, 이름과 주소는

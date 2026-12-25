@@ -56,7 +56,7 @@ async fn put(store: &VectorStore, id: &str, ty: &str, data: Value, cc: &str, dig
 async fn a_name_only_the_papers_know_is_looked_up_there() -> anyhow::Result<()> {
     use logis_app::query::name_only_papers_know;
     let (_dir, s) = item_store("paper_names").await?;
-    put(&s, "bl", "BL", json!({"no": "BL-1", "pol": "Felixstowe, United Kingdom", "sender_name": "株式会社ひなた工房", "description": "Fragrance-free body lotion"}), "c", "d1").await?;
+    put(&s, "bl", "BL", json!({"no": "BL-1", "pol": "Felixstowe, United Kingdom", "recipient_name": "Nordlicht Handel GmbH", "sender_name": "株式会社ひなた工房", "description": "Fragrance-free body lotion"}), "c", "d1").await?;
     put(&s, "order", "order", json!({"no": "o1", "recipient_name": "Finley Marsh", "goods": "Körperlotion"}), "c", "d2").await?;
     let asked = |question: &'static str| { let s = &s; async move { name_only_papers_know(question, s).await } };
     assert_eq!(asked("documenten van de zending die in juni uit Felixstowe vertrok").await, Some(("Felixstowe".into(), "pol")));
@@ -64,6 +64,7 @@ async fn a_name_only_the_papers_know_is_looked_up_there() -> anyhow::Result<()> 
     assert_eq!(asked("orders that included Fragrance-free body lotion").await, None, "상품 이름은 서류에만 다른 언어로 있을 수 있다");
     assert_eq!(asked("shipments from Felixstowe to Finley Marsh").await, None, "가게도 아는 이름이 있으면 가게에서 찾는다");
     assert_eq!(asked("orders shipped to Rotterdam").await, None, "아무도 모르는 이름");
+    assert_eq!(asked("Welche Bestellungen kamen über den Handel?").await, None, "주문을 묻는 질문의 명사는 서류의 회사 이름이 아니다");
     Ok(())
 }
 
