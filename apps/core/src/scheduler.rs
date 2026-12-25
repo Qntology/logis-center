@@ -29,6 +29,7 @@ use crate::scheduler::indexing::{upsert_alias_chunks, index_item_chunks, save_it
 use crate::scheduler::trading::process_trading_task;
 use crate::utils::logger::log_task_progress;
 use crate::utils::ai_utils::*;
+use crate::utils::link_kind;
 use crate::utils::pug_utils::*;
 use crate::utils::json_utils::merge_node;
 use crate::js_templates::*;
@@ -4219,11 +4220,12 @@ pub async fn process_task(
             if !away.is_empty() {
                 emit_term(&format!("  🔗 [LINK COLUMNS] 다른 기록으로 가는 열: {}", away.iter().map(|(h, kind)| format!("'{}' → {}", list_columns[*h].header, kind)).collect::<Vec<_>>().join(", ")));
             }
-            let goods_names: Vec<String> = away
-                .iter()
-                .find(|(h, kind)| *kind == "goods" && !column_assign.iter().flatten().any(|(taken, _, _)| taken == h) && crate::logic::related(&page_type).contains(kind))
-                .map(|(h, _)| list_columns[*h].values.clone())
-                .unwrap_or_default();
+            let ties = link_kind::kinds_to_tie(&page_type);
+            let linked_names: Vec<(&'static str, Vec<String>)> = ["goods", "coupon", "event"]
+                .into_iter()
+                .filter(|kind| ties.contains(kind))
+                .filter_map(|kind| away.iter().find(|(h, to)| *to == kind && !column_assign.iter().flatten().any(|(taken, _, _)| taken == h)).map(|(h, _)| (kind, list_columns[*h].values.clone())))
+                .collect();
             for (f, assigned) in column_assign.iter().enumerate() {
                 let name = &column_table.fields[f];
                 if assigned.is_some() && !fields.iter().any(|(listed, _, _, _)| listed == name) {
@@ -6617,19 +6619,14 @@ pub async fn process_task(
                 }
 
                 {
-                    let own_family = crate::utils::canonical::relay_type_family(&page_type);
-                    let related_types = crate::logic::related(&page_type);
-                    let relay_foreign: Vec<&str> = ["goods", "order", "tracking"]
-                        .iter()
-                        .copied()
-                        .filter(|t| *t != own_family.as_str() && related_types.iter().any(|r| r == t))
-                        .collect();
                     let mut verify_swapped = 0usize;
                     let mut relay_bound = 0usize;
                     for item_idx in 0..total_extracted_items {
-                        let named = goods_names.get(item_idx).map(|name| name.trim()).filter(|name| name.chars().any(char::is_alphanumeric));
-                        if let (Some(name), Some(item)) = (named, all_extracted_items[item_idx].as_object_mut()) {
-                            item.entry("goods").or_insert_with(|| json!(name));
+                        for (kind, names) in &linked_names {
+                            let named = names.get(item_idx).map(|name| name.trim()).filter(|name| name.chars().any(char::is_alphanumeric));
+                            if let (Some(key), Some(name), Some(item)) = (crate::utils::canonical::relay_key_for_type(kind), named, all_extracted_items[item_idx].as_object_mut()) {
+                                item.entry(key).or_insert_with(|| json!(name));
+                            }
                         }
                         let raw_lines = match all_item_raw_lines.get(item_idx) {
                             Some(l) => l,
@@ -6686,14 +6683,13 @@ pub async fn process_task(
                             }
                         }
 
-                        if relay_foreign.is_empty() {
-                            continue;
-                        }
-                        for (ftype, token, role) in collect_typed_relay_refs(&cands, &self_token, &relay_foreign) {
+                        let mut tied: Vec<&str> = Vec::new();
+                        for (ftype, token, role) in collect_typed_relay_refs(&cands, &self_token, &ties) {
                             let key = match crate::utils::canonical::relay_key_for_type(&ftype) {
-                                Some(k) => k,
-                                None => continue,
+                                Some(k) if !tied.contains(&k) => k,
+                                _ => continue,
                             };
+                            tied.push(key);
                             let f_index = entity_key_index(&ftype, &team_id, &task.cc, &token);
                             if let Some(obj) = all_extracted_items[item_idx].as_object_mut() {
                                 let companion = format!("{}_title", key);
@@ -8978,19 +8974,13 @@ pub async fn process_task(
                     extracted_data = done;
                 }
             }
-            let own_family = crate::utils::canonical::relay_type_family(&page_type);
-            let related_types = crate::logic::related(&page_type);
-            let relay_foreign: Vec<&str> = ["goods", "order", "tracking"]
-                .iter()
-                .copied()
-                .filter(|t| *t != own_family.as_str() && related_types.iter().any(|r| r == t))
-                .collect();
-            if !relay_foreign.is_empty() {
+            let ties = link_kind::kinds_to_tie(&page_type);
+            if !ties.is_empty() {
                 let self_token = extracted_data.get("id").and_then(|v| v.as_str()).unwrap_or("").to_string();
                 let cands = collect_id_link_candidates_capped(&pug_lines_ref, usize::MAX);
                 let mut relay_bound = 0usize;
-                for (ftype, token, role) in collect_typed_relay_refs(&cands, &self_token, &relay_foreign) {
-                    let aliases = crate::logic::relay_type_aliases(&ftype);
+                for (ftype, token, role) in collect_typed_relay_refs(&cands, &self_token, &ties) {
+                    let aliases = link_kind::names_of(&ftype);
                     let keyed = cands
                         .iter()
                         .any(|c| same_id_token(&c.token, &token) && candidate_type_evidence(c, aliases) >= 2);
@@ -9016,7 +9006,9 @@ pub async fn process_task(
                         .get(key)
                         .and_then(|v| v.as_str())
                         .map(|s| s.trim().to_string())
-                        .filter(|s| crate::utils::canonical::relay_text_is_content(s));
+                        .filter(|s| crate::utils::canonical::relay_text_is_content(s))
+                        // 라벨을 필드로 받지 않은 칸(쿠폰)은 링크의 글이 이름입니다
+                        .or_else(|| link_kind::linked_records(&pug_lines_ref, &ftype).into_iter().find(|(number, _, _)| same_id_token(number, &token)).map(|(_, _, name)| name).filter(|name| !name.is_empty()));
                     let companion_empty = obj
                         .get(&companion)
                         .and_then(|v| v.as_str())
@@ -9035,6 +9027,14 @@ pub async fn process_task(
                     ));
                 }
                 crate::utils::score_dynamics::record_baseline("commerce.detail_relay_ref_bound", relay_bound as f32);
+                // 이벤트와 쿠폰은 상품 여럿을 거느립니다. 제 화면의 표에 있는 상품을 모두 남기고, index 는 저장 직전에 번호로 만듭니다(goods_array_refs)
+                if ["event", "coupon"].contains(&page_type.as_str()) {
+                    let goods: Vec<Value> = link_kind::linked_records(&pug_lines_ref, "goods").into_iter().map(|(id, link, title)| json!({ "id": id, "title": title, "link": link })).collect();
+                    if goods.len() > 1 {
+                        emit_term(&format!("  🔗 [DETAIL RELAY LIST BIND] {} ← 제 화면의 표에 있는 상품 {}건: {:?}", page_type, goods.len(), goods.iter().map(|g| g["id"].as_str().unwrap_or("")).collect::<Vec<_>>()));
+                        extracted_data["goods"] = json!(goods);
+                    }
+                }
             }
         }
     }

@@ -402,8 +402,9 @@ def dedupe_keys(view: list, id_map: dict) -> list:
     return out
 
 
-def score_search(search_path, extract_paths, fixed_relay=False, json_out=None):
-    queries = {q["id"]: q for q in yaml.safe_load((HERE / "queries.yaml").read_text(encoding="utf-8"))}
+def score_search(search_path, extract_paths, fixed_relay=False, json_out=None, queries=None):
+    """queries: 이 세계에 더 물은 질의 (queries.py 의 규칙으로 만든 것). 주지 않으면 queries.yaml."""
+    queries = {q["id"]: q for q in (queries or yaml.safe_load((HERE / "queries.yaml").read_text(encoding="utf-8")))}
     extractions = [r for p in extract_paths for r in read_jsonl(p)]
     table = final_table(extractions)
     recs = records()

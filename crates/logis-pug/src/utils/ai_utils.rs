@@ -6927,7 +6927,7 @@ pub fn collect_typed_relay_refs(
 ) -> Vec<(String, String, String)> {
     let mut claims: Vec<(String, String, String)> = Vec::new();
     for t in foreign_types.iter() {
-        let aliases = crate::logic::relay_type_aliases(t);
+        let aliases = super::link_kind::names_of(t);
         if aliases.is_empty() {
             continue;
         }
