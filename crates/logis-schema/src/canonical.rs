@@ -149,7 +149,11 @@ pub fn iso_to_epoch_ms(t: &str) -> Option<i64> {
     if let Ok(dt) = chrono::NaiveDateTime::parse_from_str(t, "%Y-%m-%d %H:%M:%S") {
         return Some(dt.and_utc().timestamp_millis());
     }
-    if let Ok(d) = chrono::NaiveDate::parse_from_str(&t[..10], "%Y-%m-%d") {
+    // 시간대가 붙은 시각(…Z, …+09:00)은 시각까지 읽습니다
+    if let Ok(dt) = chrono::DateTime::parse_from_rfc3339(t) {
+        return Some(dt.timestamp_millis());
+    }
+    if let Ok(d) = chrono::NaiveDate::parse_from_str(t.get(..10)?, "%Y-%m-%d") {
         return d.and_hms_opt(0, 0, 0).map(|x| x.and_utc().timestamp_millis());
     }
     None
@@ -1114,6 +1118,11 @@ pub fn numeric_date_to_iso(s: &str, doc_lang: &str) -> Option<String> {
     if t.is_empty() || is_zero_date(&t) {
         return None;
     }
+    // 해 · 달 · 날이 모두 숫자면 달은 이미 적혀 있습니다. "2026-03-15 set" 의 set 은 9월(settembre)이 아닙니다
+    let written = t.split(|c: char| !(c.is_ascii_digit() || matches!(c, '-' | '/' | '.'))).any(|part| {
+        let numbers: Vec<&str> = part.trim_matches(|c: char| !c.is_ascii_digit()).split(|c: char| !c.is_ascii_digit()).collect();
+        numbers.len() == 3 && numbers.iter().all(|n| (1..=4).contains(&n.len())) && (numbers[0].len() == 4) != (numbers[2].len() == 4)
+    });
     let mut runs: Vec<(u32, usize)> = Vec::new();
     let mut month_word: Option<u32> = None;
     let mut num = String::new();
@@ -1128,7 +1137,7 @@ pub fn numeric_date_to_iso(s: &str, doc_lang: &str) -> Option<String> {
         if c.is_alphabetic() {
             word.push(c);
         } else if !word.is_empty() {
-            if let Some(m) = crate::text::month_from_name(&word) {
+            if let Some(m) = crate::text::month_from_name(&word).filter(|_| !written) {
                 month_word = Some(m);
             }
             word.clear();

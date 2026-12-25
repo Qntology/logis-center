@@ -731,7 +731,6 @@ fn pad_helpers_single_sided() -> R {
 }
 
 #[test]
-#[ignore = "BUG(12): pad_reflect_last_dim mirrors the right edge including the edge sample, and from a shifted offset after a left pad"]
 fn pad_reflect_right_side_matches_torch_reflect() -> R {
     let dev = Device::Cpu;
     let t = Tensor::new(&[1f32, 2., 3., 4., 5.], &dev)?;
@@ -745,7 +744,6 @@ fn pad_reflect_right_side_matches_torch_reflect() -> R {
 }
 
 #[test]
-#[ignore = "BUG(12): pad_replicate_last_dim reads the right edge at the pre-padding length, so a left pad shifts it"]
 fn pad_replicate_both_sides_uses_each_edge() -> R {
     let dev = Device::Cpu;
     let t = Tensor::new(&[1f32, 2., 3.], &dev)?;
@@ -754,7 +752,6 @@ fn pad_replicate_both_sides_uses_each_edge() -> R {
 }
 
 #[test]
-#[ignore = "BUG(12): index_select_2d guard uses && so a rank-3 table with a rank-2 index is accepted"]
 fn index_select_2d_rejects_non_2d_inputs() -> R {
     let dev = Device::Cpu;
     let table3 = Tensor::zeros((2, 3, 4), DType::F32, &dev)?;
@@ -908,7 +905,6 @@ fn kv_registry_layer_meta_roundtrip_restores_ssd_locations_and_paths() -> R {
 }
 
 #[test]
-#[ignore = "BUG(15): load_from_file restores location/ssd_path but drops token_len (stays 0)"]
 fn kv_registry_load_restores_token_len() -> R {
     let tmp = TempDir::new("kvreg_token_len");
     let src = KVRegistry::new();
@@ -927,7 +923,6 @@ fn kv_registry_load_restores_token_len() -> R {
 }
 
 #[test]
-#[ignore = "BUG(15): save_to_file discards every write error and still returns Ok"]
 fn kv_registry_save_reports_write_errors() -> R {
     let tmp = TempDir::new("kvreg_save_err");
     let missing = tmp.path().join("does").join("not").join("exist");

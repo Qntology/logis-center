@@ -84,7 +84,6 @@ fn parse_json_from_llm_salvages_or_falls_back_to_empty_object() {
 }
 
 #[test]
-#[ignore = "BUG(B1): normalize_to_json_string strips every \\\" so valid escaped quotes break the string and the key is dropped"]
 fn parse_json_from_llm_keeps_escaped_quotes() {
     // 꼬리 쉼표 때문에 복구 경로로 들어가는데, \" 제거로 "q" 값이 깨져 {"n":1} 만 남습니다.
     assert_eq!(
@@ -163,13 +162,11 @@ fn iso_to_epoch_ms_accepts_date_and_datetime_shapes() {
 }
 
 #[test]
-#[ignore = "BUG(B2): iso_to_epoch_ms falls back to the date prefix when a zone suffix is present and silently drops the time"]
 fn iso_to_epoch_ms_keeps_time_with_zone_suffix() {
     assert_eq!(canon::iso_to_epoch_ms("2026-03-15T10:20:30Z"), Some(1773570030000));
 }
 
 #[test]
-#[ignore = "BUG(B2): iso_to_epoch_ms slices &t[..10] by bytes and panics when a multi-byte char straddles byte 10"]
 fn iso_to_epoch_ms_does_not_panic_on_multibyte_input() {
     assert_eq!(canon::iso_to_epoch_ms("2026-03-1５"), None);
 }
@@ -209,7 +206,6 @@ fn numeric_date_to_iso_orders_fields_by_language() {
 }
 
 #[test]
-#[ignore = "BUG(B3): any trailing word that prefixes a month name ('set' → Sept, 'out' → Oct) overrides the numeric month"]
 fn numeric_date_to_iso_ignores_ordinary_words() {
     assert_eq!(
         canon::numeric_date_to_iso("2026-03-15 set", "en").as_deref(),

@@ -388,7 +388,7 @@ pub fn mask_index_add(original: &Tensor, mask: &Tensor, add: &Tensor) -> Result<
 }
 
 pub fn index_select_2d(t: &Tensor, index: &Tensor) -> Result<Tensor> {
-    if t.rank() != 2 && index.rank() != 2 {
+    if t.rank() != 2 || index.rank() != 2 {
         return Err(anyhow::anyhow!("t and index rank must be equal to 2"));
     }
     let mut res_vec = Vec::new();
@@ -463,8 +463,8 @@ pub fn pad_reflect_last_dim(t: &Tensor, pad: (usize, usize)) -> Result<Tensor> {
         pad_tensor = Tensor::cat(&[&left_flip, &pad_tensor], D::Minus1)?;
     }
     if pad_r > 0 {
-        let start_i = last_dim - pad_r;
-        let right = pad_tensor.narrow(D::Minus1, start_i, pad_r)?.contiguous()?;
+        // 원래의 끝에서 되비춥니다. 끝의 표본은 되풀이하지 않고, 왼쪽에 덧댄 것도 세지 않습니다
+        let right = t.narrow(D::Minus1, last_dim - 1 - pad_r, pad_r)?.contiguous()?;
         let last_dim_id = right.rank() - 1;
         let right_flip = right.flip(&[last_dim_id])?;
         pad_tensor = Tensor::cat(&[&pad_tensor, &right_flip], D::Minus1)?;
@@ -486,8 +486,7 @@ pub fn pad_replicate_last_dim(t: &Tensor, pad: (usize, usize)) -> Result<Tensor>
         pad_tensor = Tensor::cat(&[&left_pad, &pad_tensor], D::Minus1)?;
     }
     if pad_r > 0 {
-        let start_i = last_dim - 1;
-        let right = pad_tensor.narrow(D::Minus1, start_i, 1)?.contiguous()?;
+        let right = t.narrow(D::Minus1, last_dim - 1, 1)?.contiguous()?;
         let rank = right.rank();
         let mut shape = vec![1usize; rank - 1];
         shape.push(pad_r);

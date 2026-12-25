@@ -118,7 +118,6 @@ fn entity_id_and_bcc_derive_from_hash_id() -> anyhow::Result<()> {
 }
 
 #[test]
-#[ignore = "BUG(B12): normalize_entity_key does not fold full-width alphanumerics (hash::normalize_identifier does)"]
 fn entity_key_folds_full_width() -> anyhow::Result<()> {
     assert_eq!(normalize_entity_key("ＣＩ－４３７２６"), "CI43726");
     assert_eq!(entity_index("CI", TEAM, "ＣＩ－４３７２６"), entity_index("CI", TEAM, "CI-43726"));

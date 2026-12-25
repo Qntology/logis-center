@@ -14,8 +14,7 @@ pub fn get_template(path: String) -> Result<String> {
     }
     let tokenizer_config: serde_json::Value = 
         serde_json::from_slice(&std::fs::read(&tokenizer_config_file)?)
-            .map_err(|e| anyhow!(format!("load tokenizer_config file error:{}",e)))
-            .unwrap();
+            .map_err(|e| anyhow!(format!("load tokenizer_config file error:{}",e)))?;
     let chat_template = tokenizer_config["chat_template"]
         .as_str()
         .ok_or(anyhow!(format!("chat_template to str error")))?;

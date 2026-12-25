@@ -54,7 +54,6 @@ fn printed_token_and_value_equivalence() -> anyhow::Result<()> {
 }
 
 #[test]
-#[ignore = "BUG(B24): the plural/vowel-swap rule equates identifiers that differ only in a final letter"]
 fn printed_token_keeps_identifiers_distinct() -> anyhow::Result<()> {
     assert!(!same_printed_token("PO-1234A", "PO-1234E"));
     assert!(!same_printed_token("INV2024", "INV2024S"));

@@ -328,7 +328,6 @@ async fn messages_are_newest_first_and_paged() -> anyhow::Result<()> {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "BUG(B3): update_message_status deletes every row sharing the task_id, including the user's question"]
 async fn update_message_status_keeps_user_query_row() -> anyhow::Result<()> {
     let (_dir, s) = task_store("b3").await?;
     s.add_message_at(
@@ -531,7 +530,6 @@ async fn settings_json_roundtrip() -> anyhow::Result<()> {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "BUG(B20): count_chunks_by_item applies limit(1), so it reports 0 or 1"]
 async fn count_chunks_reports_every_chunk() -> anyhow::Result<()> {
     let (_dir, s) = item_store("b20").await?;
     for i in 0..3 {
@@ -546,7 +544,6 @@ async fn count_chunks_reports_every_chunk() -> anyhow::Result<()> {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "BUG(B25): ids are interpolated into '…' filters without escaping single quotes"]
 async fn ids_with_single_quote_roundtrip() -> anyhow::Result<()> {
     let (_dir, s) = item_store("b25").await?;
     put(&s, "o'brien-1", "goods", json!({"text": "irish wool"}), "c", "d1").await?;
@@ -558,7 +555,6 @@ async fn ids_with_single_quote_roundtrip() -> anyhow::Result<()> {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "BUG(B26): upsert_item resets created_at to now when the incoming data lacks it"]
 async fn envelope_rewrite_keeps_created_at() -> anyhow::Result<()> {
     let (_dir, s) = item_store("b26").await?;
     let data = json!({"text": "grey sock"});

@@ -14,7 +14,7 @@
         "toucher", "touché", "balayage",
         "tocar", "tocado", "deslizar",
         "لمس", "ملموس", "تمرير",
-        "dotyk", "dotknutí", "přejetí",
+        "dotyk", "dotknutí",
         "tocco", "toccato", "scorrere",
         "aanraken", "aangeraakt", "vegen",
         "tap", "taps", "tapped", "tapping", "タップ", "点按", "轻触", "tippen", "getippt",
@@ -1818,7 +1818,7 @@
       "prejudice": "summer, autumn, winter, fall, heat, hot, scorcher, cold, freezing, snow, ice, frost, harvest, falling leaves",
       "exact_match": [
         "spring", "봄", "春", "春天", "primavera", "printemps", "frühling", "весна", "الربيع", "वसंत", 
-        "pranverë", "yaz", "বসন্ত", "пролет", "proljeće", "jaro", "forår", "lente", "voorjaar", "kevad", 
+        "pranverë", "বসন্ত", "пролет", "proljeće", "jaro", "forår", "lente", "voorjaar", "kevad", 
         "kevät", "გაზაფხული", "άνοιξη", "אביב", "tavasz", "vor", "musim semi", "kөктем", "រដូវផ្ការីក", 
         "pavasaris", "musim bunga", "vår", "بهار", "wiosna", "primăvară", "пролеће", "jar", "pomlad", 
         "majira ya kuchipua", "tagsibol", "వసంత", "ฤดูใบไม้ผลิ", "ilkbahar", "bahar", "mùa xuân", "bahor", "بہار"

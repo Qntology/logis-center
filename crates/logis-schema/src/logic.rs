@@ -44,7 +44,7 @@ pub struct ForeignInfo {
 #[allow(dead_code)]
 
 pub fn parse_status(status: &str) -> i32 {
-    match status {
+    match status.trim().to_lowercase().as_str() {
         "progress" => 1,
         "stop" => 2,
         "cancel" => 3,
@@ -404,7 +404,10 @@ pub fn trade_reference_field_of(doc_type: &str) -> Option<&'static str> {
 ///  릴레이 검색 시 `target_type`은 코드(예: "CI", "BL")입니다.
 ///  타입 검증 시 이 둘을 매칭하기 위해 이 함수가 필요합니다.
 pub fn doc_type_to_code(doc_type: &str) -> String {
-    match doc_type.to_uppercase().as_str() {
+    let said = doc_type.trim().to_uppercase();
+    // "certificate_of_analysis" 와 "Certificate of Analysis" 는 같은 제목입니다. 부호가 제 일부인 코드는 그대로 둡니다
+    let title = said.split(|c: char| c == '_' || c == '-' || c.is_whitespace()).filter(|word| !word.is_empty()).collect::<Vec<_>>().join(" ");
+    match if matches!(said.as_str(), "BEN_CERT" | "BIZ_LIC") { said.as_str() } else { title.as_str() } {
         "COMMERCIAL INVOICE" => "CI".to_string(),
         "PROFORMA INVOICE" => "PI".to_string(),
         "PACKING LIST" => "PL".to_string(),
@@ -431,7 +434,7 @@ pub fn doc_type_to_code(doc_type: &str) -> String {
         "CUSTOMS INVOICE" => "CINV".to_string(),
         "CERTIFICATE OF ORIGIN" | "COO" => "CO".to_string(),
         "CUSTOMS CLEARANCE CERTIFICATE" => "CCC".to_string(),
-        "CERTIFICATE OF NON-MANIPULATION" => "CNM".to_string(),
+        "CERTIFICATE OF NON MANIPULATION" => "CNM".to_string(),
         "CONSIGNMENT SUMMARY INVOICE" => "CSI".to_string(),
         "INSPECTION CERTIFICATE" => "IC".to_string(),
         "WEIGHT CERTIFICATE" => "WC".to_string(),
@@ -467,7 +470,7 @@ pub fn doc_type_to_code(doc_type: &str) -> String {
         | "ED" | "ID" | "CINV" | "CO" | "CCC" | "CNM" | "CSI"
         | "IC" | "WC" | "CA" | "COA" | "PHYTO" | "PC" | "HC" | "BEN_CERT" | "FC" | "CDR"
         | "DGD" | "MSDS" | "POA" | "BIZ_LIC" | "INS" | "IP" | "ICF"
-        | "SOA" | "DN" | "CN" | "TI" => doc_type.to_uppercase(),
+        | "SOA" | "DN" | "CN" | "TI" => said.clone(),
         // 🌟 [TITLE REVERSE LOOKUP] 위 match 에 없는 전문은 TRADE_DOC_TITLES 로 역조회합니다.
         //
         //  ── 왜 필요한가 ──
@@ -590,6 +593,7 @@ pub fn relay(foreign_type: &str, primary_item: &Value) -> Option<(Vec<QueryInfo>
     let mut primary_type = primary_item.get("type")?.as_str()?;
 
     if primary_type == "sales" { primary_type = "order"; }
+    if primary_type == "receiving" || primary_type == "shipping" { primary_type = "tracking"; }
 
     let f_type = if foreign_type == "receiving" || foreign_type == "shipping" { "tracking" } else { foreign_type };
     let mut queries = Vec::new();
@@ -2730,6 +2734,10 @@ fn trade_field_category_by_rule(field: &str) -> &'static str {
     }
 
     // ── 넓은 축 ──
+    // 'importer' 의 port 는 항구가 아니고 'corporate' 의 rate 는 비율이 아닙니다
+    if f.split('_').any(|word| matches!(word, "importer" | "exporter" | "corporate")) {
+        return "parties";
+    }
     if f.contains("port") || f.contains("vessel") || f.contains("flight")
         || f.contains("voyage") || f.contains("terminal") || f.contains("conveyance") {
         return "logistics";

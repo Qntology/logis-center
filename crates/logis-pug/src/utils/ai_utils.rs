@@ -3361,7 +3361,7 @@ pub fn detect_field_format(field_name: &str) -> FieldFormat {
             || k == "width" || k == "height" || k == "length" || k.contains("fee")
             || k.contains("discount") || k.contains("usage_") || k.contains("threshold")
             || k.contains("duration")
-            || k.ends_with("_count") || k == "volume" || k.contains("charge")
+            || k.ends_with("_count") || k == "volume" || k.contains("charge") || k.ends_with("_rate")
     }) {
         return FieldFormat::Numeric;
     }
@@ -3426,6 +3426,8 @@ pub fn has_date_literal(s: &str) -> bool {
                     // 🌟 [DATE SHAPE GATE] 월(g2)·일(g3)은 물리적으로 최대 2자리.
                     //    "010-3333-3333"(g2=4, g3=4) 같은 전화번호를 날짜로 오인하는 것을 원천 차단.
                     if g3 >= 1 && g1 >= 2 && g1 <= 4 && g2 <= 2 && g3 <= 2 { return true; }
+                    // 날이 앞에 오는 날짜(15.03.2026)는 해가 끝에 네 자리로 옵니다
+                    if g1 <= 2 && g2 <= 2 && g3 == 4 && matches!((chars[start3], chars[start3 + 1]), ('1', '9') | ('2', '0')) { return true; }
                 }
             }
             i = j;
@@ -4947,7 +4949,8 @@ pub fn strip_markup_prefix(value: &str) -> String {
 
 // 🌟 [DATE LITERAL] LLM 을 거치지 않고 벡터가 짚어준 라인에서 날짜 리터럴만 직접 뽑아냅니다.
 pub fn extract_date_literal(s: &str) -> Option<String> {
-    let re = regex::Regex::new(r"\d{2,4}[-/\.]\d{1,2}[-/\.]\d{1,2}(?:[ T]\d{1,2}:\d{2}(?::\d{2})?)?").ok()?;
+    // 날이 앞에 오는 날짜를 먼저 봅니다. 아니면 15.03.2026 이 15.03.20 으로 잘립니다
+    let re = regex::Regex::new(r"(?:\b\d{1,2}[-/\.]\d{1,2}[-/\.](?:19|20)\d{2}\b|\d{2,4}[-/\.]\d{1,2}[-/\.]\d{1,2})(?:[ T]\d{1,2}:\d{2}(?::\d{2})?)?").ok()?;
     re.find(s).map(|m| m.as_str().trim().to_string())
 }
 
@@ -7395,6 +7398,11 @@ fn country_norm(value: &str) -> String {
 }
 
 pub fn country_code_of(value: &str) -> Option<&'static str> {
+    // 두 글자를 대문자로만 적은 값(US, KR)은 나라의 코드입니다. 문장 속의 "us" 는 코드가 아니라 낱말입니다
+    let code = value.trim();
+    if code.len() == 2 && code.bytes().all(|b| b.is_ascii_uppercase()) {
+        return COUNTRY_NAMES_ML.iter().map(|(known, _)| *known).find(|known| *known == code);
+    }
     let joined = country_norm(value);
     if joined.is_empty() || joined.split(' ').count() > 5 {
         return None;
@@ -7472,7 +7480,9 @@ pub fn pug_line_parts(line: &str) -> (usize, String, String, String) {
 // 🌟 PUG 속성부에서 특정 속성값을 꺼냅니다. (구조 파싱 전용, 의미 판정에는 쓰지 않습니다)
 pub fn pug_attr_string(attrs: &str, key: &str) -> Option<String> {
     let pat = format!("{}=\"", key);
-    let start = attrs.find(&pat)? + pat.len();
+    // 이름이 통째로 같아야 합니다: data-id="5" 는 id 가 아닙니다
+    let whole = |at: usize| attrs[..at].chars().next_back().map_or(true, |c| !(c.is_alphanumeric() || matches!(c, '-' | '_' | ':')));
+    let start = attrs.match_indices(&pat).map(|(at, _)| at).find(|&at| whole(at))? + pat.len();
     let rest = &attrs[start..];
     let end = rest.find('"')?;
     Some(rest[..end].to_string())
