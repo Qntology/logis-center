@@ -19,6 +19,7 @@ fields:
   amount: 73.8
   shipping_fee: 0.0
   payment_method: Carteira digital
+  discount: 0.0
   sender_phone: +351 913 429 590
   sender_address: Avenida da Liberdade, 140, 3800-200 Aveiro
   recipient_phone: +351 915 103 316

@@ -18,6 +18,7 @@ items:
   amount: 210.05
   shipping_fee: 0.0
   payment_method: Carteira digital
+  discount: 0.0
 - id,link: 20260929-100106
   registration_date: '2026-09-29'
   status: Enviado
@@ -29,6 +30,7 @@ items:
   amount: 122.0
   shipping_fee: 0.0
   payment_method: Cartão de crédito
+  discount: 0.0
 - id,link: 20260401-100159
   registration_date: '2026-04-01'
   status: Cancelado
@@ -39,6 +41,7 @@ items:
   amount: 185.25
   shipping_fee: 0.0
   payment_method: Cartão de crédito
+  discount: 0.0
 - id,link: 20260909-100212
   registration_date: '2026-09-09'
   status: Devolvido
@@ -50,6 +53,7 @@ items:
   amount: 73.8
   shipping_fee: 0.0
   payment_method: Carteira digital
+  discount: 0.0
 - id,link: 20260527-100265
   registration_date: '2026-05-27'
   status: Em processamento
@@ -60,6 +64,7 @@ items:
   amount: 100.55
   shipping_fee: 0.0
   payment_method: Cartão de crédito
+  discount: 0.0
 - id,link: 20260619-100318
   registration_date: '2026-06-19'
   status: Devolvido
@@ -71,6 +76,7 @@ items:
   amount: 558.1
   shipping_fee: 0.0
   payment_method: Carteira digital
+  discount: 0.0
 - id,link: 20260905-100371
   registration_date: '2026-09-05'
   status: Devolvido
@@ -82,6 +88,7 @@ items:
   amount: 17.22
   shipping_fee: 2.05
   payment_method: Cartão de crédito
+  discount: 1.68
 - id,link: 20260708-100424
   registration_date: '2026-07-08'
   status: Entregue
@@ -93,6 +100,7 @@ items:
   amount: 109.4
   shipping_fee: 0.0
   payment_method: Carteira digital
+  discount: 12.15
 - id,link: 20260725-100477
   registration_date: '2026-07-25'
   status: A aguardar pagamento
@@ -103,6 +111,7 @@ items:
   amount: 14.55
   shipping_fee: 2.05
   payment_method: Carteira digital
+  discount: 0.0
 - id,link: 20261012-100530
   registration_date: '2026-10-12'
   status: A aguardar pagamento
@@ -113,6 +122,7 @@ items:
   amount: 142.45
   shipping_fee: 0.0
   payment_method: Carteira digital
+  discount: 0.0
 - id,link: 20260721-100583
   registration_date: '2026-07-21'
   status: Cancelado
@@ -123,6 +133,7 @@ items:
   amount: 271.53
   shipping_fee: 0.0
   payment_method: Cartão de crédito
+  discount: 30.17
 - id,link: 20260625-100636
   registration_date: '2026-06-25'
   status: Cancelado
@@ -133,4 +144,5 @@ items:
   amount: 68.13
   shipping_fee: 0.0
   payment_method: Cartão de crédito
+  discount: 7.57
 title: Encomendas

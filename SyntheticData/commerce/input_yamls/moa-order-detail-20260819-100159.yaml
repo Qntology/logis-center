@@ -18,6 +18,7 @@ fields:
   amount: 161640
   shipping_fee: 0
   payment_method: 신용카드
+  discount: 17960
   sender_phone: 010-7680-6078
   sender_address: 전북특별자치도 전주시 완산구 효자로 240 6층
   recipient_phone: 010-7680-6078

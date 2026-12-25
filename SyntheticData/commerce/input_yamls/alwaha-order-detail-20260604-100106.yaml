@@ -18,6 +18,7 @@ fields:
   amount: 214.2
   shipping_fee: 0.0
   payment_method: بطاقة ائتمان
+  discount: 0.0
   sender_phone: +966 58 153 5353
   sender_address: شارع الياسمين 109، الخبر 34428
   recipient_phone: +966 58 153 5353

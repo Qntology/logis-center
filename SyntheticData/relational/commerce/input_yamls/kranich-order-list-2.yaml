@@ -13,6 +13,7 @@ items:
   quantity: 1
   amount: 14.35
   payment_method: Überweisung
+  discount: 0.0
 - id,link: 20260705-300355
   registration_date: '2026-07-05'
   status: Zugestellt
@@ -23,6 +24,7 @@ items:
   quantity: 1
   amount: 19.95
   payment_method: Kreditkarte
+  discount: 3.15
 - id,link: 20260705-301491
   registration_date: '2026-07-05'
   status: Zugestellt
@@ -33,6 +35,7 @@ items:
   quantity: 3
   amount: 59.04
   payment_method: Kreditkarte
+  discount: 10.41
 - id,link: 20260705-302130
   registration_date: '2026-07-05'
   status: Zugestellt
@@ -43,6 +46,7 @@ items:
   quantity: 3
   amount: 54.57
   payment_method: Digitale Geldbörse
+  discount: 9.63
 - id,link: 20260703-300710
   registration_date: '2026-07-03'
   status: Zugestellt
@@ -53,6 +57,7 @@ items:
   quantity: 4
   amount: 66.2
   payment_method: Kreditkarte
+  discount: 0.0
 - id,link: 20260701-301917
   registration_date: '2026-07-01'
   status: Zugestellt
@@ -63,6 +68,7 @@ items:
   quantity: 2
   amount: 36.38
   payment_method: Kreditkarte
+  discount: 6.42
 - id,link: 20260620-302059
   registration_date: '2026-06-20'
   status: Zugestellt
@@ -73,6 +79,7 @@ items:
   quantity: 1
   amount: 23.45
   payment_method: Digitale Geldbörse
+  discount: 0.0
 - id,link: 20260614-300923
   registration_date: '2026-06-14'
   status: Zugestellt
@@ -83,6 +90,7 @@ items:
   quantity: 5
   amount: 76.65
   payment_method: Kreditkarte
+  discount: 0.0
 - id,link: 20260606-301278
   registration_date: '2026-06-06'
   status: Zugestellt
@@ -93,6 +101,7 @@ items:
   quantity: 1
   amount: 9.5
   payment_method: Überweisung
+  discount: 0.0
 - id,link: 20260606-301704
   registration_date: '2026-06-06'
   status: Zugestellt
@@ -103,6 +112,7 @@ items:
   quantity: 3
   amount: 55.25
   payment_method: Digitale Geldbörse
+  discount: 2.05
 - id,link: 20260605-301207
   registration_date: '2026-06-05'
   status: Zugestellt
@@ -113,6 +123,7 @@ items:
   quantity: 4
   amount: 47.5
   payment_method: Kreditkarte
+  discount: 0.0
 - id,link: 20260529-301633
   registration_date: '2026-05-29'
   status: Zurückgesendet
@@ -123,6 +134,7 @@ items:
   quantity: 3
   amount: 24.4
   payment_method: Kreditkarte
+  discount: 0.0
 - id,link: 20260520-302272
   registration_date: '2026-05-20'
   status: Zugestellt
@@ -133,6 +145,7 @@ items:
   quantity: 3
   amount: 62.95
   payment_method: Kreditkarte
+  discount: 2.05
 - id,link: 20260505-300497
   registration_date: '2026-05-05'
   status: Zugestellt
@@ -143,6 +156,7 @@ items:
   quantity: 3
   amount: 70.8
   payment_method: Kreditkarte
+  discount: 0.0
 - id,link: 20260504-300142
   registration_date: '2026-05-04'
   status: Storniert
@@ -152,6 +166,7 @@ items:
   quantity: 4
   amount: 52.05
   payment_method: Kreditkarte
+  discount: 0.0
 - id,link: 20260501-300852
   registration_date: '2026-05-01'
   status: Zugestellt
@@ -162,3 +177,4 @@ items:
   quantity: 2
   amount: 24.55
   payment_method: Überweisung
+  discount: 2.5

@@ -18,6 +18,7 @@ fields:
   amount: 297540
   shipping_fee: 0
   payment_method: 신용카드
+  discount: 33060
   sender_phone: 010-8850-5046
   sender_address: 강원특별자치도 춘천시 공지로 454 8층
   recipient_phone: 010-7703-2717

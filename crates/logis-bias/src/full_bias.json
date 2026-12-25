@@ -1928,12 +1928,17 @@
       },
       "registration_date": {
         "semantic": "날짜, 등록일, 접수일",
-        "bias": "운송일자, 운송날짜, {TYPE}등록일, 2026-03-15, 2026/05/20, 26.01.01",
+        "bias": "등록일시, 생성일시, 운송일자, 운송날짜, {TYPE}등록일, 2026-03-15, 2026/05/20, 26.01.01",
         "prejudice": "식별자, 링크, 운송장번호, 송장, 번호, 코드, 배송상태, 진행상황, 상품명, 품목, 이름, 제목, 보낸사람, 발송인, 판매자, 주소, 위치, 연락처, 전화번호, 핸드폰, 받는사람, 수령인, 구매자, 가로, 너비, 폭, 세로, 높이, 길이, 깊이, 무게, 중량, 택배사, 배송업체, 운송사, 배송비, 운송료, 요금, 배송방법, 배송수단, 묶음배송, 합배송"
       },
       "shipping_date": {
         "semantic": "발송일, 배송일, 출발일",
         "bias": "운송일자, 운송날짜, 운송시간, 2026-03-16, 2026/05/21",
+        "prejudice": "식별자, 링크, 운송장번호, 송장, 번호, 코드, 배송상태, 진행상황, 상품명, 품목, 이름, 제목, 보낸사람, 발송인, 판매자, 주소, 위치, 연락처, 전화번호, 핸드폰, 받는사람, 수령인, 구매자, 가로, 너비, 폭, 세로, 높이, 길이, 깊이, 무게, 중량, 택배사, 배송업체, 운송사, 배송비, 운송료, 요금, 배송방법, 배송수단, 묶음배송, 합배송"
+      },
+      "delivered_at": {
+        "semantic": "배송완료일, 도착일",
+        "bias": "배송 완료 일시, 수령일, 배달완료일",
         "prejudice": "식별자, 링크, 운송장번호, 송장, 번호, 코드, 배송상태, 진행상황, 상품명, 품목, 이름, 제목, 보낸사람, 발송인, 판매자, 주소, 위치, 연락처, 전화번호, 핸드폰, 받는사람, 수령인, 구매자, 가로, 너비, 폭, 세로, 높이, 길이, 깊이, 무게, 중량, 택배사, 배송업체, 운송사, 배송비, 운송료, 요금, 배송방법, 배송수단, 묶음배송, 합배송"
       },
       "sender_name": {
@@ -2347,13 +2352,18 @@
       },
       "amount": {
         "semantic": "총주문액, 주문금액, 결제금액, 총결제금액, 합계금액, 주문합계",
-        "bias": "15000, 29900원, 1,500,000",
+        "bias": "합계, 15000, 29900원, 1,500,000",
         "prejudice": "식별자, 링크, 주문번호, 운송장번호, 송장, 번호, 주문상태, 배송상태, 상태, 주문일, 결제일, 날짜, 주문상품, 상품명, 제품명, 품목, 주문자, 구매자, 이름, 주소, 연락처, 전화번호, 수령인, 은행, 무통장, 계좌, 카드, 결제수단, 결제방법, 수량, 주문수량, 배송비, 배송요금, 상품금액, 판매가, 단가, 판매자, 가맹점"
       },
       "shipping_fee": {
         "semantic": "배송비, 배송요금, 택배비",
         "bias": "3000원, 2500, 0, 무료",
         "prejudice": "식별자, 링크, 주문번호, 운송장번호, 송장, 번호, 주문상태, 배송상태, 상태, 주문일, 결제일, 날짜, 주문상품, 상품명, 제품명, 품목, 주문자, 구매자, 이름, 주소, 연락처, 전화번호, 수령인, 은행, 무통장, 계좌, 카드, 결제수단, 결제방법, 수량, 주문수량, 총주문액, 주문금액, 결제금액, 상품금액, 판매가, 판매자, 가맹점"
+      },
+      "discount": {
+        "semantic": "할인, 할인액, 할인율",
+        "bias": "10%, 5000원, 3000, 15퍼센트",
+        "prejudice": "식별자, 링크, 주소, 번호, 코드, 정액할인, 정률할인, 무료배송, 타입, 종류, 종류명, 진행상황, 쿠폰명, 이벤트명, 시작일, 시작일시, 발급일, 종료일, 만료일, 마감일, 쿠폰번호, 수량, 발급수량, 사용제한, 최대사용, 인당사용제한, 신규고객, 신규가입, 첫구매, 첫주문, 최소주문금액, 결제조건, 최대주문금액, 최대할인금액, 할인한도, 지역제한, 배송불가, 전화번호, 연락처, 문의처, 주소, 위치, 장소, 등록일, 생성일"
       }
     },
     "review": {
@@ -2383,9 +2393,14 @@
         "prejudice": "식별자, 링크, 주소, 번호, 코드, 리뷰상태, 승인, 반려, 대기중, 숨김, 블라인드, 제목, 상품명, 리뷰제목, 구매여부, 작성완료, 등록일, 작성일, 날짜"
       },
       "title": {
-        "semantic": "제목, 의류명, 제품명, 상품명, 리뷰제목",
+        "semantic": "제목, 리뷰제목, 리뷰 내용, 내용, 후기",
         "bias": "리뷰명, 리뷰제목, 리뷰이름, 배송이, 빠르고, 상품이, 좋습니다, 재구매, 의사, 있습니다",
         "prejudice": "식별자, 링크, 주소, 번호, 코드, 리뷰상태, 승인, 반려, 대기중, 숨김, 블라인드, 작성자, 리뷰어, 이름, 구매여부, 작성완료, 등록일, 작성일, 날짜"
+      },
+      "goods": {
+        "semantic": "상품명, 상품, 제품명, 구매 상품",
+        "bias": "아이폰, 15, 무선, 키보드, 나이키, 운동화, 원피스, 니트, 티셔츠, 주문명, 주문제목, 주문이름, 대표상품명, 상품명 외 2건",
+        "prejudice": "식별자, 링크, 주문번호, 운송장번호, 송장, 주문상태, 배송상태, 상태, 주문일, 결제일, 날짜, 주문자, 구매자, 보낸사람, 이름, 주소, 위치, 연락처, 전화번호, 핸드폰, 수령인, 받는사람, 은행, 무통장, 계좌, 입금처, 카드, 신용카드, 결제카드, 주문일자, 입금일, 결제수단, 결제방법, 결제사, PG사, 결제경로"
       },
       "completed": {
         "semantic": "구매여부, 작성완료",
@@ -2395,6 +2410,11 @@
       "registration_date": {
         "semantic": "등록일, 작성일, 날짜",
         "bias": "리뷰일자, 리뷰날짜, 리뷰등록일, 2026-03-15, 2026/05/20",
+        "prejudice": "식별자, 링크, 주소, 번호, 코드, 리뷰상태, 승인, 반려, 대기중, 숨김, 블라인드, 작성자, 리뷰어, 이름, 제목, 상품명, 리뷰제목, 구매여부, 작성완료"
+      },
+      "rating": {
+        "semantic": "평점, 별점",
+        "bias": "별점 점수, 만족도, 별 개수, 4.5점",
         "prejudice": "식별자, 링크, 주소, 번호, 코드, 리뷰상태, 승인, 반려, 대기중, 숨김, 블라인드, 작성자, 리뷰어, 이름, 제목, 상품명, 리뷰제목, 구매여부, 작성완료"
       }
     },
@@ -3085,12 +3105,17 @@
       },
       "registration_date": {
         "semantic": "Date, registration date, received date",
-        "bias": "shipping date, dispatch date, {TYPE} registration date, 2026-03-15, 05/20/2026, 26.01.01",
+        "bias": "registered on, created on, shipping date, dispatch date, {TYPE} registration date, 2026-03-15, 05/20/2026, 26.01.01",
         "prejudice": "identifier, link, tracking number, waybill, number, code, delivery status, progress, product name, item, name, title, sender, dispatcher, seller, address, location, contact, phone number, mobile, recipient, receiver, buyer, width, breadth, height, length, depth, weight, mass, carrier, courier, shipping company, shipping fee, shipping cost, rate, shipping method, delivery method, combined shipping, bundled shipping"
       },
       "shipping_date": {
         "semantic": "Dispatch date, shipping date, departure date",
         "bias": "dispatch date, shipping date, transit time, 2026-03-16, 05/21/2026, Shipped on, Ship date, Dispatched on",
+        "prejudice": "identifier, link, tracking number, waybill, number, code, delivery status, progress, product name, item, name, title, sender, dispatcher, seller, address, location, contact, phone number, mobile, recipient, receiver, buyer, width, breadth, height, length, depth, weight, mass, carrier, courier, shipping company, shipping fee, shipping cost, rate, shipping method, delivery method, combined shipping, bundled shipping"
+      },
+      "delivered_at": {
+        "semantic": "Delivery date, delivered on, arrival date",
+        "bias": "delivered at, date delivered, received on",
         "prejudice": "identifier, link, tracking number, waybill, number, code, delivery status, progress, product name, item, name, title, sender, dispatcher, seller, address, location, contact, phone number, mobile, recipient, receiver, buyer, width, breadth, height, length, depth, weight, mass, carrier, courier, shipping company, shipping fee, shipping cost, rate, shipping method, delivery method, combined shipping, bundled shipping"
       },
       "sender_name": {
@@ -3504,13 +3529,18 @@
       },
       "amount": {
         "semantic": "Order total, order amount, payment amount, total paid, grand total",
-        "bias": "15.00, $29.99, 1,500.00",
+        "bias": "total, 15.00, $29.99, 1,500.00",
         "prejudice": "identifier, link, order number, tracking number, waybill, row number, order status, delivery status, status, order date, payment date, date, order item, product name, item name, item, orderer, buyer, name, address, contact, phone number, recipient, bank, account, wire transfer, card, payment method, payment option, quantity, order quantity, qty, shipping fee, shipping cost, item amount, sale price, unit price, seller, franchise"
       },
       "shipping_fee": {
         "semantic": "Shipping fee, shipping cost, delivery charge",
         "bias": "$3.00, 2.50, 0, Free",
         "prejudice": "identifier, link, order number, tracking number, waybill, row number, order status, delivery status, status, order date, payment date, date, order item, product name, item name, item, orderer, buyer, name, address, contact, phone number, recipient, bank, account, wire transfer, card, payment method, payment option, quantity, order quantity, qty, order total, order amount, payment amount, item amount, sale price, seller, franchise"
+      },
+      "discount": {
+        "semantic": "Discount, discount amount, discount rate",
+        "bias": "10%, $5.00, $3.00, 15 percent",
+        "prejudice": "identifier, link, address, number, code, fixed amount discount, percentage discount, free shipping, type, category, status, progress, coupon name, event name, start date, start time, issue date, end date, expiration date, deadline, coupon code, quantity, issued quantity, usage limit, max usage, limit per user, new customer, new sign-up, first purchase, first order, min order amount, payment condition, max order amount, max discount amount, discount limit, region restrictions, non-deliverable, phone number, contact, inquiry, address, location, place, registration date, creation date"
       }
     },
     "review": {
@@ -3540,9 +3570,14 @@
         "prejudice": "identifier, link, address, number, code, review status, approved, rejected, pending, hidden, blinded, title, product name, review title, verified purchase, completed, registration date, written date, date"
       },
       "title": {
-        "semantic": "Title, apparel name, product name, item name, review title",
+        "semantic": "Title, review title, review text, review, comment",
         "bias": "review name, review title, Fast shipping, Great product, Highly recommended, Will buy again",
         "prejudice": "identifier, link, address, number, code, review status, approved, rejected, pending, hidden, blinded, reviewer, author, name, verified purchase, completed, registration date, written date, date"
+      },
+      "goods": {
+        "semantic": "Product name, product, item, purchased product",
+        "bias": "iPhone, 15, wireless, keyboard, Nike, sneakers, dress, knit, T-shirt, order name, order title, main item name, item name and 2 more, Items, Line items, Products",
+        "prejudice": "identifier, link, order number, tracking number, waybill, order status, delivery status, status, order date, payment date, date, orderer, buyer, sender, name, address, location, contact, phone number, mobile, recipient, receiver, bank, deposit, account, wire transfer, card, credit card, payment card, date of order, deposit date, payment method, payment option, payment gateway, PG, payment route"
       },
       "completed": {
         "semantic": "Verified purchase, completed",
@@ -3552,6 +3587,11 @@
       "registration_date": {
         "semantic": "Registration date, written date, date",
         "bias": "review date, review registered date, 2026-03-15, 05/20/2026",
+        "prejudice": "identifier, link, address, number, code, review status, approved, rejected, pending, hidden, blinded, reviewer, author, name, title, product name, review title, verified purchase, completed"
+      },
+      "rating": {
+        "semantic": "Rating, stars, score",
+        "bias": "star rating, review score, number of stars, 4.5 out of 5",
         "prejudice": "identifier, link, address, number, code, review status, approved, rejected, pending, hidden, blinded, reviewer, author, name, title, product name, review title, verified purchase, completed"
       }
     },
@@ -4233,12 +4273,17 @@
       },
       "registration_date": {
         "semantic": "Datum, Erfassungsdatum, Eingangsdatum",
-        "bias": "Versanddatum, Absendedatum, {TYPE}-Erfassungsdatum, 2026-03-15, 20.05.2026, 01.01.26",
+        "bias": "erfasst am, registriert am, angelegt am, Versanddatum, Absendedatum, {TYPE}-Erfassungsdatum, 2026-03-15, 20.05.2026, 01.01.26",
         "prejudice": "Kennung, Link, Sendungsnummer, Frachtbrief, Nummer, Code, Lieferstatus, Fortschritt, Produktname, Artikel, Name, Titel, Absender, Versender, Verkäufer, Adresse, Standort, Kontakt, Telefonnummer, Mobil, Empfänger, Warenempfänger, Käufer, Breite, Höhe, Länge, Tiefe, Gewicht, Masse, Versanddienstleister/Frachtführer, Kurierdienst, Paketdienst, Versandkosten, Tarif, Versandart, Lieferart, Kombiversand, gebündelter Versand"
       },
       "shipping_date": {
         "semantic": "Absendedatum, Versanddatum, Abfahrtsdatum",
         "bias": "Absendedatum, Versanddatum, Laufzeit, 2026-03-16, 21.05.2026, Versandt am, Verschickt am",
+        "prejudice": "Kennung, Link, Sendungsnummer, Frachtbrief, Nummer, Code, Lieferstatus, Fortschritt, Produktname, Artikel, Name, Titel, Absender, Versender, Verkäufer, Adresse, Standort, Kontakt, Telefonnummer, Mobil, Empfänger, Warenempfänger, Käufer, Breite, Höhe, Länge, Tiefe, Gewicht, Masse, Versanddienstleister/Frachtführer, Kurierdienst, Paketdienst, Versandkosten, Tarif, Versandart, Lieferart, Kombiversand, gebündelter Versand"
+      },
+      "delivered_at": {
+        "semantic": "Zustelldatum, Lieferdatum, zugestellt am",
+        "bias": "geliefert am, Ankunftsdatum, angekommen am",
         "prejudice": "Kennung, Link, Sendungsnummer, Frachtbrief, Nummer, Code, Lieferstatus, Fortschritt, Produktname, Artikel, Name, Titel, Absender, Versender, Verkäufer, Adresse, Standort, Kontakt, Telefonnummer, Mobil, Empfänger, Warenempfänger, Käufer, Breite, Höhe, Länge, Tiefe, Gewicht, Masse, Versanddienstleister/Frachtführer, Kurierdienst, Paketdienst, Versandkosten, Tarif, Versandart, Lieferart, Kombiversand, gebündelter Versand"
       },
       "sender_name": {
@@ -4652,13 +4697,18 @@
       },
       "amount": {
         "semantic": "Bestellsumme, Bestellbetrag, Zahlungsbetrag, bezahlter Gesamtbetrag, Gesamtsumme",
-        "bias": "15.00, 29.99 €, 1500.00 €",
+        "bias": "Gesamt, 15.00, 29.99 €, 1500.00 €",
         "prejudice": "Kennung, Link, Bestellnummer, Sendungsnummer, Frachtbrief, Zeilennummer, Bestellstatus, Lieferstatus, Status, Bestelldatum, Zahlungsdatum, Datum, bestellter Artikel, Produktname, Artikelname, Artikel, Besteller, Käufer, Name, Adresse, Kontakt, Telefonnummer, Empfänger, Bank, Konto, Überweisung, Karte, Zahlungsart, Zahlungsoption, Menge, Bestellmenge, Anz., Versandkosten, Artikelbetrag, Verkaufspreis, Einzelpreis, Verkäufer, Filiale"
       },
       "shipping_fee": {
         "semantic": "Versandkosten, Liefergebühr",
         "bias": "3.00 €, 2.50, 0, Kostenlos",
         "prejudice": "Kennung, Link, Bestellnummer, Sendungsnummer, Frachtbrief, Zeilennummer, Bestellstatus, Lieferstatus, Status, Bestelldatum, Zahlungsdatum, Datum, bestellter Artikel, Produktname, Artikelname, Artikel, Besteller, Käufer, Name, Adresse, Kontakt, Telefonnummer, Empfänger, Bank, Konto, Überweisung, Karte, Zahlungsart, Zahlungsoption, Menge, Bestellmenge, Anz., Bestellsumme, Bestellbetrag, Zahlungsbetrag, Artikelbetrag, Verkaufspreis, Verkäufer, Filiale"
+      },
+      "discount": {
+        "semantic": "Rabatt, Rabattbetrag, Rabattsatz",
+        "bias": "10 %, 5.00 €, 3.00 €, 15 Prozent",
+        "prejudice": "Kennung, Link, Adresse, Nummer, Code, Festbetragsrabatt, Prozentrabatt, kostenloser Versand, Typ, Kategorie, Status, Fortschritt, Gutscheinname, Aktionsname, Startdatum, Startzeit, Ausstellungsdatum, Enddatum, Ablaufdatum, Frist, Gutscheincode, Menge, ausgegebene Menge, Nutzungslimit, maximale Nutzung, Limit pro Nutzer, Neukunde, Neuregistrierung, Erstkauf, Erstbestellung, Mindestbestellwert, Zahlungsbedingung, Höchstbestellwert, maximaler Rabattbetrag, Rabattobergrenze, regionale Einschränkungen, nicht belieferbar, Telefonnummer, Kontakt, Anfrage, Standort, Ort, Erfassungsdatum, Erstellungsdatum"
       }
     },
     "review": {
@@ -4688,9 +4738,14 @@
         "prejudice": "Kennung, Link, Adresse, Nummer, Code, Bewertungsstatus, freigegeben, abgelehnt, ausstehend, ausgeblendet, gesperrt, Titel, Produktname, Bewertungstitel, verifizierter Kauf, abgeschlossen, Erfassungsdatum, verfasst am, Datum"
       },
       "title": {
-        "semantic": "Titel, Name des Kleidungsstücks, Produktname, Artikelname, Bewertungstitel",
+        "semantic": "Titel, Bewertungstitel, Bewertungstext, Bewertung, Kommentar",
         "bias": "Bewertungsname, Bewertungstitel, Schneller Versand, Tolles Produkt, Sehr empfehlenswert, Würde wieder kaufen",
         "prejudice": "Kennung, Link, Adresse, Nummer, Code, Bewertungsstatus, freigegeben, abgelehnt, ausstehend, ausgeblendet, gesperrt, Bewerter, Verfasser, Name, verifizierter Kauf, abgeschlossen, Erfassungsdatum, verfasst am, Datum"
+      },
+      "goods": {
+        "semantic": "Produktname, Produkt, Artikel, gekauftes Produkt",
+        "bias": "iPhone, 15, kabellos, Tastatur, Nike, Sneaker, Kleid, Strick, T-Shirt, Bestellbezeichnung, Bestelltitel, Name des Hauptartikels, Artikelname und 2 weitere",
+        "prejudice": "Kennung, Link, Bestellnummer, Sendungsnummer, Frachtbrief, Bestellstatus, Lieferstatus, Status, Bestelldatum, Zahlungsdatum, Datum, Besteller, Käufer, Absender, Name, Adresse, Standort, Kontakt, Telefonnummer, Mobil, Empfänger, Warenempfänger, Bank, Zahlungseingang, Konto, Überweisung, Karte, Kreditkarte, Zahlungskarte, Datum der Bestellung, Zahlungseingangsdatum, Zahlungsart, Zahlungsoption, Zahlungsanbieter, PG, Zahlungsweg"
       },
       "completed": {
         "semantic": "Verifizierter Kauf, abgeschlossen",
@@ -4700,6 +4755,11 @@
       "registration_date": {
         "semantic": "Erfassungsdatum, verfasst am, Datum",
         "bias": "Bewertungsdatum, Erfassungsdatum der Bewertung, 2026-03-15, 20.05.2026",
+        "prejudice": "Kennung, Link, Adresse, Nummer, Code, Bewertungsstatus, freigegeben, abgelehnt, ausstehend, ausgeblendet, gesperrt, Bewerter, Verfasser, Name, Titel, Produktname, Bewertungstitel, verifizierter Kauf, abgeschlossen"
+      },
+      "rating": {
+        "semantic": "Sterne, Punktzahl, Note",
+        "bias": "Sternebewertung, Anzahl der Sterne, 4,5 von 5",
         "prejudice": "Kennung, Link, Adresse, Nummer, Code, Bewertungsstatus, freigegeben, abgelehnt, ausstehend, ausgeblendet, gesperrt, Bewerter, Verfasser, Name, Titel, Produktname, Bewertungstitel, verifizierter Kauf, abgeschlossen"
       }
     },
@@ -5381,12 +5441,17 @@
       },
       "registration_date": {
         "semantic": "Fecha, fecha de registro, fecha de recepción",
-        "bias": "fecha de envío, fecha de despacho, fecha de registro de {TYPE}, 2026-03-15, 20/05/2026, 01.01.26",
+        "bias": "registrado el, creado el, fecha de envío, fecha de despacho, fecha de registro de {TYPE}, 2026-03-15, 20/05/2026, 01.01.26",
         "prejudice": "identificador, enlace, número de seguimiento, número de guía, albarán, número, código, estado de entrega, progreso, nombre del producto, artículo, nombre, título, remitente, despachador, vendedor, dirección, ubicación, contacto, número de teléfono, móvil, celular, destinatario, receptor, comprador, ancho, anchura, alto, altura, largo, longitud, profundidad, peso, masa, transportista, mensajería, paquetería, empresa de transporte, gastos de envío, costo de envío, tarifa, método de envío, método de entrega, envío combinado, envío agrupado"
       },
       "shipping_date": {
         "semantic": "Fecha de despacho, fecha de envío, fecha de salida",
         "bias": "fecha de despacho, fecha de envío, tiempo de tránsito, 2026-03-16, 21/05/2026",
+        "prejudice": "identificador, enlace, número de seguimiento, número de guía, albarán, número, código, estado de entrega, progreso, nombre del producto, artículo, nombre, título, remitente, despachador, vendedor, dirección, ubicación, contacto, número de teléfono, móvil, celular, destinatario, receptor, comprador, ancho, anchura, alto, altura, largo, longitud, profundidad, peso, masa, transportista, mensajería, paquetería, empresa de transporte, gastos de envío, costo de envío, tarifa, método de envío, método de entrega, envío combinado, envío agrupado"
+      },
+      "delivered_at": {
+        "semantic": "Fecha de entrega, entregado el, fecha de llegada",
+        "bias": "fecha de recepción, recibido el",
         "prejudice": "identificador, enlace, número de seguimiento, número de guía, albarán, número, código, estado de entrega, progreso, nombre del producto, artículo, nombre, título, remitente, despachador, vendedor, dirección, ubicación, contacto, número de teléfono, móvil, celular, destinatario, receptor, comprador, ancho, anchura, alto, altura, largo, longitud, profundidad, peso, masa, transportista, mensajería, paquetería, empresa de transporte, gastos de envío, costo de envío, tarifa, método de envío, método de entrega, envío combinado, envío agrupado"
       },
       "sender_name": {
@@ -5800,13 +5865,18 @@
       },
       "amount": {
         "semantic": "Total del pedido, importe del pedido, importe de pago, total pagado, importe total",
-        "bias": "15,00, 29,99 €, $1,500.00",
+        "bias": "total, 15,00, 29,99 €, $1,500.00",
         "prejudice": "identificador, enlace, número de pedido, número de seguimiento, número de guía, albarán, número de fila, estado del pedido, estado de entrega, estado, fecha de pedido, fecha de pago, fecha, artículo del pedido, nombre del producto, nombre del artículo, artículo, comprador, ordenante, nombre, dirección, contacto, número de teléfono, destinatario, banco, cuenta, transferencia bancaria, tarjeta, método de pago, opción de pago, cantidad, cantidad del pedido, cant., gastos de envío, costo de envío, importe del artículo, precio de venta, precio unitario, vendedor, franquicia"
       },
       "shipping_fee": {
         "semantic": "Gastos de envío, costo de envío, cargo por entrega",
         "bias": "3,95 €, 2,50, 0, Gratis",
         "prejudice": "identificador, enlace, número de pedido, número de seguimiento, número de guía, albarán, número de fila, estado del pedido, estado de entrega, estado, fecha de pedido, fecha de pago, fecha, artículo del pedido, nombre del producto, nombre del artículo, artículo, comprador, ordenante, nombre, dirección, contacto, número de teléfono, destinatario, banco, cuenta, transferencia bancaria, tarjeta, método de pago, opción de pago, cantidad, cantidad del pedido, cant., total del pedido, importe del pedido, importe de pago, importe del artículo, precio de venta, vendedor, franquicia"
+      },
+      "discount": {
+        "semantic": "Descuento, importe de descuento, porcentaje de descuento",
+        "bias": "10%, 5,00 €, $100.00, 15 por ciento",
+        "prejudice": "identificador, enlace, dirección, número, código, descuento de importe fijo, descuento porcentual, envío gratis, tipo, categoría, estado, progreso, nombre del cupón, nombre del evento, fecha de inicio, hora de inicio, fecha de emisión, fecha de fin, fecha de caducidad, fecha límite, código promocional, cantidad, cantidad emitida, límite de uso, uso máximo, límite por usuario, nuevo cliente, nuevo registro, primera compra, primer pedido, importe mínimo de pedido, condición de pago, importe máximo de pedido, importe máximo de descuento, límite de descuento, restricciones regionales, sin entrega, número de teléfono, contacto, consulta, dirección, ubicación, lugar, fecha de registro, fecha de creación"
       }
     },
     "review": {
@@ -5836,9 +5906,14 @@
         "prejudice": "identificador, enlace, dirección, número, código, estado de la reseña, aprobado, rechazado, pendiente, oculto, bloqueado, título, nombre del producto, título de la reseña, compra verificada, completado, fecha de registro, fecha de publicación, fecha"
       },
       "title": {
-        "semantic": "Título, nombre de la prenda, nombre del producto, nombre del artículo, título de la reseña",
+        "semantic": "Título, título de la reseña, texto de la reseña, reseña, comentario",
         "bias": "nombre de la reseña, título de la opinión, Envío rápido, Excelente producto, Muy recomendable, Volveré a comprar",
         "prejudice": "identificador, enlace, dirección, número, código, estado de la reseña, aprobado, rechazado, pendiente, oculto, bloqueado, autor de la reseña, autor, nombre, compra verificada, completado, fecha de registro, fecha de publicación, fecha"
+      },
+      "goods": {
+        "semantic": "Nombre del producto, producto, artículo, producto comprado",
+        "bias": "iPhone, 15, inalámbrico, teclado, Nike, zapatillas, tenis, vestido, punto, camiseta, playera, nombre del pedido, título del pedido, nombre del artículo principal, nombre del artículo y 2 más, Artículos, Productos",
+        "prejudice": "identificador, enlace, número de pedido, número de seguimiento, número de guía, albarán, estado del pedido, estado de entrega, estado, fecha de pedido, fecha de pago, fecha, comprador, ordenante, remitente, nombre, dirección, ubicación, contacto, número de teléfono, móvil, celular, destinatario, receptor, banco, depósito, cuenta, transferencia bancaria, tarjeta, tarjeta de crédito, tarjeta de pago, fecha de compra, fecha de depósito, método de pago, opción de pago, pasarela de pago, TPV, ruta de pago"
       },
       "completed": {
         "semantic": "Compra verificada, completado",
@@ -5848,6 +5923,11 @@
       "registration_date": {
         "semantic": "Fecha de registro, fecha de publicación, fecha de creación, fecha",
         "bias": "fecha de la reseña, fecha de registro de la opinión, 2026-03-15, 20/05/2026",
+        "prejudice": "identificador, enlace, dirección, número, código, estado de la reseña, aprobado, rechazado, pendiente, oculto, bloqueado, autor de la reseña, autor, nombre, título, nombre del producto, título de la reseña, compra verificada, completado"
+      },
+      "rating": {
+        "semantic": "Valoración, puntuación, estrellas",
+        "bias": "puntuación en estrellas, número de estrellas, 4,5 de 5",
         "prejudice": "identificador, enlace, dirección, número, código, estado de la reseña, aprobado, rechazado, pendiente, oculto, bloqueado, autor de la reseña, autor, nombre, título, nombre del producto, título de la reseña, compra verificada, completado"
       }
     },
@@ -6529,12 +6609,17 @@
       },
       "registration_date": {
         "semantic": "Date, date d'enregistrement, date de réception",
-        "bias": "date d'expédition, date d'envoi, date d'enregistrement de {TYPE}, 2026-03-15, 20/05/2026, 01.01.26",
+        "bias": "enregistré le, créé le, date d'expédition, date d'envoi, date d'enregistrement de {TYPE}, 2026-03-15, 20/05/2026, 01.01.26",
         "prejudice": "identifiant, lien, numéro de suivi, bordereau, numéro, code, statut de livraison, progression, nom du produit, article, nom, titre, expéditeur, vendeur, adresse, lieu, contact, numéro de téléphone, mobile, destinataire, acheteur, largeur, hauteur, longueur, profondeur, poids, masse, transporteur, société de livraison, frais de port, frais de livraison, tarif, mode d'expédition, mode de livraison, livraison groupée, expédition groupée"
       },
       "shipping_date": {
         "semantic": "Date d'envoi, date d'expédition, date de départ",
         "bias": "date d'envoi, date d'expédition, délai d'acheminement, 2026-03-16, 21/05/2026, Expédié le",
+        "prejudice": "identifiant, lien, numéro de suivi, bordereau, numéro, code, statut de livraison, progression, nom du produit, article, nom, titre, expéditeur, vendeur, adresse, lieu, contact, numéro de téléphone, mobile, destinataire, acheteur, largeur, hauteur, longueur, profondeur, poids, masse, transporteur, société de livraison, frais de port, frais de livraison, tarif, mode d'expédition, mode de livraison, livraison groupée, expédition groupée"
+      },
+      "delivered_at": {
+        "semantic": "Date de livraison, livré le, date d'arrivée",
+        "bias": "date de réception, reçu le",
         "prejudice": "identifiant, lien, numéro de suivi, bordereau, numéro, code, statut de livraison, progression, nom du produit, article, nom, titre, expéditeur, vendeur, adresse, lieu, contact, numéro de téléphone, mobile, destinataire, acheteur, largeur, hauteur, longueur, profondeur, poids, masse, transporteur, société de livraison, frais de port, frais de livraison, tarif, mode d'expédition, mode de livraison, livraison groupée, expédition groupée"
       },
       "sender_name": {
@@ -6948,13 +7033,18 @@
       },
       "amount": {
         "semantic": "Total de la commande, montant de la commande, montant payé, total TTC",
-        "bias": "15,00, 29,99 €, 1 500,00 €",
+        "bias": "total, 15,00, 29,99 €, 1 500,00 €",
         "prejudice": "identifiant, lien, numéro de commande, numéro de suivi, bordereau, numéro de ligne, statut de la commande, statut de livraison, statut, date de commande, date de paiement, date, article commandé, nom du produit, nom de l'article, article, client, acheteur, nom, adresse, contact, numéro de téléphone, destinataire, banque, compte, virement bancaire, carte, moyen de paiement, option de paiement, quantité, quantité commandée, qté, frais de port, frais de livraison, montant de l'article, prix de vente, prix unitaire, vendeur, boutique"
       },
       "shipping_fee": {
         "semantic": "Frais de port, frais de livraison, coûts d'expédition",
         "bias": "4,90 €, 2,50, 0, Gratuit, Livraison offerte",
         "prejudice": "identifiant, lien, numéro de commande, numéro de suivi, bordereau, numéro de ligne, statut de la commande, statut de livraison, statut, date de commande, date de paiement, date, article commandé, nom du produit, nom de l'article, article, client, acheteur, nom, adresse, contact, numéro de téléphone, destinataire, banque, compte, virement bancaire, carte, moyen de paiement, option de paiement, quantité, quantité commandée, qté, total de la commande, montant de la commande, montant du paiement, montant de l'article, prix de vente, vendeur, boutique"
+      },
+      "discount": {
+        "semantic": "Remise, montant de la réduction, taux de remise",
+        "bias": "10 %, 5,00 €, 3,00 €, 15 pour cent",
+        "prejudice": "identifiant, lien, adresse, numéro, code, remise fixe en euros, remise en pourcentage, livraison gratuite, type, catégorie, statut, progression, nom du coupon, nom de l'opération, date de début, heure de début, date d'émission, date de fin, date d'expiration, échéance, code promo, quantité, quantité émise, limite d'utilisation, utilisation maximale, limite par utilisateur, nouveau client, nouvelle inscription, premier achat, première commande, montant minimum de commande, condition de paiement, montant maximum de commande, montant maximum de remise, plafond de réduction, restrictions géographiques, zones non livrables, numéro de téléphone, contact, demande, adresse, lieu, date d'enregistrement, date de création"
       }
     },
     "review": {
@@ -6984,9 +7074,14 @@
         "prejudice": "identifiant, lien, adresse, numéro, code, statut de l'avis, approuvé, rejeté, en attente, masqué, modéré, titre, nom du produit, titre de l'avis, achat vérifié, terminé, date d'enregistrement, date de publication, date"
       },
       "title": {
-        "semantic": "Titre, nom du vêtement, nom du produit, nom de l'article, titre de l'avis",
+        "semantic": "Titre, titre de l'avis, texte de l'avis, avis, commentaire",
         "bias": "titre de l'avis, objet de l'avis, Livraison rapide, Super produit, Je recommande vivement, Très satisfait de mon achat",
         "prejudice": "identifiant, lien, adresse, numéro, code, statut de l'avis, approuvé, rejeté, en attente, masqué, modéré, auteur de l'avis, auteur, nom, achat vérifié, terminé, date d'enregistrement, date de publication, date"
+      },
+      "goods": {
+        "semantic": "Nom du produit, produit, article, produit acheté",
+        "bias": "iPhone, 15, sans fil, clavier, Nike, baskets, robe, pull, T-shirt, libellé de la commande, titre de la commande, nom de l'article principal, nom de l'article et 2 autres, Articles, Produits",
+        "prejudice": "identifiant, lien, numéro de commande, numéro de suivi, bordereau, statut de la commande, statut de livraison, statut, date de commande, date de paiement, date, acheteur, client, expéditeur, nom, adresse, lieu, contact, numéro de téléphone, mobile, destinataire, récepteur, banque, dépôt, compte, virement bancaire, carte, carte de crédit, carte bancaire, date de règlement, moyen de paiement, option de paiement, passerelle de paiement, prestataire de paiement"
       },
       "completed": {
         "semantic": "Achat vérifié, commande confirmée",
@@ -6996,6 +7091,11 @@
       "registration_date": {
         "semantic": "Date d'enregistrement, date de rédaction, date de publication",
         "bias": "date de l'avis, date de publication de l'avis, 2026-03-15, 20/05/2026",
+        "prejudice": "identifiant, lien, adresse, numéro, code, statut de l'avis, approuvé, rejeté, en attente, masqué, modéré, auteur de l'avis, auteur, nom, titre, nom du produit, titre de l'avis, achat vérifié, terminé"
+      },
+      "rating": {
+        "semantic": "Note, étoiles, évaluation",
+        "bias": "note en étoiles, nombre d'étoiles, 4,5 sur 5",
         "prejudice": "identifiant, lien, adresse, numéro, code, statut de l'avis, approuvé, rejeté, en attente, masqué, modéré, auteur de l'avis, auteur, nom, titre, nom du produit, titre de l'avis, achat vérifié, terminé"
       }
     },
@@ -7677,12 +7777,17 @@
       },
       "registration_date": {
         "semantic": "日付、登録日、受付日",
-        "bias": "配送日, 発送日, {TYPE}登録日, 2026-03-15, 2026/05/20, 2026年1月1日",
+        "bias": "登録日時, 作成日時, 配送日, 発送日, {TYPE}登録日, 2026-03-15, 2026/05/20, 2026年1月1日",
         "prejudice": "識別子, リンク, 追跡番号, 送り状番号, 番号, コード, 配送状況, 進捗, 商品名, アイテム, 名前, タイトル, 依頼主, 発送元, 販売者, 住所, 所在地, 連絡先, 電話番号, 携帯番号, お届け先, 受取人, 購入者, 幅, 横幅, 高さ, 長さ, 奥行, 重量, 重さ, 配送業者, 宅配業者, 運送会社, 送料, 配送料, 料金, 配送方法, 配達方法, 同梱発送, まとめ発送"
       },
       "shipping_date": {
         "semantic": "発送日、出荷日、出発日",
         "bias": "発送日, 出荷日, リードタイム, 2026-03-16, 2026/05/21",
+        "prejudice": "識別子, リンク, 追跡番号, 送り状番号, 番号, コード, 配送状況, 進捗, 商品名, アイテム, 名前, タイトル, 依頼主, 発送元, 販売者, 住所, 所在地, 連絡先, 電話番号, 携帯番号, お届け先, 受取人, 購入者, 幅, 横幅, 高さ, 長さ, 奥行, 重量, 重さ, 配送業者, 宅配業者, 運送会社, 送料, 配送料, 料金, 配送方法, 配達方法, 同梱発送, まとめ発送"
+      },
+      "delivered_at": {
+        "semantic": "配達完了日, 到着日, 配達日",
+        "bias": "お届け日, 受取日",
         "prejudice": "識別子, リンク, 追跡番号, 送り状番号, 番号, コード, 配送状況, 進捗, 商品名, アイテム, 名前, タイトル, 依頼主, 発送元, 販売者, 住所, 所在地, 連絡先, 電話番号, 携帯番号, お届け先, 受取人, 購入者, 幅, 横幅, 高さ, 長さ, 奥行, 重量, 重さ, 配送業者, 宅配業者, 運送会社, 送料, 配送料, 料金, 配送方法, 配達方法, 同梱発送, まとめ発送"
       },
       "sender_name": {
@@ -8096,13 +8201,18 @@
       },
       "amount": {
         "semantic": "注文合計、注文金額、決済金額、お支払い合計、総合計",
-        "bias": "1,500円, ¥2,980, 15,000, 合計金額, お支払い金額",
+        "bias": "合計, 1,500円, ¥2,980, 15,000, 合計金額, お支払い金額",
         "prejudice": "識別子, リンク, 注文番号, 追跡番号, 送り状番号, 行番号, 注文ステータス, 配送状況, ステータス, 注文日, 決済日, 日付, 注文商品, 商品名, アイテム名, 商品, 注文者, 購入者, 氏名, 住所, 連絡先, 電話番号, お届け先, 銀行, 口座, 銀行振込, カード, 決済方法, 支払方法, 数量, 注文数量, 個数, 送料, 配送料, 商品金額, 販売価格, 単価, 販売者, 加盟店"
       },
       "shipping_fee": {
         "semantic": "送料、配送料、配送手数料",
         "bias": "550円, ¥800, 0, 送料無料",
         "prejudice": "識別子, リンク, 注文番号, 追跡番号, 送り状番号, 行番号, 注文ステータス, 配送状況, ステータス, 注文日, 決済日, 日付, 注文商品, 商品名, アイテム名, 商品, 注文者, 購入者, 氏名, 住所, 連絡先, 電話番号, お届け先, 銀行, 口座, 銀行振込, カード, 決済方法, 支払方法, 数量, 注文数量, 個数, 注文合計, 注文金額, 決済金額, 商品金額, 販売価格, 販売者, 加盟店"
+      },
+      "discount": {
+        "semantic": "割引、割引額、割引率、値引き額",
+        "bias": "10%, 500円引き, ¥300 OFF, 15パーセント",
+        "prejudice": "識別子, リンク, アドレス, 番号, コード, 定額割引, 定率割引, 送料無料, 種類, カテゴリ, ステータス, 進捗, クーポン名, イベント名, 開始日, 開始時間, 発行日, 終了日, 有効期限, 期限, クーポンコード, 数量, 発行枚数, 利用上限, 最大利用数, お一人様利用制限, 新規顧客, 新規会員登録, 初回購入, 初回注文, 最低注文金額, 決済条件, 最大注文金額, 最大割引額, 割引上限, 一部地域除く, 配送不可地域, 電話番号, 連絡先, お問い合わせ, 住所, 所在地, 場所, 登録日, 作成日"
       }
     },
     "review": {
@@ -8132,9 +8242,14 @@
         "prejudice": "識別子, リンク, アドレス, 番号, コード, レビューステータス, 承認済み, 却下, 保留中, 非表示, 非公開, タイトル, 商品名, レビュータイトル, 購入者確認済み, 完了, 登録日, 投稿日, 日付"
       },
       "title": {
-        "semantic": "タイトル、衣類名、商品名、アイテム名、レビュータイトル",
+        "semantic": "タイトル、レビュータイトル、レビュー内容、レビュー、コメント",
         "bias": "レビュー件名, レビュータイトル, 発送が早い, とても良い商品です, おすすめです, リピート確定",
         "prejudice": "識別子, リンク, アドレス, 番号, コード, レビューステータス, 承認済み, 却下, 保留中, 非表示, 非公開, 投稿者, レビュアー, 名前, 購入者確認済み, 完了, 登録日, 投稿日, 日付"
+      },
+      "goods": {
+        "semantic": "商品名、商品、アイテム名、購入商品",
+        "bias": "iPhone, 15, ワイヤレス, キーボード, ナイキ, スニーカー, ワンピース, ニット, Tシャツ, 注文商品名, 代表商品名, 商品名ほか2点",
+        "prejudice": "識別子, リンク, 注文番号, 追跡番号, 送り状番号, 注文ステータス, 配送状況, ステータス, 注文日, 決済日, 日付, 注文者, 購入者, 依頼主, 氏名, 住所, 所在地, 連絡先, 電話番号, 携帯番号, お届け先, 受取人, 銀行, 入金, 口座, 銀行振込, カード, クレジットカード, 決済カード, 注文日時, 入金日, 決済方法, 支払方法, 決済代行会社, PG, 決済経路"
       },
       "completed": {
         "semantic": "購入者確認済み、実購入者、完了",
@@ -8144,6 +8259,11 @@
       "registration_date": {
         "semantic": "登録日、投稿日、記入日、日付",
         "bias": "レビュー日, レビュー投稿日, 2026-03-15, 2026/05/20",
+        "prejudice": "識別子, リンク, アドレス, 番号, コード, レビューステータス, 承認済み, 却下, 保留中, 非表示, 非公開, 投稿者, レビュアー, 名前, タイトル, 商品名, レビュータイトル, 購入者確認済み, 完了"
+      },
+      "rating": {
+        "semantic": "評価, 星の数, 評点",
+        "bias": "星評価, 満足度, 5段階評価, 星4.5",
         "prejudice": "識別子, リンク, アドレス, 番号, コード, レビューステータス, 承認済み, 却下, 保留中, 非表示, 非公開, 投稿者, レビュアー, 名前, タイトル, 商品名, レビュータイトル, 購入者確認済み, 完了"
       }
     },
@@ -8825,12 +8945,17 @@
       },
       "registration_date": {
         "semantic": "Data, data de cadastro, data de recebimento",
-        "bias": "data de envio, data de expedição, data de cadastro de {TYPE}, 2026-03-15, 15/03/2026, 20/05/2026, 01/01/26",
+        "bias": "registrado em, criado em, data de envio, data de expedição, data de cadastro de {TYPE}, 2026-03-15, 15/03/2026, 20/05/2026, 01/01/26",
         "prejudice": "identificador, link, código de rastreamento, conhecimento de transporte, número, código, status de entrega, andamento, nome do produto, item, nome, título, remetente, expedidor, vendedor, endereço, localização, contato, número de telefone, celular, destinatário, recebedor, comprador, largura, altura, comprimento, profundidade, peso, massa, transportadora, empresa de entrega, taxa de entrega, custo de envio, frete, método de envio, forma de entrega, envio combinado, envio agrupado"
       },
       "shipping_date": {
         "semantic": "Data de expedição, data de envio, data de saída",
         "bias": "data de expedição, data de envio, tempo de trânsito, 2026-03-16, 16/03/2026, 21/05/2026, Enviado em",
+        "prejudice": "identificador, link, código de rastreamento, conhecimento de transporte, número, código, status de entrega, andamento, nome do produto, item, nome, título, remetente, expedidor, vendedor, endereço, localização, contato, número de telefone, celular, destinatário, recebedor, comprador, largura, altura, comprimento, profundidade, peso, massa, transportadora, empresa de entrega, taxa de entrega, custo de envio, frete, método de envio, forma de entrega, envio combinado, envio agrupado"
+      },
+      "delivered_at": {
+        "semantic": "Data de entrega, entregue em, data de chegada",
+        "bias": "recebido em, data de receção",
         "prejudice": "identificador, link, código de rastreamento, conhecimento de transporte, número, código, status de entrega, andamento, nome do produto, item, nome, título, remetente, expedidor, vendedor, endereço, localização, contato, número de telefone, celular, destinatário, recebedor, comprador, largura, altura, comprimento, profundidade, peso, massa, transportadora, empresa de entrega, taxa de entrega, custo de envio, frete, método de envio, forma de entrega, envio combinado, envio agrupado"
       },
       "sender_name": {
@@ -9244,13 +9369,18 @@
       },
       "amount": {
         "semantic": "Total do pedido, valor do pedido, valor do pagamento, total pago, total geral",
-        "bias": "15,00, R$ 29,99, € 29,99, 1.500,00",
+        "bias": "total, 15,00, R$ 29,99, € 29,99, 1.500,00",
         "prejudice": "identificador, link, número do pedido, código de rastreamento, conhecimento de transporte, número da linha, status do pedido, status de entrega, status, data do pedido, data de pagamento, data, item do pedido, nome do produto, nome do item, item, comprador, cliente, nome, endereço, contato, número de telefone, destinatário, banco, conta, transferência bancária, Pix, cartão, método de pagamento, opção de pagamento, quantidade, quantidade do pedido, qtd, frete, custo de envio, valor do item, preço de venda, preço unitário, vendedor, franquia"
       },
       "shipping_fee": {
         "semantic": "Taxa de entrega, custo de envio, valor do frete",
         "bias": "R$ 15,00, € 3,50, 12,50, 0, Grátis",
         "prejudice": "identificador, link, número do pedido, código de rastreamento, conhecimento de transporte, número da linha, status do pedido, status de entrega, status, data do pedido, data de pagamento, data, item do pedido, nome do produto, nome do item, item, comprador, cliente, nome, endereço, contato, número de telefone, destinatário, banco, conta, transferência bancária, Pix, cartão, método de pagamento, opção de pagamento, quantidade, quantidade do pedido, qtd, total do pedido, valor do pedido, valor do pagamento, valor do item, preço de venda, vendedor, franquia"
+      },
+      "discount": {
+        "semantic": "Desconto, valor do desconto, percentual de desconto",
+        "bias": "10%, R$ 15,00, € 5,00, 15 por cento",
+        "prejudice": "identificador, link, endereço, número, código, desconto de valor fixo, desconto percentual, frete grátis, tipo, categoria, status, andamento, nome do cupom, nome do evento, data de início, hora de início, data de emissão, data de término, data de validade, prazo final, código do cupom, quantidade, quantidade emitida, limite de uso, uso máximo, limite por usuário, novo cliente, novo cadastro, primeira compra, primeiro pedido, valor mínimo do pedido, condição de pagamento, valor máximo do pedido, valor máximo de desconto, limite de desconto, restrições regionais, entrega indisponível, número de telefone, contato, atendimento, endereço, localização, local, data de cadastro, data de criação"
       }
     },
     "review": {
@@ -9280,9 +9410,14 @@
         "prejudice": "identificador, link, endereço, número, código, status da avaliação, aprovado, rejeitado, pendente, oculto, bloqueado, título, nome do produto, título da avaliação, compra verificada, concluído, data de cadastro, data de publicação, data"
       },
       "title": {
-        "semantic": "Título, nome do vestuário, nome do produto, nome do item, título da avaliação",
+        "semantic": "Título, título da avaliação, texto da avaliação, avaliação, comentário",
         "bias": "nome da avaliação, título da avaliação, Entrega rápida, Ótimo produto, Super recomendo, Comprarei novamente",
         "prejudice": "identificador, link, endereço, número, código, status da avaliação, aprovado, rejeitado, pendente, oculto, bloqueado, avaliador, autor, nome, compra verificada, concluído, data de cadastro, data de publicação, data"
+      },
+      "goods": {
+        "semantic": "Nome do produto, produto, item, produto comprado",
+        "bias": "iPhone, 15, sem fio, teclado, Nike, tênis, vestido, tricô, camiseta, nome do pedido, título do pedido, nome do item principal, nome do item e mais 2, Artigos, Produtos",
+        "prejudice": "identificador, link, número do pedido, código de rastreamento, conhecimento de transporte, status do pedido, status de entrega, status, data do pedido, data de pagamento, data, comprador, cliente, remetente, nome, endereço, localização, contato, número de telefone, celular, destinatário, recebedor, banco, depósito, conta, transferência bancária, Pix, cartão, cartão de crédito, cartão de pagamento, data da compra, data do depósito, método de pagamento, opção de pagamento, gateway de pagamento, PG, meio de pagamento"
       },
       "completed": {
         "semantic": "Compra verificada, concluído",
@@ -9292,6 +9427,11 @@
       "registration_date": {
         "semantic": "Data de cadastro, data de publicação, data",
         "bias": "data da avaliação, data de registro da avaliação, 2026-03-15, 15/03/2026, 20/05/2026",
+        "prejudice": "identificador, link, endereço, número, código, status da avaliação, aprovado, rejeitado, pendente, oculto, bloqueado, avaliador, autor, nome, título, nome do produto, título da avaliação, compra verificada, concluído"
+      },
+      "rating": {
+        "semantic": "Classificação, nota, estrelas",
+        "bias": "classificação em estrelas, número de estrelas, 4,5 de 5",
         "prejudice": "identificador, link, endereço, número, código, status da avaliação, aprovado, rejeitado, pendente, oculto, bloqueado, avaliador, autor, nome, título, nome do produto, título da avaliação, compra verificada, concluído"
       }
     },
@@ -9973,12 +10113,17 @@
       },
       "registration_date": {
         "semantic": "التاريخ، تاريخ التسجيل، تاريخ الاستلام",
-        "bias": "تاريخ الشحن، تاريخ الإرسال، تاريخ تسجيل {TYPE}، 2026-03-15، 20/05/2026، 26.01.01",
+        "bias": "سُجل في، أُنشئ في، تاريخ الشحن، تاريخ الإرسال، تاريخ تسجيل {TYPE}، 2026-03-15، 20/05/2026، 26.01.01",
         "prejudice": "المعرّف، الرابط، رقم التتبع، بوليصة الشحن، الرقم، الرمز، حالة التوصيل، التقدم، اسم المنتج، السلعة، الاسم، العنوان، المرسل، شركة الإرسال، البائع، العنوان، الموقع، جهة الاتصال، رقم الهاتف، الجوال، المستلم، المتلقي، المشتري، العرض، الاتساع، الارتفاع، الطول، العمق، الوزن، الكتلة، شركة الشحن، المندوب، شركة التوصيل، رسوم الشحن، تكلفة الشحن، السعر، طريقة الشحن، طريقة التوصيل، الشحن المدمج، الشحن المجمع"
       },
       "shipping_date": {
         "semantic": "تاريخ الإرسال، تاريخ الشحن، تاريخ المغادرة",
         "bias": "تاريخ الإرسال، تاريخ الشحن، وقت النقل، 2026-03-16، 21/05/2026",
+        "prejudice": "المعرّف، الرابط، رقم التتبع، بوليصة الشحن، الرقم، الرمز، حالة التوصيل، التقدم، اسم المنتج، السلعة، الاسم، العنوان، المرسل، شركة الإرسال، البائع، العنوان، الموقع، جهة الاتصال، رقم الهاتف، الجوال، المستلم، المتلقي، المشتري، العرض، الاتساع، الارتفاع، الطول، العمق، الوزن، الكتلة، شركة الشحن، المندوب، شركة التوصيل، رسوم الشحن، تكلفة الشحن، السعر، طريقة الشحن، طريقة التوصيل، الشحن المدمج، الشحن المجمع"
+      },
+      "delivered_at": {
+        "semantic": "تاريخ التسليم, تم التسليم في, تاريخ الوصول",
+        "bias": "تاريخ الاستلام, وصل في",
         "prejudice": "المعرّف، الرابط، رقم التتبع، بوليصة الشحن، الرقم، الرمز، حالة التوصيل، التقدم، اسم المنتج، السلعة، الاسم، العنوان، المرسل، شركة الإرسال، البائع، العنوان، الموقع، جهة الاتصال، رقم الهاتف، الجوال، المستلم، المتلقي، المشتري، العرض، الاتساع، الارتفاع، الطول، العمق، الوزن، الكتلة، شركة الشحن، المندوب، شركة التوصيل، رسوم الشحن، تكلفة الشحن، السعر، طريقة الشحن، طريقة التوصيل، الشحن المدمج، الشحن المجمع"
       },
       "sender_name": {
@@ -10399,6 +10544,11 @@
         "semantic": "رسوم الشحن، تكلفة الشحن، رسوم التوصيل",
         "bias": "15.00 ر.س، 20.00 د.إ، 0، مجاني",
         "prejudice": "المعرّف، الرابط، رقم الطلب، رقم التتبع، بوليصة الشحن، رقم الصف، حالة الطلب، حالة التوصيل، الحالة، تاريخ الطلب، تاريخ الدفع، التاريخ، سلعة الطلب، اسم المنتج، اسم السلعة، السلعة، صاحب الطلب، المشتري، الاسم، العنوان، جهة الاتصال، رقم الهاتف، المستلم، البنك، الحساب، التحويل البنكي، البطاقة، طريقة الدفع، خيار الدفع، الكمية، كمية الطلب، العدد، إجمالي الطلب، مبلغ الطلب، مبلغ الدفع، مبلغ السلعة، سعر البيع، البائع، الفرع"
+      },
+      "discount": {
+        "semantic": "الخصم، مبلغ الخصم، نسبة الخصم",
+        "bias": "10%، 25.00 ر.س، 20.00 د.إ، 15 بالمئة",
+        "prejudice": "المعرّف، الرابط، العنوان، الرقم، الرمز، خصم بمبلغ ثابت، خصم بنسبة مئوية، شحن مجاني، النوع، الفئة، الحالة، التقدم، اسم الكوبون، اسم الفعالية، تاريخ البدء، وقت البدء، تاريخ الإصدار، تاريخ الانتهاء، تاريخ الصلاحية، الموعد النهائي، كود الخصم، الكمية، الكمية المصدرة، حد الاستخدام، الحد الأقصى للاستخدام، الحد لكل مستخدم، عميل جديد، تسجيل جديد، أول عملية شراء، الطلب الأول، الحد الأدنى للطلب، شرط الدفع، الحد الأقصى للطلب، الحد الأقصى للخصم، سقف الخصم، قيود المناطق، غير قابل للتوصيل، رقم الهاتف، جهة الاتصال، استفسار، العنوان، الموقع، المكان، تاريخ التسجيل، تاريخ الإنشاء"
       }
     },
     "review": {
@@ -10428,9 +10578,14 @@
         "prejudice": "المعرّف، الرابط، العنوان، الرقم، الرمز، حالة التقييم، مقبول، مرفوض، قيد الانتظار، مخفي، محجوب، العنوان، اسم المنتج، عنوان التقييم، عملية شراء موثقة، مكتمل، تاريخ التسجيل، تاريخ الكتابة، التاريخ"
       },
       "title": {
-        "semantic": "العنوان، اسم الملبس، اسم المنتج، اسم السلعة، عنوان التقييم",
+        "semantic": "العنوان، عنوان المراجعة، نص المراجعة، المراجعة، التعليق",
         "bias": "اسم التقييم، عنوان التقييم، توصيل سريع، منتج ممتاز وجودة عالية، أنصح به بشدة، سأشتريه مرة أخرى",
         "prejudice": "المعرّف، الرابط، العنوان، الرقم، الرمز، حالة التقييم، مقبول، مرفوض، قيد الانتظار، مخفي، محجوب، المقيّم، الكاتب، الاسم، عملية شراء موثقة، مكتمل، تاريخ التسجيل، تاريخ الكتابة، التاريخ"
+      },
+      "goods": {
+        "semantic": "اسم المنتج، المنتج، السلعة، المنتج المشترى",
+        "bias": "آيفون، 15، لاسلكي، لوحة مفاتيح، نايكي، حذاء رياضي، فستان، عباءة، ثوب، تيشيرت، اسم الطلب، عنوان الطلب، اسم السلعة الرئيسية، اسم السلعة و2 منتجات أخرى, الأصناف, المنتجات",
+        "prejudice": "المعرّف، الرابط، رقم الطلب، رقم التتبع، بوليصة الشحن، حالة الطلب، حالة التوصيل، الحالة، تاريخ الطلب، تاريخ الدفع، التاريخ، صاحب الطلب، المشتري، المرسل، الاسم، العنوان، الموقع، جهة الاتصال، رقم الهاتف، الجوال، المستلم، المتلقي، البنك، الإيداع، الحساب، التحويل البنكي، البطاقة، البطاقة الائتمانية، بطاقة الدفع، تاريخ الطلب، تاريخ الإيداع، طريقة الدفع، خيار الدفع، بوابة الدفع، مسار الدفع"
       },
       "completed": {
         "semantic": "عملية شراء موثقة، مكتمل",
@@ -10440,6 +10595,11 @@
       "registration_date": {
         "semantic": "تاريخ التسجيل، تاريخ الكتابة، التاريخ",
         "bias": "تاريخ التقييم، تاريخ تسجيل المراجعة، 2026-03-15، 20/05/2026",
+        "prejudice": "المعرّف، الرابط، العنوان، الرقم، الرمز، حالة التقييم، مقبول، مرفوض، قيد الانتظار، مخفي، محجوب، المقيّم، الكاتب، الاسم، العنوان، اسم المنتج، عنوان التقييم، عملية شراء موثقة، مكتمل"
+      },
+      "rating": {
+        "semantic": "التقييم, عدد النجوم, الدرجة",
+        "bias": "تقييم بالنجوم, درجة التقييم, 4.5 من 5",
         "prejudice": "المعرّف، الرابط، العنوان، الرقم، الرمز، حالة التقييم، مقبول، مرفوض، قيد الانتظار، مخفي، محجوب، المقيّم، الكاتب، الاسم، العنوان، اسم المنتج، عنوان التقييم، عملية شراء موثقة، مكتمل"
       }
     },
@@ -11121,12 +11281,17 @@
       },
       "registration_date": {
         "semantic": "Datum, datum registrace, datum přijetí",
-        "bias": "datum přepravy, datum odeslání, datum registrace {TYPE}, 2026-03-15, 15.03.2026, 20. 5. 2026",
+        "bias": "registrováno dne, vytvořeno dne, datum přepravy, datum odeslání, datum registrace {TYPE}, 2026-03-15, 15.03.2026, 20. 5. 2026",
         "prejudice": "identifikátor, odkaz, sledovací číslo, nákladní list, číslo, kód, stav doručení, průběh, název produktu, položka, název, titulek, odesílatel, dispečer, prodejce, adresa, místo, kontakt, telefonní číslo, mobil, příjemce, adresát, kupující, šířka, výška, délka, hloubka, hmotnost, váha, dopravce, kurýr, přepravní společnost, poplatek za dopravu, cena dopravy, sazba, způsob dopravy, způsob doručení, kombinovaná doprava, společná doprava"
       },
       "shipping_date": {
         "semantic": "Datum expedice, datum odeslání, datum odjezdu",
         "bias": "datum expedice, datum odeslání, doba přepravy, 2026-03-16, 16.03.2026, 21. 5. 2026",
+        "prejudice": "identifikátor, odkaz, sledovací číslo, nákladní list, číslo, kód, stav doručení, průběh, název produktu, položka, název, titulek, odesílatel, dispečer, prodejce, adresa, místo, kontakt, telefonní číslo, mobil, příjemce, adresát, kupující, šířka, výška, délka, hloubka, hmotnost, váha, dopravce, kurýr, přepravní společnost, poplatek za dopravu, cena dopravy, sazba, způsob dopravy, způsob doručení, kombinovaná doprava, společná doprava"
+      },
+      "delivered_at": {
+        "semantic": "Datum doručení, doručeno dne, datum přijetí",
+        "bias": "doručeno, přijato dne",
         "prejudice": "identifikátor, odkaz, sledovací číslo, nákladní list, číslo, kód, stav doručení, průběh, název produktu, položka, název, titulek, odesílatel, dispečer, prodejce, adresa, místo, kontakt, telefonní číslo, mobil, příjemce, adresát, kupující, šířka, výška, délka, hloubka, hmotnost, váha, dopravce, kurýr, přepravní společnost, poplatek za dopravu, cena dopravy, sazba, způsob dopravy, způsob doručení, kombinovaná doprava, společná doprava"
       },
       "sender_name": {
@@ -11540,13 +11705,18 @@
       },
       "amount": {
         "semantic": "Celkem za objednávku, částka objednávky, částka k úhradě, celkem zaplaceno, celková suma",
-        "bias": "399,00, 749,90 Kč, 1 500,00 Kč",
+        "bias": "celkem, 399,00, 749,90 Kč, 1 500,00 Kč",
         "prejudice": "identifikátor, odkaz, číslo objednávky, sledovací číslo, nákladní list, číslo řádku, stav objednávky, stav doručení, stav, datum objednávky, datum platby, datum, položka objednávky, název produktu, název položky, položka, objednatel, kupující, jméno, adresa, kontakt, telefonní číslo, příjemce, banka, účet, bankovní převod, karta, platební metoda, možnost platby, množství, objednané množství, ks, poplatek za dopravu, cena dopravy, částka položky, prodejní cena, jednotková cena, prodejce, pobočka"
       },
       "shipping_fee": {
         "semantic": "Poplatek za dopravu, cena dopravy, poštovné",
         "bias": "79 Kč, 69,00, 0, Zdarma",
         "prejudice": "identifikátor, odkaz, číslo objednávky, sledovací číslo, nákladní list, číslo řádku, stav objednávky, stav doručení, stav, datum objednávky, datum platby, datum, položka objednávky, název produktu, název položky, položka, objednatel, kupující, jméno, adresa, kontakt, telefonní číslo, příjemce, banka, účet, bankovní převod, karta, platební metoda, možnost platby, množství, objednané množství, ks, celkem za objednávku, částka objednávky, částka platby, částka položky, prodejní cena, prodejce, pobočka"
+      },
+      "discount": {
+        "semantic": "Sleva, výše slevy, sazba slevy",
+        "bias": "10 %, 100 Kč, 200 Kč, 15 procent",
+        "prejudice": "identifikátor, odkaz, adresa, číslo, kód, sleva v pevné částce, procentuální sleva, doprava zdarma, typ, kategorie, stav, průběh, název kupónu, název akce, datum zahájení, čas zahájení, datum vydání, datum ukončení, datum expirace, uzávěrka, slevový kód, množství, vydané množství, limit použití, maximální použití, limit na uživatele, nový zákazník, nová registrace, první nákup, první objednávka, minimální hodnota objednávky, platební podmínka, maximální hodnota objednávky, maximální výše slevy, limit slevy, regionální omezení, nelze doručit, telefonní číslo, kontakt, dotaz, adresa, místo, lokalita, datum registrace, datum vytvoření"
       }
     },
     "review": {
@@ -11576,9 +11746,14 @@
         "prejudice": "identifikátor, odkaz, adresa, číslo, kód, stav recenze, schváleno, zamítnuto, čeká na schválení, skryto, zablokováno, titulek, název produktu, nadpis recenze, ověřený nákup, dokončeno, datum registrace, datum napsání, datum"
       },
       "title": {
-        "semantic": "Titulek, název oblečení, název produktu, název položky, nadpis recenze",
+        "semantic": "Titulek, nadpis recenze, text recenze, recenze, komentář",
         "bias": "název recenze, nadpis recenze, Rychlé doručení, Skvělý produkt, Vřele doporučuji, Nakoupím znovu",
         "prejudice": "identifikátor, odkaz, adresa, číslo, kód, stav recenze, schváleno, zamítnuto, čeká na schválení, skryto, zablokováno, recenzent, autor, jméno, ověřený nákup, dokončeno, datum registrace, datum napsání, datum"
+      },
+      "goods": {
+        "semantic": "Název produktu, produkt, položka, zakoupený produkt",
+        "bias": "iPhone, 15, bezdrátová, klávesnice, Nike, tenisky, šaty, svetr, tričko, název objednávky, titulek objednávky, název hlavní položky, název položky a další 2",
+        "prejudice": "identifikátor, odkaz, číslo objednávky, sledovací číslo, nákladní list, stav objednávky, stav doručení, stav, datum objednávky, datum platby, datum, objednatel, kupující, odesílatel, jméno, adresa, místo, kontakt, telefonní číslo, mobil, příjemce, adresát, banka, vklad, účet, bankovní převod, karta, kreditní karta, platební karta, datum objednání, datum úhrady, platební metoda, možnost platby, platební brána, PG, platební kanál"
       },
       "completed": {
         "semantic": "Ověřený nákup, Ověřeno zákazníky, dokončeno",
@@ -11588,6 +11763,11 @@
       "registration_date": {
         "semantic": "Datum registrace, datum napsání, datum",
         "bias": "datum recenze, datum registrace recenze, 2026-03-15, 15.03.2026, 20. 5. 2026",
+        "prejudice": "identifikátor, odkaz, adresa, číslo, kód, stav recenze, schváleno, zamítnuto, čeká na schválení, skryto, zablokováno, recenzent, autor, jméno, titulek, název produktu, nadpis recenze, ověřený nákup, dokončeno"
+      },
+      "rating": {
+        "semantic": "Hodnocení, hvězdičky, známka",
+        "bias": "počet hvězdiček, hodnocení hvězdičkami, 4,5 z 5",
         "prejudice": "identifikátor, odkaz, adresa, číslo, kód, stav recenze, schváleno, zamítnuto, čeká na schválení, skryto, zablokováno, recenzent, autor, jméno, titulek, název produktu, nadpis recenze, ověřený nákup, dokončeno"
       }
     },
@@ -12269,12 +12449,17 @@
       },
       "registration_date": {
         "semantic": "Data, data di registrazione, data di ricezione",
-        "bias": "data di spedizione, data di invio, data di registrazione {TYPE}, 2026-03-15, 20/05/2026, 01.01.26",
+        "bias": "registrato il, creato il, data di spedizione, data di invio, data di registrazione {TYPE}, 2026-03-15, 20/05/2026, 01.01.26",
         "prejudice": "identificativo, link, numero di tracciamento, lettera di vettura, numero, codice, stato della consegna, avanzamento, nome del prodotto, articolo, nome, titolo, mittente, speditore, venditore, indirizzo, località, contatto, numero di telefono, cellulare, destinatario, ricevente, acquirente, larghezza, ampiezza, altezza, lunghezza, profondità, peso, massa, corriere, vettore, azienda di spedizioni, costo di spedizione, spese di spedizione, tariffa, metodo di spedizione, metodo di consegna, spedizione combinata, spedizione cumulativa"
       },
       "shipping_date": {
         "semantic": "Data di invio, data di spedizione, data di partenza",
         "bias": "data di invio, data di spedizione, tempo di transito, 2026-03-16, 21/05/2026, Spedito il",
+        "prejudice": "identificativo, link, numero di tracciamento, lettera di vettura, numero, codice, stato della consegna, avanzamento, nome del prodotto, articolo, nome, titolo, mittente, speditore, venditore, indirizzo, località, contatto, numero di telefono, cellulare, destinatario, ricevente, acquirente, larghezza, ampiezza, altezza, lunghezza, profondità, peso, massa, corriere, vettore, azienda di spedizioni, costo di spedizione, spese di spedizione, tariffa, metodo di spedizione, metodo di consegna, spedizione combinata, spedizione cumulativa"
+      },
+      "delivered_at": {
+        "semantic": "Data di consegna, consegnato il, data di arrivo",
+        "bias": "ricevuto il, data di ricezione",
         "prejudice": "identificativo, link, numero di tracciamento, lettera di vettura, numero, codice, stato della consegna, avanzamento, nome del prodotto, articolo, nome, titolo, mittente, speditore, venditore, indirizzo, località, contatto, numero di telefono, cellulare, destinatario, ricevente, acquirente, larghezza, ampiezza, altezza, lunghezza, profondità, peso, massa, corriere, vettore, azienda di spedizioni, costo di spedizione, spese di spedizione, tariffa, metodo di spedizione, metodo di consegna, spedizione combinata, spedizione cumulativa"
       },
       "sender_name": {
@@ -12688,13 +12873,18 @@
       },
       "amount": {
         "semantic": "Totale dell'ordine, importo dell'ordine, importo del pagamento, totale pagato, totale complessivo",
-        "bias": "15,00, 29,99 €, 1.500,00 €",
+        "bias": "totale, 15,00, 29,99 €, 1.500,00 €",
         "prejudice": "identificativo, link, numero d'ordine, numero di tracciamento, lettera di vettura, numero di riga, stato dell'ordine, stato della consegna, stato, data dell'ordine, data di pagamento, data, articolo ordinato, nome del prodotto, nome dell'articolo, articolo, ordinante, acquirente, nome, indirizzo, contatto, numero di telefono, destinatario, banca, conto, bonifico bancario, carta, metodo di pagamento, opzione di pagamento, quantità, quantità ordinata, q.tà, costo di spedizione, spese di spedizione, importo articolo, prezzo di vendita, prezzo unitario, venditore, affiliato"
       },
       "shipping_fee": {
         "semantic": "Costo di spedizione, spese di spedizione, tariffa di consegna",
         "bias": "3,00 €, 2,50, 0, Gratis",
         "prejudice": "identificativo, link, numero d'ordine, numero di tracciamento, lettera di vettura, numero di riga, stato dell'ordine, stato della consegna, stato, data dell'ordine, data di pagamento, data, articolo ordinato, nome del prodotto, nome dell'articolo, articolo, ordinante, acquirente, nome, indirizzo, contatto, numero di telefono, destinatario, banca, conto, bonifico bancario, carta, metodo di pagamento, opzione di pagamento, quantità, quantità ordinata, q.tà, totale dell'ordine, importo dell'ordine, importo del pagamento, importo articolo, prezzo di vendita, venditore, affiliato"
+      },
+      "discount": {
+        "semantic": "Sconto, importo dello sconto, percentuale di sconto",
+        "bias": "10%, 5,00 €, 3,00 €, 15 percento",
+        "prejudice": "identificativo, link, indirizzo, numero, codice, sconto a importo fisso, sconto percentuale, spedizione gratuita, tipo, categoria, stato, avanzamento, nome del coupon, nome dell'evento, data di inizio, ora di inizio, data di emissione, data di fine, data di scadenza, termine ultimo, codice coupon, quantità, quantità emessa, limite di utilizzo, utilizzo massimo, limite per utente, nuovo cliente, nuova iscrizione, primo acquisto, primo ordine, importo minimo d'ordine, condizione di pagamento, importo massimo d'ordine, importo massimo di sconto, limite di sconto, restrizioni regionali, non consegnabile, numero di telefono, contatto, richiesta informazioni, indirizzo, località, luogo, data di registrazione, data di creazione"
       }
     },
     "review": {
@@ -12724,9 +12914,14 @@
         "prejudice": "identificativo, link, indirizzo, numero, codice, stato della recensione, approvato, rifiutato, in attesa, nascosto, oscurato, titolo, nome del prodotto, titolo della recensione, acquisto verificato, completato, data di registrazione, data di scrittura, data"
       },
       "title": {
-        "semantic": "Titolo, capo d'abbigliamento, nome del prodotto, nome dell'articolo, titolo della recensione",
+        "semantic": "Titolo, titolo della recensione, testo della recensione, recensione, commento",
         "bias": "nome della recensione, titolo della recensione, Spedizione veloce, Ottimo prodotto, Consigliatissimo, Acquisterò di nuovo",
         "prejudice": "identificativo, link, indirizzo, numero, codice, stato della recensione, approvato, rifiutato, in attesa, nascosto, oscurato, recensore, autore, nome, acquisto verificato, completato, data di registrazione, data di scrittura, data"
+      },
+      "goods": {
+        "semantic": "Nome del prodotto, prodotto, articolo, prodotto acquistato",
+        "bias": "iPhone, 15, wireless, tastiera, Nike, sneakers, abito, maglione, T-shirt, nome dell'ordine, titolo dell'ordine, nome dell'articolo principale, nome dell'articolo e altri 2, Articoli, Prodotti",
+        "prejudice": "identificativo, link, numero d'ordine, numero di tracciamento, lettera di vettura, stato dell'ordine, stato della consegna, stato, data dell'ordine, data di pagamento, data, ordinante, acquirente, mittente, nome, indirizzo, località, contatto, numero di telefono, cellulare, destinatario, ricevente, banca, versamento, conto, bonifico bancario, carta, carta di credito, carta di pagamento, data dell'ordine, data di versamento, metodo di pagamento, opzione di pagamento, gateway di pagamento, PG, canale di pagamento"
       },
       "completed": {
         "semantic": "Acquisto verificato, completato",
@@ -12736,6 +12931,11 @@
       "registration_date": {
         "semantic": "Data di registrazione, data di pubblicazione, data",
         "bias": "data della recensione, data di registrazione recensione, 2026-03-15, 20/05/2026",
+        "prejudice": "identificativo, link, indirizzo, numero, codice, stato della recensione, approvato, rifiutato, in attesa, nascosto, oscurato, recensore, autore, nome, titolo, nome del prodotto, titolo della recensione, acquisto verificato, completato"
+      },
+      "rating": {
+        "semantic": "Valutazione, voto, stelle",
+        "bias": "valutazione in stelle, numero di stelle, 4,5 su 5",
         "prejudice": "identificativo, link, indirizzo, numero, codice, stato della recensione, approvato, rifiutato, in attesa, nascosto, oscurato, recensore, autore, nome, titolo, nome del prodotto, titolo della recensione, acquisto verificato, completato"
       }
     },
@@ -13417,12 +13617,17 @@
       },
       "registration_date": {
         "semantic": "Datum, registratiedatum, ontvangstdatum",
-        "bias": "verzenddatum, afgiftedatum, {TYPE} registratiedatum, 2026-03-15, 20-05-2026, 15.03.26",
+        "bias": "aangemeld op, geregistreerd op, aangemaakt op, verzenddatum, afgiftedatum, {TYPE} registratiedatum, 2026-03-15, 20-05-2026, 15.03.26",
         "prejudice": "identificatie, link, track & trace-nummer, vrachtbrief, nummer, code, bezorgstatus, voortgang, productnaam, artikel, naam, titel, afzender, verzender, verkoper, adres, locatie, contact, telefoonnummer, mobiel, ontvanger, geadresseerde, koper, breedte, hoogte, lengte, diepte, gewicht, massa, vervoerder, koerier, verzendbedrijf, verzendkosten, tarief, verzendmethode, bezorgmethode, gecombineerde verzending, bundelverzending"
       },
       "shipping_date": {
         "semantic": "Verzenddatum, afgiftedatum, vertrekdatum",
         "bias": "afgiftedatum, verzenddatum, transittijd, 2026-03-16, 21-05-2026, Verzonden op",
+        "prejudice": "identificatie, link, track & trace-nummer, vrachtbrief, nummer, code, bezorgstatus, voortgang, productnaam, artikel, naam, titel, afzender, verzender, verkoper, adres, locatie, contact, telefoonnummer, mobiel, ontvanger, geadresseerde, koper, breedte, hoogte, lengte, diepte, gewicht, massa, vervoerder, koerier, verzendbedrijf, verzendkosten, tarief, verzendmethode, bezorgmethode, gecombineerde verzending, bundelverzending"
+      },
+      "delivered_at": {
+        "semantic": "Bezorgdatum, bezorgd op, aankomstdatum",
+        "bias": "afgeleverd op, ontvangen op",
         "prejudice": "identificatie, link, track & trace-nummer, vrachtbrief, nummer, code, bezorgstatus, voortgang, productnaam, artikel, naam, titel, afzender, verzender, verkoper, adres, locatie, contact, telefoonnummer, mobiel, ontvanger, geadresseerde, koper, breedte, hoogte, lengte, diepte, gewicht, massa, vervoerder, koerier, verzendbedrijf, verzendkosten, tarief, verzendmethode, bezorgmethode, gecombineerde verzending, bundelverzending"
       },
       "sender_name": {
@@ -13836,13 +14041,18 @@
       },
       "amount": {
         "semantic": "Totaalbedrag bestelling, bestelbedrag, betaalbedrag, totaal betaald, eindtotaal",
-        "bias": "15,00, € 29,99, 1.500,00",
+        "bias": "totaal, 15,00, € 29,99, 1.500,00",
         "prejudice": "identificatie, link, bestelnummer, track & trace-nummer, vrachtbrief, rijnummer, bestelstatus, bezorgstatus, status, besteldatum, betaaldatum, datum, bestelartikel, productnaam, artikelnaam, artikel, besteller, koper, naam, adres, contact, telefoonnummer, ontvanger, bank, rekening, overboeking, kaart, betaalmethode, betaaloptie, aantal, bestelaantal, stuks, verzendkosten, bezorgkosten, artikelbedrag, verkoopprijs, eenheidsprijs, verkoper, filiaal"
       },
       "shipping_fee": {
         "semantic": "Verzendkosten, bezorgkosten",
         "bias": "€ 4,95, 2,50, 0, Gratis",
         "prejudice": "identificatie, link, bestelnummer, track & trace-nummer, vrachtbrief, rijnummer, bestelstatus, bezorgstatus, status, besteldatum, betaaldatum, datum, bestelartikel, productnaam, artikelnaam, artikel, besteller, koper, naam, adres, contact, telefoonnummer, ontvanger, bank, rekening, overboeking, kaart, betaalmethode, betaaloptie, aantal, bestelaantal, stuks, totaalbedrag bestelling, bestelbedrag, betaalbedrag, artikelbedrag, verkoopprijs, verkoper, filiaal"
+      },
+      "discount": {
+        "semantic": "Korting, kortingsbedrag, kortingspercentage",
+        "bias": "10%, € 5,00, € 3,00, 15 procent",
+        "prejudice": "identificatie, link, adres, nummer, code, korting vast bedrag, procentuele korting, gratis verzending, type, categorie, status, voortgang, couponnaam, actienaam, startdatum, starttijd, uitgiftedatum, einddatum, vervaldatum, deadline, kortingscode, aantal, uitgegeven aantal, gebruikslimiet, max. gebruik, limiet per gebruiker, nieuwe klant, nieuwe aanmelding, eerste aankoop, eerste bestelling, min. bestelbedrag, betalingsvoorwaarde, max. bestelbedrag, max. kortingsbedrag, kortingslimiet, regiobeperkingen, niet leverbaar, telefoonnummer, contact, aanvraag, adres, locatie, plaats, registratiedatum, aanmaakdatum"
       }
     },
     "review": {
@@ -13872,9 +14082,14 @@
         "prejudice": "identificatie, link, adres, nummer, code, reviewstatus, goedgekeurd, afgewezen, in afwachting, verborgen, afgeschermd, titel, productnaam, reviewtitel, geverifieerde aankoop, voltooid, registratiedatum, schrijfdatum, datum"
       },
       "title": {
-        "semantic": "Titel, kledingnaam, productnaam, artikelnaam, reviewtitel",
+        "semantic": "Titel, reviewtitel, reviewtekst, beoordeling, opmerking",
         "bias": "reviewnaam, reviewtitel, Snelle levering, Geweldig product, Zeker een aanrader, Zou het zo weer kopen",
         "prejudice": "identificatie, link, adres, nummer, code, reviewstatus, goedgekeurd, afgewezen, in afwachting, verborgen, afgeschermd, beoordelaar, auteur, naam, geverifieerde aankoop, voltooid, registratiedatum, schrijfdatum, datum"
+      },
+      "goods": {
+        "semantic": "Productnaam, product, artikel, gekocht product",
+        "bias": "iPhone, 15, draadloos, toetsenbord, Nike, sneakers, jurk, gebreid, T-shirt, bestelnaam, besteltitel, naam hoofdartikel, artikelnaam en nog 2, Artikelen, Producten",
+        "prejudice": "identificatie, link, bestelnummer, track & trace-nummer, vrachtbrief, bestelstatus, bezorgstatus, status, besteldatum, betaaldatum, datum, besteller, koper, afzender, naam, adres, locatie, contact, telefoonnummer, mobiel, ontvanger, geadresseerde, bank, storting, rekening, overboeking, kaart, creditcard, betaalpas, datum van bestelling, stortingsdatum, betaalmethode, betaaloptie, betaalgateway, PG, betaalroute"
       },
       "completed": {
         "semantic": "Geverifieerde aankoop, voltooid",
@@ -13884,6 +14099,11 @@
       "registration_date": {
         "semantic": "Registratiedatum, schrijfdatum, plaatsingsdatum, datum",
         "bias": "reviewdatum, registratiedatum review, 2026-03-15, 20-05-2026",
+        "prejudice": "identificatie, link, adres, nummer, code, reviewstatus, goedgekeurd, afgewezen, in afwachting, verborgen, afgeschermd, beoordelaar, auteur, naam, titel, productnaam, reviewtitel, geverifieerde aankoop, voltooid"
+      },
+      "rating": {
+        "semantic": "Score, sterren, waardering",
+        "bias": "aantal sterren, sterrenscore, 4,5 van 5",
         "prejudice": "identificatie, link, adres, nummer, code, reviewstatus, goedgekeurd, afgewezen, in afwachting, verborgen, afgeschermd, beoordelaar, auteur, naam, titel, productnaam, reviewtitel, geverifieerde aankoop, voltooid"
       }
     },
@@ -14565,12 +14785,17 @@
       },
       "registration_date": {
         "semantic": "日期, 登记日期, 揽收日期",
-        "bias": "发货日期, 寄件日期, {TYPE}登记日期, 2026-03-15, 2026/05/20, 26.01.01",
+        "bias": "登记时间, 创建时间, 发货日期, 寄件日期, {TYPE}登记日期, 2026-03-15, 2026/05/20, 26.01.01",
         "prejudice": "标识符, 链接, 快递单号, 运单号, 编号, 代码, 物流状态, 进度, 商品名称, 物品, 名称, 标题, 寄件人, 发货方, 卖家, 地址, 位置, 联系方式, 电话号码, 手机号, 收件人, 签收人, 买家, 宽度, 广度, 高度, 长度, 深度, 重量, 质量, 快递公司, 承运商, 物流公司, 运费, 配送费, 费率, 配送方式, 发货方式, 合并发货, 合包发货"
       },
       "shipping_date": {
         "semantic": "发货日期, 寄件日期, 发车日期",
         "bias": "发货日期, 寄件日期, 运输时间, 2026-03-16, 2026/05/21, 发货时间",
+        "prejudice": "标识符, 链接, 快递单号, 运单号, 编号, 代码, 物流状态, 进度, 商品名称, 物品, 名称, 标题, 寄件人, 发货方, 卖家, 地址, 位置, 联系方式, 电话号码, 手机号, 收件人, 签收人, 买家, 宽度, 广度, 高度, 长度, 深度, 重量, 质量, 快递公司, 承运商, 物流公司, 运费, 配送费, 费率, 配送方式, 发货方式, 合并发货, 合包发货"
+      },
+      "delivered_at": {
+        "semantic": "签收日期, 送达日期, 到货日期",
+        "bias": "签收时间, 送达时间",
         "prejudice": "标识符, 链接, 快递单号, 运单号, 编号, 代码, 物流状态, 进度, 商品名称, 物品, 名称, 标题, 寄件人, 发货方, 卖家, 地址, 位置, 联系方式, 电话号码, 手机号, 收件人, 签收人, 买家, 宽度, 广度, 高度, 长度, 深度, 重量, 质量, 快递公司, 承运商, 物流公司, 运费, 配送费, 费率, 配送方式, 发货方式, 合并发货, 合包发货"
       },
       "sender_name": {
@@ -14984,13 +15209,18 @@
       },
       "amount": {
         "semantic": "订单总额, 订单金额, 实付金额, 付款总额, 总计",
-        "bias": "99.00, ¥199.90, 1,500.00",
+        "bias": "合计, 99.00, ¥199.90, 1,500.00",
         "prejudice": "标识符, 链接, 订单编号, 快递单号, 运单号, 行号, 订单状态, 物流状态, 状态, 下单日期, 付款日期, 日期, 订单商品, 商品名称, 宝贝名称, 物品, 下单人, 买家, 姓名, 地址, 联系方式, 电话号码, 收件人, 银行, 账户, 银行转账, 银行卡, 支付方式, 付款选项, 数量, 订购数量, 件数, 运费, 快递费, 商品金额, 销售价, 单价, 卖家, 加盟店"
       },
       "shipping_fee": {
         "semantic": "运费, 快递费, 配送费用",
         "bias": "¥8.00, 10.00, 0, 包邮",
         "prejudice": "标识符, 链接, 订单编号, 快递单号, 运单号, 行号, 订单状态, 物流状态, 状态, 下单日期, 付款日期, 日期, 订单商品, 商品名称, 宝贝名称, 物品, 下单人, 买家, 姓名, 地址, 联系方式, 电话号码, 收件人, 银行, 账户, 银行转账, 银行卡, 支付方式, 付款选项, 数量, 订购数量, 件数, 订单总额, 订单金额, 实付金额, 商品金额, 销售价, 卖家, 加盟店"
+      },
+      "discount": {
+        "semantic": "优惠额度, 抵扣金额, 折扣率",
+        "bias": "9折, 8.5折, ¥20.00, 立减30元, 15%",
+        "prejudice": "标识符, 链接, 网址, 编号, 代码, 满减券, 折扣券, 免邮券, 类型, 类别, 状态, 进度, 优惠券名称, 活动名称, 开始日期, 开始时间, 发放日期, 结束日期, 到期日期, 截止时间, 优惠码, 数量, 发放总量, 使用限制, 最大使用次数, 每人限领, 新客专享, 新注册用户, 首单优惠, 首次购买, 最低订单金额, 使用门槛, 最高订单金额, 最高抵扣金额, 优惠上限, 地区限制, 不配送地区, 电话号码, 联系方式, 咨询, 地址, 位置, 地点, 登记日期, 创建日期"
       }
     },
     "review": {
@@ -15020,9 +15250,14 @@
         "prejudice": "标识符, 链接, 网址, 编号, 代码, 评价状态, 已通过, 已拒绝, 待审核, 已隐藏, 已屏蔽, 标题, 商品名称, 评价标题, 已购买家, 已完成, 登记日期, 评价日期, 日期"
       },
       "title": {
-        "semantic": "标题, 服装名称, 商品名称, 宝贝名称, 评价内容摘要",
+        "semantic": "标题, 评价标题, 评价内容, 评价, 评论",
         "bias": "评价名称, 评价标题, 发货很快，顺丰给力, 宝贝质量很好, 强烈推荐，五星好评, 还会再回购的",
         "prejudice": "标识符, 链接, 网址, 编号, 代码, 评价状态, 已通过, 已拒绝, 待审核, 已隐藏, 已屏蔽, 评价人, 作者, 姓名, 已购买家, 已完成, 登记日期, 评价日期, 日期"
+      },
+      "goods": {
+        "semantic": "商品名称, 商品, 宝贝名称, 购买商品",
+        "bias": "华为Mate60, 小米14, 无线机械键盘, 李宁运动鞋, 连衣裙, 针织衫, T恤, 订单名称, 订单标题, 主商品名称, 商品名称等2件",
+        "prejudice": "标识符, 链接, 订单编号, 快递单号, 运单号, 订单状态, 物流状态, 状态, 下单日期, 付款日期, 日期, 下单人, 买家, 寄件人, 姓名, 地址, 位置, 联系方式, 电话号码, 手机号, 收件人, 签收人, 银行, 存款, 账户, 银行转账, 银行卡, 信用卡, 支付卡, 下单时间, 到账日期, 支付方式, 付款选项, 支付网关, 支付渠道, 支付路径"
       },
       "completed": {
         "semantic": "已购认证, 确认收货并评价",
@@ -15032,6 +15267,11 @@
       "registration_date": {
         "semantic": "登记日期, 评价时间, 日期",
         "bias": "评价日期, 评价发布日期, 2026-03-15, 2026/05/20",
+        "prejudice": "标识符, 链接, 网址, 编号, 代码, 评价状态, 已通过, 已拒绝, 待审核, 已隐藏, 已屏蔽, 评价人, 作者, 姓名, 标题, 商品名称, 评价标题, 已购买家, 已完成"
+      },
+      "rating": {
+        "semantic": "评分, 星级, 打分",
+        "bias": "星级评分, 星数, 满意度, 4.5分",
         "prejudice": "标识符, 链接, 网址, 编号, 代码, 评价状态, 已通过, 已拒绝, 待审核, 已隐藏, 已屏蔽, 评价人, 作者, 姓名, 标题, 商品名称, 评价标题, 已购买家, 已完成"
       }
     },

@@ -6,70 +6,98 @@ items:
 - id,link: RV8100
   status: Freigegeben
   title: Sorgfältig verpackt und insgesamt farblich wunderschön.
+  goods: Proteinriegel mit wenig Zucker
   name: Lukas Becker
+  rating: 5
   registration_date: '2026-05-17'
 - id,link: RV8117
   status: Ausstehend
   title: Besser als erwartet, wirklich robust.
+  goods: Parfümfreie Bodylotion
   name: Jonas Wagner
+  rating: 4
   registration_date: '2026-06-15'
 - id,link: RV8134
   status: Freigegeben
   title: Sorgfältig verpackt und insgesamt leicht.
+  goods: Silikon-Küchenhelfer-Set
   name: Felix Neumann
+  rating: 5
   registration_date: '2026-06-15'
 - id,link: RV8151
   status: Freigegeben
   title: Beim Versand beschädigt, sehr enttäuschend.
+  goods: Geröstete Naturreis-Chips
   name: Leon Schulz
+  rating: 2
   registration_date: '2026-06-13'
 - id,link: RV8168
   status: Freigegeben
   title: Besser als erwartet, wirklich sauber verarbeitet.
+  goods: Luftige Sandalen
   name: Felix Wagner
+  rating: 5
   registration_date: '2026-06-28'
 - id,link: RV8185
   status: Ausstehend
   title: Sorgfältig verpackt und insgesamt farblich wunderschön.
+  goods: Luftige Sandalen
   name: Leon Schulz
+  rating: 5
   registration_date: '2026-07-14'
 - id,link: RV8202
   status: Freigegeben
   title: Besser als erwartet, wirklich farblich wunderschön.
+  goods: Luftige Sandalen
   name: Jonas Schneider
+  rating: 5
   registration_date: '2026-07-14'
 - id,link: RV8219
   status: Freigegeben
   title: Zweiter Kauf und immer noch leicht.
+  goods: UV-Schutz-Sonnenschirm
   name: Clara Keller
+  rating: 5
   registration_date: '2026-07-16'
 - id,link: RV8236
   status: Freigegeben
   title: Besser als erwartet, wirklich robust.
+  goods: Holzbausteine
   name: Leon Keller
+  rating: 5
   registration_date: '2026-08-06'
 - id,link: RV8253
   status: Freigegeben
   title: Sorgfältig verpackt und insgesamt leicht.
+  goods: Parfümfreie Bodylotion
   name: Lukas Becker
+  rating: 5
   registration_date: '2026-08-29'
 - id,link: RV8270
   status: Freigegeben
   title: Zweiter Kauf und immer noch farblich wunderschön.
+  goods: Plüsch-Hausschuhe
   name: Lukas Wolf
+  rating: 5
   registration_date: '2026-09-13'
 - id,link: RV8287
   status: Freigegeben
   title: Zweiter Kauf und immer noch farblich wunderschön.
+  goods: Laptopständer
   name: Lukas Wolf
+  rating: 5
   registration_date: '2026-09-21'
 - id,link: RV8304
   status: Freigegeben
   title: Zweiter Kauf und immer noch leicht.
+  goods: Aufladbarer Handwärmer
   name: Felix Wagner
+  rating: 5
   registration_date: '2026-10-01'
 - id,link: RV8321
   status: Freigegeben
   title: Zweiter Kauf und immer noch leicht.
+  goods: Mineralische Sonnencreme
   name: Lukas Wolf
+  rating: 5
   registration_date: '2026-09-30'

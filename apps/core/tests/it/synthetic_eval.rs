@@ -488,6 +488,101 @@ fn run_plan() {
     logis_app::utils::device_utils::rocm_exit_now_if_used(0);
 }
 
+/// 🌟 [SYNTH EVAL / LABELS] 상세 화면의 라벨-필드 점수표(`scheduler::label_table`)만 뽑습니다. 임베딩 모델만 쓰므로 수백 장도 몇 분입니다.
+///
+/// 앞 단계가 맞혔다고 보고 이 단계만 재려고, 계획 줄에 적힌 `lang` 과 `truth_type` 을 언어와 유형으로 씁니다.
+#[test]
+#[ignore = "실모델: LOGIS_SYNTH_PLAN · LOGIS_SYNTH_OUT · LOGIS_APP_DIR"]
+fn label_tables() {
+    use logis_app::scheduler::label_table::label_table;
+    use logis_app::utils::ai_utils::{collect_id_link_candidates_from_url, collect_record_pairs, detect_field_format};
+    use logis_app::utils::parsing::{convert_to_clean_pug, get_detail_schema_fields, pre_clean_html, PugMode};
+
+    let (Ok(plan), Ok(out_path)) = (std::env::var("LOGIS_SYNTH_PLAN"), std::env::var("LOGIS_SYNTH_OUT")) else {
+        println!("LOGIS_SYNTH_PLAN · LOGIS_SYNTH_OUT 이 없어 건너뜁니다.");
+        return;
+    };
+    let plan = std::fs::read_to_string(plan).expect("계획 파일");
+    let mut out = std::fs::File::create(out_path).expect("결과 파일");
+    logis_app::init_headless();
+    let sink: Sink = Arc::new(EvalSink { stop_on: None, cancel: Arc::new(AtomicBool::new(false)) });
+    tokio::runtime::Runtime::new().expect("tokio 런타임").block_on(async {
+        let model = LogisModel::new(sink, None).await.expect("모델");
+        model.ensure_embedding().await.expect("임베딩 모델");
+        for entry in plan.lines().map(|l| serde_json::from_str::<Value>(l).expect("계획 줄")) {
+            let (url, lang, kind) = (str_of(&entry, "url").to_string(), str_of(&entry, "lang"), str_of(&entry, "truth_type"));
+            let html = std::fs::read_to_string(str_of(&entry, "path")).expect("계획의 html 파일");
+            let body = logis_app::utils::main_content::without_frame(&pre_clean_html(&html));
+            let pug = convert_to_clean_pug(&body, PugMode::DetailMode, Some(&url));
+            let lines: Vec<&str> = pug.lines().collect();
+            let fields = get_detail_schema_fields(kind, &url, lang);
+            let own_id = collect_id_link_candidates_from_url(&url).into_iter().find(|c| !c.is_host_part).map(|c| c.token);
+            let table = label_table(&model, &collect_record_pairs(&lines), &lines, &fields, lang, kind, own_id.as_deref()).await;
+            let formats: Vec<String> = table.fields.iter().map(|f| format!("{:?}", detect_field_format(f))).collect();
+            let mut row = serde_json::to_value(&table).expect("점수표");
+            row["id"] = entry["id"].clone();
+            row["assigned"] = json!(table.assign().iter().map(|a| a.map(|a| a.0)).collect::<Vec<_>>());
+            row["formats"] = json!(formats);
+            // 다른 언어의 낱말로 견주면 어떤가: `LOGIS_SYNTH_LANGS=en,ko,…`
+            for other in std::env::var("LOGIS_SYNTH_LANGS").unwrap_or_default().split(',').filter(|l| !l.is_empty()) {
+                let table = label_table(&model, &collect_record_pairs(&lines), &lines, &fields, other, kind, own_id.as_deref()).await;
+                row["own_by"][other] = json!({"fields": table.fields, "own": table.own, "against": table.against});
+            }
+            writeln!(out, "{}", row).expect("결과 쓰기");
+        }
+    });
+    println!("@@EVAL LABEL TABLES {} pages", plan.lines().count());
+    logis_app::utils::device_utils::rocm_exit_now_if_used(0);
+}
+
+/// 화면의 라벨이 여섯 유형 가운데 어느 유형의 필드로 가장 잘 설명되는가. 유형마다 점수표를 하나씩 씁니다.
+///
+/// ```text
+/// LOGIS_APP_DIR=<평가 폴더> LOGIS_SYNTH_PLAN=<pages.jsonl> LOGIS_SYNTH_OUT=<tables.jsonl> \
+/// cargo test -p logis-app --test it --no-default-features --features rocm -- synthetic_eval::type_tables --ignored --nocapture --test-threads 1
+/// ```
+#[test]
+#[ignore = "실모델: LOGIS_SYNTH_PLAN · LOGIS_SYNTH_OUT · LOGIS_APP_DIR"]
+fn type_tables() {
+    use logis_app::scheduler::label_table::label_table;
+    use logis_app::utils::ai_utils::collect_record_pairs;
+    use logis_app::utils::parsing::{convert_to_clean_pug, get_detail_schema_fields, get_list_schema_fields, pre_clean_html, PugMode};
+
+    let (Ok(plan), Ok(out_path)) = (std::env::var("LOGIS_SYNTH_PLAN"), std::env::var("LOGIS_SYNTH_OUT")) else {
+        println!("LOGIS_SYNTH_PLAN · LOGIS_SYNTH_OUT 이 없어 건너뜁니다.");
+        return;
+    };
+    let plan = std::fs::read_to_string(plan).expect("계획 파일");
+    let mut out = std::fs::File::create(out_path).expect("결과 파일");
+    logis_app::init_headless();
+    let sink: Sink = Arc::new(EvalSink { stop_on: None, cancel: Arc::new(AtomicBool::new(false)) });
+    tokio::runtime::Runtime::new().expect("tokio 런타임").block_on(async {
+        let model = LogisModel::new(sink, None).await.expect("모델");
+        model.ensure_embedding().await.expect("임베딩 모델");
+        for entry in plan.lines().map(|l| serde_json::from_str::<Value>(l).expect("계획 줄")) {
+            let (url, lang) = (str_of(&entry, "url").to_string(), str_of(&entry, "lang"));
+            let html = std::fs::read_to_string(str_of(&entry, "path")).expect("계획의 html 파일");
+            let body = logis_app::utils::main_content::without_frame(&pre_clean_html(&html));
+            let pug = convert_to_clean_pug(&body, PugMode::DetailMode, Some(&url));
+            let lines: Vec<&str> = pug.lines().collect();
+            let pairs = collect_record_pairs(&lines);
+            let mut row = json!({"id": entry["id"], "types": {}});
+            for kind in ["order", "goods", "tracking", "review", "coupon", "event"] {
+                let mut fields = get_list_schema_fields(kind, &url, lang);
+                let listed: Vec<String> = fields.iter().map(|f| f.0.clone()).collect();
+                fields.extend(get_detail_schema_fields(kind, &url, lang).into_iter().filter(|f| !listed.contains(&f.0)));
+                let table = label_table(&model, &pairs, &lines, &fields, lang, kind, None).await;
+                row["labels"] = json!(table.labels);
+                row["in_grid"] = json!(table.in_grid);
+                row["types"][kind] = json!({"fields": table.fields, "own": table.own, "against": table.against, "allowed": table.allowed, "assigned": table.assign().iter().map(|a| a.map(|a| (a.0, a.1))).collect::<Vec<_>>()});
+            }
+            writeln!(out, "{}", row).expect("결과 쓰기");
+        }
+    });
+    println!("@@EVAL TYPE TABLES {} pages", plan.lines().count());
+    logis_app::utils::device_utils::rocm_exit_now_if_used(0);
+}
+
 /// 🌟 [SYNTH EVAL / VISION] 언어 모델 없이 SigLIP2 판정 단계만 잽니다.
 ///
 /// PNG 폴더의 페이지마다 서식 판정 → 히트맵 → 아레나 → 크롭 계획까지 `extract_from_image` 와 같은 순서로 돌리고

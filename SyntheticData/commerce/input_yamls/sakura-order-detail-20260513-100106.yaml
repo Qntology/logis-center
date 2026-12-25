@@ -18,6 +18,7 @@ fields:
   amount: 17400
   shipping_fee: 0
   payment_method: 電子マネー
+  discount: 0
   sender_phone: 090-6341-9466
   sender_address: 〒460-0008 愛知県名古屋市中区中央7-22-12
   recipient_phone: 090-6341-9466

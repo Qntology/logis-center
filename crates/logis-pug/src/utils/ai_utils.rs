@@ -2520,6 +2520,51 @@ fn trade_title_cjk_spans(token: &str) -> Vec<(usize, String, Vec<String>, bool)>
     out
 }
 
+/// 활용한 같은 낱말인가: `konosamentem` 과 `konosament`, `bills` 와 `bill`, `polizze` 와 `polizza`. 짧은 낱말은 복수의 한 글자만 다를 수 있습니다
+fn same_word_inflected(said: &str, title: &str) -> bool {
+    let (q, t) = (said.chars().count(), title.chars().count());
+    let common = said.chars().zip(title.chars()).take_while(|(a, b)| a == b).count();
+    if t <= 4 {
+        return common == t && q <= t + usize::from(t == 4);
+    }
+    common >= 4 && common + 2 >= t && q <= t + 3
+}
+
+/// 가게의 낱말 사전에 있는 말들. 독일어 "Bestellung" 과 체코어 "objednávka" 는 발주서이면서 가게의 주문이라, 그 말만으로는 서식을 부른 것이 아닙니다
+fn shop_words() -> std::collections::HashSet<String> {
+    let mut words = std::collections::HashSet::new();
+    let kinds = ["order", "goods", "tracking", "review", "coupon", "event"];
+    for (lang, dict) in logis_bias::bias_schema::BIAS_DICT.as_object().into_iter().flatten() {
+        for kind in kinds {
+            words.insert(lower_alnum(&logis_bias::bias_schema::get_localized_page_type(kind, lang)));
+            for field in dict.get(kind).and_then(|fields| fields.as_object()).into_iter().flat_map(|fields| fields.values()) {
+                let said = field.get("semantic").and_then(|words| words.as_str()).unwrap_or("");
+                words.extend(said.split(|c: char| c.is_whitespace() || matches!(c, ',' | '،' | '、' | '(' | ')' | '/')).map(lower_alnum).filter(|word| word.chars().count() >= 5));
+            }
+        }
+    }
+    words
+}
+
+/// 서식 이름을 문장 안에서 활용한 꼴로 불렀는가. 낱말 수가 같고 낱말마다 같은 말이어야 합니다. 한 낱말짜리 이름은 여덟 글자부터,
+/// 가게의 낱말이 아닌 것만 봅니다
+fn trade_title_inflected(words: &[String]) -> Option<Vec<String>> {
+    static TITLES: std::sync::OnceLock<Vec<(Vec<String>, String)>> = std::sync::OnceLock::new();
+    let titles = TITLES.get_or_init(|| {
+        let shop = shop_words();
+        all_trade_doc_titles()
+            .into_iter()
+            .filter(|(_, title)| !title.chars().any(trade_title_cjk_char))
+            .map(|(code, title)| (title.split_whitespace().map(lower_alnum).filter(|word| !word.is_empty()).collect::<Vec<_>>(), code))
+            .filter(|(words, _)| words.len() > 1 || words.first().is_some_and(|word| word.chars().count() >= 8 && !shop.iter().any(|known| same_word_inflected(word, known) || same_word_inflected(known, word))))
+            .collect()
+    });
+    let said: Vec<String> = words.iter().map(|word| lower_alnum(word)).collect();
+    let mut codes: Vec<String> = titles.iter().filter(|(title, _)| title.len() == said.len() && said.iter().zip(title).all(|(q, t)| same_word_inflected(q, t))).map(|(_, code)| code.clone()).collect();
+    codes.dedup();
+    (!codes.is_empty()).then_some(codes)
+}
+
 pub fn trade_doc_mentions_exact(query: &str) -> Vec<TradeDocMention> {
     let cores = trade_query_cores(query);
     let n = cores.len();
@@ -2551,23 +2596,19 @@ pub fn trade_doc_mentions_exact(query: &str) -> Vec<TradeDocMention> {
             s += 1;
             continue;
         }
-        let mut found: Option<(usize, Vec<String>)> = None;
-        for w in (1..=max_w).rev() {
-            if s + w > n || !(s..s + w).all(|k| content[k] && !taken[k]) {
-                continue;
-            }
+        let open = |w: usize| s + w <= n && (s..s + w).all(|k| content[k] && !taken[k]);
+        let exact = (1..=max_w).rev().filter(|&w| open(w)).find_map(|w| {
             let joined: String = cores[s..s + w].iter().map(|c| lower_alnum(c)).collect();
-            if let Some(codes) = trade_title_exact(&joined) {
-                found = Some((w, codes));
-                break;
-            }
-        }
+            trade_title_exact(&joined).map(|codes| (w, codes, false))
+        });
+        // 활용한 꼴은 부분 일치처럼 다룹니다. 이름만으로는 정하지 않고 뜻도 서식 쪽이어야 합니다
+        let found = exact.or_else(|| (1..=max_w).rev().filter(|&w| open(w)).find_map(|w| trade_title_inflected(&cores[s..s + w]).map(|codes| (w, codes, true))));
         match found {
-            Some((w, codes)) => {
+            Some((w, codes, partial)) => {
                 for k in s..s + w {
                     taken[k] = true;
                 }
-                out.push(TradeDocMention { text: cores[s..s + w].join(" "), codes, by_title: true, partial: false, at: (s, 0) });
+                out.push(TradeDocMention { text: cores[s..s + w].join(" "), codes, by_title: true, partial, at: (s, 0) });
                 s += w;
             }
             None => s += 1,
@@ -2695,6 +2736,7 @@ pub fn trade_group_title_phrases(group: &str) -> Vec<String> {
 //    유한한 점수에서는 결과 · 진단 · allow_tie 호출 순서까지 비트 단위로 같습니다 (무작위 행렬 20만 개 차등 시험).
 //    NaN · ±inf 칸은 PD 가 후보와 평균에서 뺍니다. 예전 코드는 NaN 이 정렬 비교자로 들어가 Rust 1.81+ 정렬이 패닉했습니다
 //    (NaN 이 섞인 무작위 행렬의 약 2 %, release 는 panic = "abort" 라 앱이 끝남).
+pub use premium_discount_sds::place::{open_rivals, place_by_scores, place_scores};
 pub use premium_discount_sds::matrix::{
     exclusive_assign_adaptive as exclusive_assign_by_score_adaptive,
     line_tie_shape, AssignDiag, TieKind,
@@ -3013,8 +3055,8 @@ pub fn enum_status_keys(page_type: &str) -> Vec<&'static str> {
         "tracking" => vec!["draft", "progress", "return", "complete"],
         "goods" => vec!["draft", "show", "hide", "progress", "stop", "cancel", "refund", "return", "exchange", "expire", "complete"],
         "order" => vec!["draft", "progress", "stop", "cancel", "refund", "return", "exchange", "expire", "complete"],
-        "coupon" | "event" => vec!["show", "progress", "hide", "stop", "cancel", "expire", "complete"],
-        "review" => vec!["progress", "stop", "cancel", "refund", "return", "exchange", "expire", "complete"],
+        "coupon" | "event" => vec!["draft", "show", "progress", "hide", "stop", "cancel", "expire", "complete"], // draft: 시작 전인 "예정"
+        "review" => vec!["draft", "show", "hide", "progress", "stop", "cancel", "refund", "return", "exchange", "expire", "complete"], // 승인 대기, 노출, 숨김
         _ => vec!["show", "progress", "remove", "hide", "stop", "cancel", "refund", "return", "exchange", "expire", "complete"],
     }
 }
@@ -3132,6 +3174,10 @@ fn status_exact_hits(raw: &str, page_type: &str, with_phrases: bool) -> Vec<&'st
 }
 
 pub fn status_exact_key(raw: &str, page_type: &str) -> Option<String> {
+    // 사람이 고른 낱말이 한 상태만 가리키면 그것이 답입니다. 상태를 설명하는 구까지 섞으면 "Active" 는 판매중이면서 진행중이라 아무것도 아니게 됩니다
+    if let Some(key) = status_curated_key(raw, page_type) {
+        return Some(key);
+    }
     let hits = status_exact_hits(raw, page_type, true);
     if hits.len() == 1 {
         Some(hits[0].to_string())
@@ -3292,6 +3338,8 @@ pub fn detect_field_format(field_name: &str) -> FieldFormat {
             || k.contains("condition") || k.contains("currency") || k == "bank" || k == "card"
             || k.contains("incoterm") || k.contains("_term") || k.contains("transport_mode")
             || k == "unit" || k == "package_unit" || k == "type_size"
+            // 별점은 글자로 그려지기도 해(★★★★☆) 수의 생김새를 요구하면 읽을 수 없습니다. 값은 `value_fit` 이 봅니다
+            || k == "rating"
     }) {
         return FieldFormat::Enum;
     }
@@ -4705,9 +4753,22 @@ pub fn exact_period_tail_closed(words: &[String], p: &ExactPeriod) -> bool {
     true
 }
 
+/// 날짜에 붙은 시각(13:52 · 04:18:07 · 10:28 PM · 오전 9:05)을 뗀 글. 시각이 없으면 그대로입니다.
+fn without_clock(s: &str) -> String {
+    let is_clock = |word: &str| {
+        let parts: Vec<&str> = word.trim_end_matches(|c: char| c.is_alphabetic() || c == ',').split(':').collect();
+        (2..=3).contains(&parts.len()) && parts.iter().all(|p| (1..=2).contains(&p.len()) && p.bytes().all(|b| b.is_ascii_digit()))
+    };
+    if !s.split_whitespace().any(is_clock) {
+        return s.to_string();
+    }
+    let of_clock = |word: &str| matches!(word.to_lowercase().trim_matches('.'), "am" | "pm" | "a.m" | "p.m" | "uhr" | "h" | "오전" | "오후" | "午前" | "午後" | "上午" | "下午");
+    s.split_whitespace().filter(|w| !is_clock(w) && !of_clock(w)).collect::<Vec<_>>().join(" ")
+}
+
 pub fn has_date_shape(s: &str) -> bool {
     if has_date_literal(s) { return true; }
-    let norm = normalize_digits_ascii(s);
+    let norm = without_clock(&normalize_digits_ascii(s));
     if has_date_literal(&norm) { return true; }
     let mut segs: Vec<String> = Vec::new();
     for tok in norm.split(|c: char| !c.is_alphanumeric()).filter(|t| !t.is_empty()) {
@@ -6278,6 +6339,44 @@ pub fn is_grouped_digit_literal(value: &str) -> bool {
             .all(|g| !g.is_empty() && g.chars().all(|c| c.is_ascii_digit()))
 }
 
+/// 빈칸으로 끊은 천 단위를 잇습니다: `1 260 Kč` → `1260 Kč`. 세 자리씩일 때만 잇습니다.
+fn join_thousands(s: &str) -> String {
+    let c: Vec<char> = s.chars().collect();
+    let digits_from = |i: usize| c[i..].iter().take_while(|x| x.is_ascii_digit()).count();
+    let is_gap = |i: usize| matches!(c[i], ' ' | '\u{a0}' | '\u{202f}') && i > 0 && c[i - 1].is_ascii_digit() && i + 1 < c.len() && digits_from(i + 1) == 3;
+    // 앞의 묶음은 한 자리에서 세 자리입니다. 전화번호나 날짜의 토막과 섞지 않습니다
+    let lead = |i: usize| (1..=3).contains(&c[..i].iter().rev().take_while(|x| x.is_ascii_digit()).count());
+    (0..c.len()).filter(|&i| !(is_gap(i) && lead(i))).map(|i| c[i]).collect()
+}
+
+/// 수 하나에 짧은 단위가 붙은 값: `4 days` · `9cm` · `0 Kč` · `3 giorni` · `SAR 35.00`.
+/// 글자 바로 뒤에 붙은 숫자(`CZ10074` · `A4`)는 코드이지 수가 아닙니다.
+pub fn is_quantity(value: &str) -> bool {
+    let v = join_thousands(&normalize_digits_ascii(value));
+    let words: Vec<&str> = v.split(|c: char| !c.is_alphabetic()).filter(|w| !w.is_empty()).collect();
+    let numbers = v.split(|c: char| !(c.is_ascii_digit() || c == '.' || c == ',')).filter(|n| n.bytes().any(|b| b.is_ascii_digit())).count();
+    let glued = v.char_indices().any(|(i, c)| c.is_ascii_digit() && v[..i].chars().next_back().map_or(false, char::is_alphabetic));
+    numbers == 1 && !glued && words.len() <= 2 && words.iter().all(|w| w.chars().count() <= 12)
+}
+
+/// 줄표로 나눠 적은 코드(`DE-COL-104`)를 이어서 센 길이. 숫자가 없는 낱말은 세지 않고, 쉼표는 천 단위 표시라 잇지 않습니다.
+fn joined_code_len(value: &str) -> usize {
+    let words = value.split(|c: char| !(c.is_alphanumeric() || "-_/".contains(c))).filter(|w| w.chars().any(|c| c.is_ascii_digit()));
+    words.map(|w| w.chars().filter(|c| c.is_alphanumeric()).count()).max().unwrap_or(0)
+}
+
+/// 숫자 없이 대문자로만 지은 코드 한 낱말: 쿠폰 코드 `CLWELCOME`. 이름표가 코드라고 말할 때만 코드로 봅니다
+pub fn is_capital_word(value: &str) -> bool {
+    let v = value.trim();
+    v.len() >= 4 && v.bytes().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'-' || b == b'_') && v.bytes().any(|b| b.is_ascii_uppercase())
+}
+
+/// 한자로 적은 주소에는 빈칸이 없습니다: `上海市徐汇区云杉路88号6楼`
+fn is_unspaced_address(value: &str) -> bool {
+    let han = value.chars().filter(|&c| ('\u{3400}'..='\u{9fff}').contains(&c)).count();
+    han >= 6 && value.chars().any(|c| c.is_numeric())
+}
+
 pub fn value_matches_format(fmt: FieldFormat, value: &str) -> bool {
     let v = value.trim();
     if v.is_empty() { return false; }
@@ -6304,7 +6403,7 @@ pub fn value_matches_format(fmt: FieldFormat, value: &str) -> bool {
                 .filter(|c| c.is_ascii_digit() || *c == '.' || *c == '-' || *c == '+')
                 .collect();
             let symbols = core.chars().count().saturating_sub(stripped.chars().count());
-            if symbols * 2 > core.chars().count() {
+            if symbols * 2 > core.chars().count() && !is_quantity(v) {
                 return false;
             }
             stripped.chars().any(|c| c.is_ascii_digit())
@@ -6317,14 +6416,14 @@ pub fn value_matches_format(fmt: FieldFormat, value: &str) -> bool {
             v.contains('/') || lower.starts_with("http") || lower.starts_with("www.")
         },
         FieldFormat::TrackingCode => !has_date_shape(v) && longest_code_token_len(v) >= 8,
-        FieldFormat::Identifier => !has_date_shape(v) && longest_code_token_len(v) >= 4,
+        FieldFormat::Identifier => !has_date_shape(v) && joined_code_len(v) >= 4,
         FieldFormat::Phone => {
             let digits = v.chars().filter(|c| c.is_ascii_digit()).count();
             if digits < 7 { return false; }
             v.chars().all(|c| c.is_ascii_digit() || c.is_whitespace() || "+-().,".contains(c))
         },
         FieldFormat::Address => {
-            if v.split_whitespace().count() < 2 { return false; }
+            if v.split_whitespace().count() < 2 && !is_unspaced_address(v) { return false; }
             if v.chars().count() < 6 { return false; }
             let lower = v.to_lowercase();
             if lower.starts_with("http") { return false; }
@@ -6759,6 +6858,10 @@ pub fn url_typed_self_token(page_url: &str, page_type: &str) -> Option<(String, 
         })
         .filter(|(_, _, ev)| *ev >= 1)
         .collect();
+    if typed.is_empty() {
+        // 번호 앞의 이름이 아니라 주소의 마디가 유형을 말하는 가게도 많습니다: `/admin/event/view?id=ev303`
+        return super::link_kind::own_number(page_url, page_type).map(|tok| (tok, page_type.to_string(), 1));
+    }
     typed.sort_by(|a, b| b.2.cmp(&a.2));
     match typed.first() {
         Some((tok, role, ev)) if !typed.iter().skip(1).any(|(t2, _, e2)| e2 == ev && !same_id_token(t2, tok)) => {
@@ -6872,6 +6975,13 @@ pub fn collect_typed_relay_refs(
 /// 한 행에 주문 · 상품 · 운송장 · 쿠폰 링크가 함께 있으면 레거시 해석기가 운송장(invoice) 링크를 주문의 자기 식별자로 잡았고,
 /// 그 주문을 주문번호로 가리키는 배송 행의 연결이 한 건도 성립하지 않았습니다 (v2 관계형 합성 데이터: 배송 → 주문 0/22).
 /// URL 매개변수 이름만 보므로 화면 언어와 무관합니다.
+/// 번호의 칸에 적힌 번호를 가진 후보만 남깁니다. 한 줄에 다른 기록으로 가는 링크(쿠폰 줄의 이벤트)가 함께 있어도 제 번호를 고르게 합니다.
+/// 칸의 글과 맞는 후보가 없으면 모두 그대로 둡니다.
+pub fn candidates_of_id_cell(cands: Vec<IdLinkCandidate>, id_cell: &str) -> Vec<IdLinkCandidate> {
+    let named = |c: &IdLinkCandidate| !c.is_host_part && (same_id_token(&c.token, id_cell) || id_cell.split_whitespace().any(|word| same_id_token(&c.token, word)));
+    if cands.iter().any(named) { cands.into_iter().filter(named).collect() } else { cands }
+}
+
 pub fn self_alias_id_link(cands: &[IdLinkCandidate], page_type: &str) -> Option<(String, String)> {
     let aliases = crate::logic::relay_type_aliases(page_type);
     if aliases.is_empty() {
@@ -7358,6 +7468,8 @@ pub struct DetailPair {
     pub label_line: usize,
     pub cell_start: usize,
     pub cell_end: usize,
+    /// 라벨이 값 옆이 아니라 표의 머리글 줄에 있습니다. 같은 라벨 아래 여러 건이 놓일 수 있는 자리입니다
+    pub under_header: bool,
 }
 
 fn detail_block_end(lines: &[&str], parts: &[(usize, String, String, String)], start: usize) -> usize {
@@ -7718,12 +7830,12 @@ pub fn collect_detail_label_value_pairs(lines: &[&str]) -> Vec<DetailPair> {
             }
 
             let (rep, all_v, prim) = detail_cell_value_text(lines, &parts, *line_idx, *cell_end);
-            let (label, label_line) = if let Some((l, li)) = pending_label.clone() {
-                (l, li)
+            let (label, label_line, under_header) = if let Some((l, li)) = pending_label.clone() {
+                (l, li, false)
             } else if let Some(m) = table_headers.get(&table_id) {
-                match m.get(col) { Some(h) => (h.clone(), *line_idx), None => (String::new(), *line_idx) }
+                match m.get(col) { Some(h) => (h.clone(), *line_idx, true), None => (String::new(), *line_idx, false) }
             } else {
-                (String::new(), *line_idx)
+                (String::new(), *line_idx, false)
             };
             pending_label = None;
 
@@ -7737,6 +7849,7 @@ pub fn collect_detail_label_value_pairs(lines: &[&str]) -> Vec<DetailPair> {
                 label_line,
                 cell_start: *line_idx,
                 cell_end: *cell_end,
+                under_header,
             });
         }
     }
@@ -7761,10 +7874,141 @@ pub fn collect_detail_label_value_pairs(lines: &[&str]) -> Vec<DetailPair> {
             label_line: i,
             cell_start: i,
             cell_end: i,
+            under_header: false,
         });
     }
 
     pairs
+}
+
+/// 라벨이라고 볼 글의 최대 길이 (글자 수)
+const LABEL_MAX_CHARS: usize = 40;
+/// 두 칸 행이 이만큼은 되풀이되어야 라벨-값 묶음으로 봅니다
+const BARE_ROWS_MIN: usize = 3;
+
+type PugParts = (usize, String, String, String);
+
+/// 머리글(th) 없이 쓴 기록의 (라벨 줄, 값 덩어리의 첫 줄, 끝 줄).
+///
+/// `<tr><td/><td/></tr>`, `<dl><dt/><dd/></dl>`, `<li><span/><span/></li>`, `<div><div/><div/></div>`, `<p><b>라벨:</b> 값</p>` 은
+/// 모두 '같은 부모 아래 두 칸짜리 행이 되풀이되는' 한 가지 모양입니다. class 나 낱말은 보지 않습니다. 첫 칸이 대부분 짧고, 서로 다르고,
+/// 숫자 · 링크 · 입력칸이 없을 때만 라벨입니다. 목록 판정(`list_census`)은 이런 행을 이미 라벨-값 쌍으로 셉니다.
+fn bare_label_rows(lines: &[&str], parts: &[PugParts]) -> Vec<(usize, usize, usize)> {
+    let blank = |j: usize| lines[j].trim().is_empty();
+    let blocks = |first: usize, end: usize| cell_blocks(lines, parts, first, end);
+    let is_label = |&(start, end): &(usize, usize)| reads_like_a_label(lines, parts, start, end);
+    let mut out = Vec::new();
+    let mut parents = vec![(0usize, lines.len().saturating_sub(1), String::new())];
+    parents.extend((0..lines.len()).filter(|&j| !blank(j)).map(|j| (j + 1, detail_block_end(lines, parts, j), parts[j].1.clone())));
+    for (first, end, tag) in parents {
+        if first > end || matches!(tag.as_str(), "tr" | "select") {
+            continue;
+        }
+        let members = blocks(first, end);
+        if tag == "dl" {
+            let mut label = None;
+            for &(start, close) in &members {
+                match parts[start].1.as_str() {
+                    "dt" => label = Some(start),
+                    "dd" => out.extend(label.take().map(|l| (l, start, close))),
+                    _ => {}
+                }
+            }
+            continue;
+        }
+        let mut kinds: Vec<&str> = members.iter().map(|&(start, _)| parts[start].1.as_str()).collect();
+        kinds.sort_unstable();
+        kinds.dedup();
+        for kind in kinds.into_iter().filter(|k| !k.is_empty() && !matches!(*k, "table" | "thead" | "tbody" | "tfoot" | "ul" | "ol" | "dl" | "select" | "a" | "button")) {
+            let rows: Vec<Vec<(usize, usize)>> = members.iter().filter(|&&(start, _)| parts[start].1 == kind).map(|&(start, close)| blocks(start + 1, close)).collect();
+            if rows.iter().flatten().any(|&(start, _)| parts[start].1 == "th") {
+                continue;
+            }
+            // 한 행이 두 칸(라벨, 값)이거나, 표에서는 네 칸(라벨, 값, 라벨, 값)
+            let whole = rows.iter().filter(|cells| cells.len() == 2 || kind == "tr" && cells.len() == 4).count();
+            if whole < BARE_ROWS_MIN || whole * 5 < rows.len() * 4 {
+                continue;
+            }
+            let pairs: Vec<((usize, usize), (usize, usize))> =
+                rows.iter().filter(|cells| cells.len() == 2 || kind == "tr" && cells.len() == 4).flat_map(|cells| cells.chunks(2).map(|c| (c[0], c[1])).collect::<Vec<_>>()).collect();
+            let labels = pairs.iter().filter(|(label, _)| is_label(label)).count();
+            let distinct: std::collections::HashSet<String> = pairs.iter().map(|((start, close), _)| detail_cell_label_text(lines, parts, *start, *close)).collect();
+            if labels * 5 < pairs.len() * 4 || distinct.len() * 10 < pairs.len() * 9 {
+                continue;
+            }
+            out.extend(pairs.into_iter().filter(|(label, _)| is_label(label)).map(|(label, value)| (label.0, value.0, value.1)));
+        }
+    }
+    out
+}
+
+/// `first..=end` 안에서 같은 깊이로 나란한 덩어리들의 (첫 줄, 끝 줄)
+fn cell_blocks(lines: &[&str], parts: &[PugParts], first: usize, end: usize) -> Vec<(usize, usize)> {
+    let mut out: Vec<(usize, usize)> = Vec::new();
+    let mut j = first;
+    while j <= end && j < lines.len() {
+        if lines[j].trim().is_empty() {
+            j += 1;
+            continue;
+        }
+        let close = detail_block_end(lines, parts, j).min(end);
+        out.push((j, close));
+        j = close + 1;
+    }
+    out
+}
+
+/// 짧고 숫자가 없는 맨글인가. 링크, 단추, 입력칸, 제목은 라벨이 아닙니다
+fn reads_like_a_label(lines: &[&str], parts: &[PugParts], start: usize, end: usize) -> bool {
+    let text = detail_cell_label_text(lines, parts, start, end);
+    let plain = (start..=end).all(|j| lines[j].trim().is_empty() || !matches!(parts[j].1.as_str(), "a" | "button" | "input" | "select" | "textarea" | "img" | "table" | "ul" | "ol"));
+    !text.is_empty() && plain && !is_heading_tag(&parts[start].1) && text.chars().count() <= LABEL_MAX_CHARS && !text.chars().any(|c| c.is_numeric())
+}
+
+/// 같은 부모 아래 칸이 둘뿐이고 첫 칸이 라벨처럼 생긴 곳 모두. 되풀이는 보지 않습니다: 라벨인지는 여러 건을 견주는 쪽이 정합니다.
+pub fn two_cell_pairs(lines: &[&str]) -> Vec<DetailPair> {
+    let parts: Vec<PugParts> = lines.iter().map(|l| pug_line_parts(l)).collect();
+    let mut out = Vec::new();
+    for j in (0..lines.len()).filter(|&j| !lines[j].trim().is_empty()) {
+        let cells = cell_blocks(lines, &parts, j + 1, detail_block_end(lines, &parts, j));
+        let [(label_line, label_end), (start, end)] = cells[..] else { continue };
+        // 두 칸이 저마다 라벨과 값이면 한 쌍이 아니라 나란한 두 쌍입니다: 카드 아래의 "평점 ★★★★" 와 "작성일 …"
+        let two_cells = |first: usize, last: usize| cell_blocks(lines, &parts, first + 1, last).len() == 2;
+        if two_cells(label_line, label_end) && two_cells(start, end) || !reads_like_a_label(lines, &parts, label_line, label_end) {
+            continue;
+        }
+        let label = detail_cell_label_text(lines, &parts, label_line, label_end).trim_end_matches([':', '：']).trim().to_string();
+        let (value, value_all, primary_line) = detail_cell_value_text(lines, &parts, start, end);
+        if !label.is_empty() && !value.trim().is_empty() {
+            out.push(DetailPair { label, section: String::new(), value, value_all, primary_line, label_line, cell_start: start, cell_end: end, under_header: false });
+        }
+    }
+    out
+}
+
+/// 상세 화면의 라벨-값 쌍: 머리글(th)이 있는 표에 더해, 머리글 없이 쓴 기록도 찾습니다 ([`bare_label_rows`]).
+pub fn collect_record_pairs(lines: &[&str]) -> Vec<DetailPair> {
+    let mut pairs = collect_detail_label_value_pairs(lines);
+    let parts: Vec<PugParts> = lines.iter().map(|l| pug_line_parts(l)).collect();
+    let known: std::collections::HashSet<usize> = pairs.iter().map(|p| p.primary_line).collect();
+    let mut found: Vec<DetailPair> = Vec::new();
+    for (label_line, start, end) in bare_label_rows(lines, &parts) {
+        let label = detail_cell_label_text(lines, &parts, label_line, detail_block_end(lines, &parts, label_line)).trim_end_matches([':', '：']).trim().to_string();
+        let (value, value_all, primary_line) = detail_cell_value_text(lines, &parts, start, end);
+        if label.is_empty() || value.trim().is_empty() || known.contains(&primary_line) {
+            continue;
+        }
+        let section = (0..label_line).rev().find(|&j| !lines[j].trim().is_empty() && is_heading_tag(&parts[j].1) && !parts[j].3.trim().is_empty()).map_or(String::new(), |j| parts[j].3.trim().to_string());
+        found.push(DetailPair { label, section, value, value_all, primary_line, label_line, cell_start: start, cell_end: end, under_header: false });
+    }
+    pairs.extend(found);
+    pairs.sort_by_key(|p| p.primary_line);
+    pairs
+}
+
+/// 쌍의 라벨만 적힌 줄. 라벨은 값이 될 수 없습니다.
+pub fn pair_label_lines(pairs: &[DetailPair]) -> std::collections::HashSet<usize> {
+    pairs.iter().map(|p| p.label_line).filter(|line| !pairs.iter().any(|p| (p.cell_start..=p.cell_end).contains(line))).collect()
 }
 
 pub fn extract_pug_context(lines: &[&str], target_idx: usize) -> String {
@@ -8523,5 +8767,138 @@ mod label_surface_tests {
         );
         let stem = prefix_match_filter_stem("analytic_event_filters", "클릭한게");
         assert_eq!(stem.as_ref().map(|(k, _)| k.as_str()), Some("click"), "stem={stem:?}");
+    }
+}
+
+#[cfg(test)]
+mod value_format_tests {
+    use super::{has_date_shape, value_matches_format, FieldFormat::*};
+
+    #[test]
+    fn values_of_many_countries_fit_their_format() {
+        for date in ["03.10.2026 12:25", "21. 9. 2026 13:52", "04/08/2026 19:13", "Jul 11, 2026 10:28 PM", "2026年6月7日 午後 3:05", "02-05-2026 04:50:07"] {
+            assert!(has_date_shape(date), "{date}");
+            assert!(!value_matches_format(Enum, date) && !value_matches_format(Numeric, date), "{date}");
+        }
+        for (format, value) in [(Numeric, "4 days"), (Numeric, "3 dny"), (Numeric, "1 día"), (Numeric, "9cm"), (Numeric, "0 Kč"), (Numeric, "SAR 35.00"), (Numeric, "€ 12,60"), (Numeric, "1,293,900원"),
+                                (Identifier, "DE-COL-104"), (Identifier, "AR-HOT-104"), (Address, "上海市徐汇区云杉路88号6楼"), (Address, "Via dei Mille 15, 40121 Bologna")] {
+            assert!(value_matches_format(format, value), "{format:?} {value}");
+        }
+    }
+
+    #[test]
+    fn other_values_still_do_not_fit() {
+        for (format, value) in [(Numeric, "Pack of 3 blue mugs"), (Numeric, "010-1234-5678"), (Identifier, "1,200"), (Identifier, "12.50"), (Identifier, "Steel kettle"),
+                                (Identifier, "03.10.2026 12:25"), (Address, "上海市徐汇区"), (Address, "Seoul"), (Date, "12:25"), (Date, "4 days")] {
+            assert!(!value_matches_format(format, value), "{format:?} {value}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod record_pair_tests {
+    use super::*;
+    use crate::utils::parsing::{convert_to_clean_pug, pre_clean_html, PugMode};
+
+    const RECORD: [(&str, &str); 5] = [("Order #", "20260617-300284"), ("Customer", "Riley Mercer"), ("Payment", "Card"), ("Total:", "$18.50"), ("Coupon", "<a href=\"/c/1\">Summer getaway</a>")];
+
+    fn pairs(body: &str) -> Vec<(String, String)> {
+        let html = pre_clean_html(&format!("<html><body><main><h2>Order details</h2>{body}</main></body></html>"));
+        let pug = convert_to_clean_pug(&html, PugMode::DetailMode, Some("https://shop.test/admin/order/view?id=1"));
+        let lines: Vec<&str> = pug.lines().collect();
+        let found = collect_record_pairs(&lines);
+        assert!(pair_label_lines(&found).iter().all(|&l| found.iter().all(|p| p.primary_line != l)));
+        found.into_iter().map(|p| (p.label, p.value)).collect()
+    }
+
+    fn rows(row: impl Fn(&str, &str) -> String) -> String {
+        RECORD.iter().map(|(label, value)| row(label, value)).collect()
+    }
+
+    /// 기록을 쓰는 방법은 여럿이지만 모두 '라벨 + 값' 두 칸 행의 되풀이입니다.
+    #[test]
+    fn records_without_header_cells_give_their_pairs() {
+        for body in [
+            format!("<table>{}</table>", rows(|l, v| format!("<tr><td class=\"k\">{l}</td><td>{v}</td></tr>"))),
+            format!("<table>{}</table>", rows(|l, v| format!("<tr><th>{l}</th><td>{v}</td></tr>"))),
+            format!("<dl>{}</dl>", rows(|l, v| format!("<dt>{l}</dt><dd>{v}</dd>"))),
+            format!("<ul>{}</ul>", rows(|l, v| format!("<li><span>{l}</span><span>{v}</span></li>"))),
+            format!("<section>{}</section>", rows(|l, v| format!("<div class=\"css-1\"><div>{l}</div><div>{v}</div></div>"))),
+            format!("<section>{}</section>", rows(|l, v| format!("<p><strong>{l}</strong> {v}</p>"))),
+        ] {
+            let found = pairs(&body);
+            for (label, value) in [("Customer", "Riley Mercer"), ("Payment", "Card"), ("Coupon", "Summer getaway")] {
+                assert!(found.iter().any(|(l, v)| l == label && v == value), "{label} missing in {found:?}\n{body}");
+            }
+            assert!(found.iter().any(|(l, v)| l.trim_end_matches(':') == "Total" && v == "$18.50"), "{found:?}");
+        }
+    }
+
+    /// 카드 아래의 항목이 둘뿐이면 첫 항목이 라벨, 둘째 항목이 값처럼 보입니다. 저마다 라벨과 값을 가졌으면 두 쌍입니다.
+    #[test]
+    fn two_pairs_side_by_side_are_not_one() {
+        let of = |card: &str| two_cell_pairs(&card.lines().collect::<Vec<_>>()).into_iter().map(|p| (p.label, p.value_all)).collect::<Vec<_>>();
+        let own = |found: &[(&str, &str)]| found.iter().map(|(l, v)| (l.to_string(), v.to_string())).collect::<Vec<_>>();
+        assert_eq!(of("li\n  ul\n    li\n      | Rating\n      | ★★★★\n    li\n      | Posted\n      | 2026-06-01\n  button | View"), own(&[("Rating", "★★★★"), ("Posted", "2026-06-01")]));
+        assert_eq!(of("div\n  span | Total\n  span\n    b | $18.50\n    i | paid"), own(&[("Total", "$18.50 paid")]), "값만 둘로 나뉜 것은 그대로 한 쌍이다");
+    }
+
+    #[test]
+    fn a_state_word_means_what_its_list_says_for_this_kind_of_record() {
+        for (word, kind, key) in [("Active", "goods", "show"), ("En vente", "goods", "show"), ("Rascunho", "goods", "draft"), ("Devolvido", "order", "return"), ("Expédiée", "tracking", "progress"),
+                                  ("Scheduled", "event", "draft"), ("Agendado", "event", "draft"), ("Pending", "review", "draft"), ("Hidden", "review", "hide"), ("Approved", "review", "complete"), ("Beendet", "coupon", "expire")] {
+            assert_eq!(status_exact_key(word, kind).as_deref(), Some(key), "{word} ({kind})");
+        }
+        assert_eq!(status_exact_key("Autumn sale", "goods"), None);
+    }
+
+    #[test]
+    fn the_number_in_the_id_cell_is_the_number_of_the_row() {
+        let row = ["td", "  a[href=\"/admin/coupon/view?cp_id=cp5052\"] | CP5052", "td", "  a[href=\"/admin/event/view?ev_id=ev727\"] | Autumn thank-you sale"];
+        let all = collect_id_link_candidates(&row);
+        let tokens = |cands: &[IdLinkCandidate]| cands.iter().map(|c| c.token.to_lowercase()).collect::<std::collections::BTreeSet<_>>().into_iter().collect::<Vec<_>>();
+        assert!(tokens(&all).contains(&"ev727".to_string()), "{:?}", tokens(&all));
+        assert_eq!(tokens(&candidates_of_id_cell(all.clone(), "CP5052")), ["cp5052"]);
+        assert_eq!(tokens(&candidates_of_id_cell(all.clone(), "No. CP-5052")), ["cp5052"]);
+        assert_eq!(candidates_of_id_cell(all.clone(), "Autumn").len(), all.len(), "맞는 번호가 없으면 그대로 둔다");
+    }
+
+    /// 서식의 이름은 문장 안에서 활용한 꼴로도 나옵니다. 가게의 주문이기도 한 말은 그것만으로 서식이 아닙니다
+    #[test]
+    fn an_inflected_name_is_still_the_document() {
+        for question in ["konosamenty zásilek z Prahy", "polizze di carico di marzo", "Konnossemente vom Mai", "bills of lading from May"] {
+            let named = trade_doc_mentions_exact(question);
+            assert!(named.iter().any(|m| m.partial && m.codes.iter().any(|code| code == "BL")), "{question}");
+        }
+        for question in ["Bestellungen von Riley Mercer", "objednávky z května", "orders from Riley", "recensioni di marzo"] {
+            assert!(trade_doc_mentions_exact(question).is_empty(), "{question}");
+        }
+    }
+
+    #[test]
+    fn a_cell_under_a_header_says_so() {
+        let body = "<table><tr><th>Customer</th><td>Riley</td></tr><tr><th>Total</th><td>$9.60</td></tr></table><h3>Items</h3><table><tr><th>Item</th><th>Qty</th></tr><tr><td>Mug</td><td>2</td></tr></table>";
+        let pug = convert_to_clean_pug(&pre_clean_html(&format!("<html><body><main>{body}</main></body></html>")), PugMode::DetailMode, None);
+        let found = collect_record_pairs(&pug.lines().collect::<Vec<_>>());
+        assert_eq!(found.iter().map(|p| (p.label.as_str(), p.under_header)).collect::<Vec<_>>(), [("Customer", false), ("Total", false), ("Item", true), ("Qty", true)]);
+    }
+
+    #[test]
+    fn two_records_side_by_side_in_a_row_are_two_pairs() {
+        let body = "<table><tr><td>Customer</td><td>Riley</td><td>Payment</td><td>Card</td></tr><tr><td>Carrier</td><td>DHL</td><td>Status</td><td>Shipped</td></tr><tr><td>Memo</td><td>Leave at door</td><td>Total</td><td>$9.60</td></tr></table>";
+        assert!(pairs(body).contains(&("Status".into(), "Shipped".into())));
+    }
+
+    /// 메뉴, 상품 줄, 번호가 앞에 오는 표는 라벨이 아닙니다.
+    #[test]
+    fn other_repetitions_are_no_pairs() {
+        for body in [
+            "<ul><li><a href=\"/1\">Orders</a><ul><li>New</li></ul></li><li><a href=\"/2\">Goods</a><ul><li>Add</li></ul></li><li><a href=\"/3\">Users</a><ul><li>All</li></ul></li></ul>",
+            "<table><tr><td>CL20451</td><td>Toddler set</td></tr><tr><td>CL20082</td><td>Neck band</td></tr><tr><td>CL20533</td><td>Rice crisps</td></tr></table>",
+            "<table><tr><td>Yes</td><td>1</td></tr><tr><td>Yes</td><td>2</td></tr><tr><td>Yes</td><td>3</td></tr></table>",
+            "<div><p>Riley</p><p>Mercer</p></div>",
+        ] {
+            assert_eq!(pairs(body), Vec::<(String, String)>::new(), "{body}");
+        }
     }
 }

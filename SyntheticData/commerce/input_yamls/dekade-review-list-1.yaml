@@ -11,61 +11,85 @@ items:
 - id,link: RV7011
   status: Goedgekeurd
   title: Goed verpakt en over het geheel licht.
+  goods: Staafmixer
   name: Sanne Jansen
+  rating: 4
   registration_date: '2026-05-20'
 - id,link: RV7022
   status: In afwachting
   title: Goed verpakt en over het geheel mooi van kleur.
+  goods: Set siliconen keukengerei
   name: Jesse Smit
+  rating: 4
   registration_date: '2026-07-30'
 - id,link: RV7033
   status: Verborgen
   title: Goed verpakt en over het geheel licht.
+  goods: Ergonomische verticale muis
   name: Lotte de Boer
+  rating: 3
   registration_date: '2026-05-05'
 - id,link: RV7044
   status: Verborgen
   title: Goed verpakt en over het geheel mooi van kleur.
+  goods: Zonneparaplu met UV-bescherming
   name: Sanne van Dijk
+  rating: 4
   registration_date: '2026-09-09'
 - id,link: RV7055
   status: Verborgen
   title: Beter dan verwacht, echt licht.
+  goods: Bouwpakket programmeerrobot
   name: Lotte Jansen
+  rating: 5
   registration_date: '2026-07-17'
 - id,link: RV7066
   status: In afwachting
   title: Voor de tweede keer besteld en nog steeds stevig.
+  goods: Minerale zonnebrandcrème
   name: Lotte Mulder
+  rating: 5
   registration_date: '2026-09-10'
 - id,link: RV7077
   status: Goedgekeurd
   title: Voor de tweede keer besteld en nog steeds stevig.
+  goods: Powerbank met grote capaciteit
   name: Lotte de Groot
+  rating: 5
   registration_date: '2026-09-07'
 - id,link: RV7088
   status: Goedgekeurd
   title: Voor de tweede keer besteld en nog steeds mooi van kleur.
+  goods: Opvouwbare wandelstokken
   name: Thijs Smit
+  rating: 4
   registration_date: '2026-08-25'
 - id,link: RV7099
   status: Verborgen
   title: Beter dan verwacht, echt stevig.
+  goods: Powerbank met grote capaciteit
   name: Iris de Boer
+  rating: 4
   registration_date: '2026-09-10'
 - id,link: RV7110
   status: Goedgekeurd
   title: Goed verpakt en over het geheel licht.
+  goods: Draagbare kookset
   name: Jesse van Dijk
+  rating: 5
   registration_date: '2026-08-01'
 - id,link: RV7121
   status: Goedgekeurd
   title: Voor de tweede keer besteld en nog steeds stevig.
+  goods: Snellader van 65 W
   name: Thijs de Boer
+  rating: 3
   registration_date: '2026-07-21'
 - id,link: RV7132
   status: In afwachting
   title: Goed verpakt en over het geheel mooi van kleur.
+  goods: Slimme activiteitentracker
   name: Noor Bakker
+  rating: 4
   registration_date: '2026-09-10'
 title: Productbeoordelingen

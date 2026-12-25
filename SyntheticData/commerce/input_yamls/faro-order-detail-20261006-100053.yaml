@@ -18,6 +18,7 @@ fields:
   amount: 74.75
   shipping_fee: 0.0
   payment_method: Carta di credito
+  discount: 0.0
   sender_phone: +39 328 357 7615
   sender_address: Via Roma 95, 50123 Firenze
   recipient_phone: +39 328 357 7615

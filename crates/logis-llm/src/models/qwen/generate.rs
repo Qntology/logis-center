@@ -1356,12 +1356,17 @@ impl QwenVLGenerateModel {
         // [CRITICAL FIX] CPU 모드일 경우 데이터 타입을 설정 파일 무시하고 F32로 완전히 통일
         let effective_dtype = if t_dev.is_cpu() { DType::F32 } else { parsed_dtype };
 
-        let gguf_f = find_type_files(path, "gguf")?; let mmproj_p = gguf_f.iter().find(|f| f.contains("mmproj")).cloned();
+        // 원본 폴더면 만든 GGUF 를 쓴다. 이것이 없으면 아래가 원본 전체를 그대로 올려 메모리를 몇 배 쓴다.
+        let mut gguf_f = find_type_files(path, "gguf")?;
+        if gguf_f.is_empty() && crate::base_gguf::converts(std::path::Path::new(path)) {
+            gguf_f.push(crate::base_gguf::text_gguf(std::path::Path::new(path), &|_, _| {})?.to_string_lossy().into_owned());
+        }
+        let mmproj_p = gguf_f.iter().find(|f| f.contains("mmproj")).cloned();
         let mut m_p = gguf_f.iter().find(|f| f.contains("Qwen3-0.6B-Q8_0.gguf")).cloned();
         if m_p.is_none() { m_p = gguf_f.iter().find(|f| f.contains("Qwen3-0.6B-Q4_K_M.gguf")).cloned(); }
         if m_p.is_none() { m_p = gguf_f.iter().find(|f| !f.contains("mmproj")).cloned(); }
         let recipe = if !gguf_f.is_empty() {
-            if m_p.as_deref().is_some_and(|p| p.contains("Q8_0")) {
+            if m_p.as_deref().is_some_and(|p| p.to_ascii_uppercase().contains("Q8_0")) {
                 "Q8_0".to_string()
             } else if m_p.as_deref().is_some_and(|p| p.contains("Q4_K")) {
                 "Q4_K_M".to_string()

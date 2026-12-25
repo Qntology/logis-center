@@ -18,6 +18,7 @@ fields:
   amount: 89.85
   shipping_fee: 0.0
   payment_method: Kreditkarte
+  discount: 0.0
   sender_phone: +49 136 06940390
   sender_address: Schillerstraße 9, 04109 Leipzig
   recipient_phone: +49 136 06940390

@@ -18,6 +18,7 @@ fields:
   amount: 16.43
   shipping_fee: 2.3
   payment_method: Credit card
+  discount: 1.57
   sender_phone: +1-385-555-0133
   sender_address: 6622 Birch Ave, Boise, ID 83702
   recipient_phone: +1-385-555-0133

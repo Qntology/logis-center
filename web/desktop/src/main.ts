@@ -6594,8 +6594,8 @@ document.getElementById("btn-download-all-models")?.addEventListener("click", as
 
 document.getElementById("btn-delete-all-models")?.addEventListener("click", async () => {
     if (await ask("Are you sure you want to delete all models? You will need to download them again for offline capabilities.", { title: "Warning", kind: "warning" })) {
-        await invoke("delete_all_models");
-        alert("All models deleted.");
+        const shared = await invoke("delete_all_models");
+        alert(`Models kept by this app were deleted.\n\nModels shared with premium-discount and louis-vision were kept. Delete them here if no app needs them:\n${shared}`);
         updateModelStatusUI();
     }
 });

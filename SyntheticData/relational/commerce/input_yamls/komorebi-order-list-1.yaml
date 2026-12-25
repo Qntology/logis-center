@@ -13,6 +13,7 @@ items:
   quantity: 3
   amount: 5970
   payment_method: 銀行振込
+  discount: 0
 - id,link: 20260922-301207
   registration_date: '2026-09-22'
   status: 配達完了
@@ -23,6 +24,7 @@ items:
   quantity: 1
   amount: 4350
   payment_method: クレジットカード
+  discount: 0
 - id,link: 20260921-300426
   registration_date: '2026-09-21'
   status: 配達完了
@@ -33,6 +35,7 @@ items:
   quantity: 2
   amount: 7120
   payment_method: クレジットカード
+  discount: 330
 - id,link: 20260921-301988
   registration_date: '2026-09-21'
   status: 配達完了
@@ -43,6 +46,7 @@ items:
   quantity: 1
   amount: 3360
   payment_method: 銀行振込
+  discount: 0
 - id,link: 20260920-300497
   registration_date: '2026-09-20'
   status: キャンセル
@@ -52,6 +56,7 @@ items:
   quantity: 3
   amount: 5430
   payment_method: 銀行振込
+  discount: 540
 - id,link: 20260920-300355
   registration_date: '2026-09-20'
   status: 返品
@@ -62,6 +67,7 @@ items:
   quantity: 2
   amount: 7280
   payment_method: 銀行振込
+  discount: 540
 - id,link: 20260920-300284
   registration_date: '2026-09-20'
   status: 配達完了
@@ -72,6 +78,7 @@ items:
   quantity: 2
   amount: 11700
   payment_method: 電子マネー
+  discount: 540
 - id,link: 20260917-301278
   registration_date: '2026-09-17'
   status: 配達完了
@@ -82,6 +89,7 @@ items:
   quantity: 2
   amount: 5100
   payment_method: 銀行振込
+  discount: 540
 - id,link: 20260911-300213
   registration_date: '2026-09-11'
   status: 配達完了
@@ -92,6 +100,7 @@ items:
   quantity: 3
   amount: 15840
   payment_method: 銀行振込
+  discount: 540
 - id,link: 20260812-301633
   registration_date: '2026-08-12'
   status: 配達完了
@@ -102,6 +111,7 @@ items:
   quantity: 6
   amount: 19630
   payment_method: 銀行振込
+  discount: 0
 - id,link: 20260812-301562
   registration_date: '2026-08-12'
   status: 発送済み
@@ -112,6 +122,7 @@ items:
   quantity: 3
   amount: 11570
   payment_method: クレジットカード
+  discount: 0
 - id,link: 20260809-302130
   registration_date: '2026-08-09'
   status: キャンセル
@@ -121,6 +132,7 @@ items:
   quantity: 2
   amount: 3750
   payment_method: クレジットカード
+  discount: 0
 - id,link: 20260804-302059
   registration_date: '2026-08-04'
   status: 配達完了
@@ -131,6 +143,7 @@ items:
   quantity: 3
   amount: 7520
   payment_method: 銀行振込
+  discount: 0
 - id,link: 20260725-301846
   registration_date: '2026-07-25'
   status: キャンセル
@@ -140,6 +153,7 @@ items:
   quantity: 2
   amount: 5790
   payment_method: クレジットカード
+  discount: 0
 - id,link: 20260724-302272
   registration_date: '2026-07-24'
   status: 配達完了
@@ -150,6 +164,7 @@ items:
   quantity: 3
   amount: 10730
   payment_method: 電子マネー
+  discount: 1190
 - id,link: 20260722-301136
   registration_date: '2026-07-22'
   status: キャンセル
@@ -159,3 +174,4 @@ items:
   quantity: 4
   amount: 7960
   payment_method: クレジットカード
+  discount: 0

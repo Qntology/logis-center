@@ -19,6 +19,7 @@ items:
   amount: 6156
   shipping_fee: 0
   payment_method: クレジットカード
+  discount: 684
 - id,link: 20260822-100742
   registration_date: '2026-08-22'
   status: 処理中
@@ -29,6 +30,7 @@ items:
   amount: 11349
   shipping_fee: 0
   payment_method: 電子マネー
+  discount: 1261
 - id,link: 20260616-100795
   registration_date: '2026-06-16'
   status: 配達完了
@@ -40,6 +42,7 @@ items:
   amount: 25250
   shipping_fee: 0
   payment_method: 電子マネー
+  discount: 0
 - id,link: 20260529-100848
   registration_date: '2026-05-29'
   status: 配達完了
@@ -51,6 +54,7 @@ items:
   amount: 26350
   shipping_fee: 0
   payment_method: クレジットカード
+  discount: 0
 - id,link: 20261002-100901
   registration_date: '2026-10-02'
   status: 処理中
@@ -61,6 +65,7 @@ items:
   amount: 5136
   shipping_fee: 330
   payment_method: クレジットカード
+  discount: 534
 - id,link: 20260901-100954
   registration_date: '2026-09-01'
   status: 入金待ち
@@ -71,6 +76,7 @@ items:
   amount: 25686
   shipping_fee: 0
   payment_method: 電子マネー
+  discount: 2854
 - id,link: 20260629-101007
   registration_date: '2026-06-29'
   status: 入金待ち
@@ -81,6 +87,7 @@ items:
   amount: 6300
   shipping_fee: 0
   payment_method: クレジットカード
+  discount: 700
 - id,link: 20260408-101060
   registration_date: '2026-04-08'
   status: 配達完了
@@ -92,6 +99,7 @@ items:
   amount: 4524
   shipping_fee: 330
   payment_method: クレジットカード
+  discount: 466
 - id,link: 20260616-101113
   registration_date: '2026-06-16'
   status: 入金待ち
@@ -102,6 +110,7 @@ items:
   amount: 4260
   shipping_fee: 330
   payment_method: クレジットカード
+  discount: 0
 - id,link: 20260730-101166
   registration_date: '2026-07-30'
   status: 発送済み
@@ -113,6 +122,7 @@ items:
   amount: 5380
   shipping_fee: 330
   payment_method: クレジットカード
+  discount: 0
 - id,link: 20260527-101219
   registration_date: '2026-05-27'
   status: 発送済み
@@ -124,6 +134,7 @@ items:
   amount: 9630
   shipping_fee: 0
   payment_method: クレジットカード
+  discount: 0
 - id,link: 20260713-101272
   registration_date: '2026-07-13'
   status: 発送済み
@@ -135,4 +146,5 @@ items:
   amount: 16690
   shipping_fee: 0
   payment_method: 銀行振込
+  discount: 0
 title: 注文一覧

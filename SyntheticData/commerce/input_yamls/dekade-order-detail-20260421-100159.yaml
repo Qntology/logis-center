@@ -19,6 +19,7 @@ fields:
   amount: 21.58
   shipping_fee: 2.05
   payment_method: Creditcard
+  discount: 2.17
   sender_phone: +31 6 7122 5288
   sender_address: Stationsweg 14, 9711 LV Groningen
   recipient_phone: +31 6 7155 9365

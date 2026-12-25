@@ -11,61 +11,85 @@ items:
 - id,link: RV7011
   status: 승인
   title: 포장이 꼼꼼했고 튼튼해서 괜찮습니다.
+  goods: 서류 정리함
   name: 오주원
+  rating: 4
   registration_date: '2026-06-01'
 - id,link: RV7022
   status: 대기중
   title: 두 번째 구매인데 역시 마감이 좋아서 좋네요.
+  goods: 서류 정리함
   name: 김현우
+  rating: 5
   registration_date: '2026-05-26'
 - id,link: RV7033
   status: 대기중
   title: 두 번째 구매인데 역시 색이 예뻐서 좋네요.
+  goods: 세라믹 식칼
   name: 김수아
+  rating: 3
   registration_date: '2026-09-07'
 - id,link: RV7044
   status: 승인
   title: 두 번째 구매인데 역시 가벼워서 좋네요.
+  goods: 극세사 담요
   name: 윤수아
+  rating: 4
   registration_date: '2026-06-24'
 - id,link: RV7055
   status: 숨김
   title: 두 번째 구매인데 역시 마감이 좋아서 좋네요.
+  goods: 저알러지 사료
   name: 장건우
+  rating: 3
   registration_date: '2026-09-20'
 - id,link: RV7066
   status: 숨김
   title: 두 번째 구매인데 역시 가벼워서 좋네요.
+  goods: USB-C 멀티 허브
   name: 박시우
+  rating: 4
   registration_date: '2026-09-02'
 - id,link: RV7077
   status: 숨김
   title: 두 번째 구매인데 역시 색이 예뻐서 좋네요.
+  goods: 강아지 하네스
   name: 오유진
+  rating: 3
   registration_date: '2026-05-12'
 - id,link: RV7088
   status: 승인
   title: 두 번째 구매인데 역시 가벼워서 좋네요.
+  goods: 코딩 로봇 키트
   name: 신건우
+  rating: 4
   registration_date: '2026-05-09'
 - id,link: RV7099
   status: 숨김
   title: 포장이 꼼꼼했고 튼튼해서 괜찮습니다.
+  goods: 펫 빗 브러시
   name: 오하은
+  rating: 5
   registration_date: '2026-05-10'
 - id,link: RV7110
   status: 승인
   title: 포장이 꼼꼼했고 가벼워서 괜찮습니다.
+  goods: 무기자차 선크림
   name: 한시우
+  rating: 5
   registration_date: '2026-06-28'
 - id,link: RV7121
   status: 승인
   title: 생각보다 색이 예뻐서 만족합니다.
+  goods: 무향 바디 로션
   name: 김도윤
+  rating: 3
   registration_date: '2026-05-11'
 - id,link: RV7132
   status: 대기중
   title: 두 번째 구매인데 역시 가벼워서 좋네요.
+  goods: 휴대용 코펠 세트
   name: 서수아
+  rating: 4
   registration_date: '2026-09-16'
 title: 상품후기 관리

@@ -13,6 +13,7 @@ fields:
   quantity: 3
   amount: 70.8
   payment_method: Kreditkarte
+  discount: 0.0
   sender_phone: +49 163 21484804
   recipient_address: Rosenstraße 66, 10115 Berlin
   recipient_phone: +49 163 21484804

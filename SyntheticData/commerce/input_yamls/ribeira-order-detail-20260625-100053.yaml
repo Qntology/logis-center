@@ -18,6 +18,7 @@ fields:
   amount: 210.05
   shipping_fee: 0.0
   payment_method: Carteira digital
+  discount: 0.0
   sender_phone: +351 974 010 019
   sender_address: Rua do Comércio, 13, 8000-138 Faro
   recipient_phone: +351 974 010 019

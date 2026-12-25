@@ -6,7 +6,7 @@
 //! 규약은 stanza-onnx-export 의 `verify_onnx.py` RefRuntime 과 같고, 같은 기준 JSON 으로 대조합니다(`real_models_match_pytorch_reference`).
 //!
 //! 이 앱에 남은 것:
-//! - 모델 폴더: `LOGIS_STANZA_DIR` 이 있으면 그 아래 `<lang>/`, 없으면 앱 폴더 `models/stanza/<lang>/` (평가 폴더 `LOGIS_APP_DIR` 포함).
+//! - 모델 폴더: `LOGIS_STANZA_DIR` 이 있으면 그 아래 `<lang>/`, 없으면 세 앱이 함께 쓰는 모델 폴더의 `stanza/<lang>/` (평가 폴더 `LOGIS_APP_DIR` 포함).
 //!   premium-discount-nlp 의 기본 규칙(다른 앱 폴더부터 찾음) 대신 이 규칙을 `set_dir_resolver` 로 겁니다.
 //! - 질의 언어 판정: logis-bias 의 `query_lang` (bias 사전의 라틴 언어 구역으로 투표 — premium-discount-nlp 판에는 없음).
 //! - 내려받기 목록 (`remote_manifest` · `manifest_files`, 키 순서는 `json_order`).
@@ -40,7 +40,7 @@ pub use logis_bias::query_lang::{lang_code, LATIN_LANGS, LATIN_DETECTOR, LATIN_V
 pub fn models_root() -> PathBuf {
     match std::env::var("LOGIS_STANZA_DIR") {
         Ok(d) if !d.trim().is_empty() => PathBuf::from(d),
-        _ => crate::utils::get_app_dir().join("models").join("stanza"),
+        _ => crate::utils::paths::model_dir(&["stanza"], |dir| dir.is_dir()),
     }
 }
 

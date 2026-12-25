@@ -20,6 +20,21 @@ pub fn synthetic_trading_root() -> PathBuf {
 /// 1. `LOGIS_MODELS_DIR` 가 있으면 그 경로 (목업 모델 · CI 캐시 등. tests/fixtures/granite_mock 참고)
 /// 2. 없으면 앱과 같은 OS 별 데이터 경로(`utils::get_app_dir` 와 같은 `dirs::data_local_dir()`):
 ///    Windows `%LOCALAPPDATA%` · macOS `~/Library/Application Support` · Linux `$XDG_DATA_HOME` 또는 `~/.local/share`
+/// 기본 언어 모델의 폴더: 원본, 또는 예전 판이 받은 GGUF. GGUF 는 `logis_llm::base_gguf::text_gguf` 로 얻습니다.
+pub fn qwen3_dir() -> PathBuf {
+    base_dir(&logis_app::utils::paths::QWEN3_DIRS)
+}
+
+pub fn qwen35_dir() -> PathBuf {
+    base_dir(&logis_app::utils::paths::QWEN35_DIRS)
+}
+
+fn base_dir(names: &[&str]) -> PathBuf {
+    use logis_app::utils::paths::{has_weights, model_dir};
+    let chosen = names.iter().map(|name| models_dir().join(name)).find(|dir| has_weights(dir));
+    chosen.unwrap_or_else(|| model_dir(names, has_weights))
+}
+
 pub fn models_dir() -> PathBuf {
     if let Some(p) = std::env::var_os("LOGIS_MODELS_DIR").filter(|v| !v.is_empty()) {
         return PathBuf::from(p);

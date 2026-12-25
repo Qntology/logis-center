@@ -19,6 +19,7 @@ fields:
   amount: 52.38
   shipping_fee: 0.0
   payment_method: Tarjeta de crédito
+  discount: 5.82
   sender_phone: +34 687 652 837
   sender_address: Avenida de la Paz 138, 50001 Zaragoza
   recipient_phone: +34 610 033 439

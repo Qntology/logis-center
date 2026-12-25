@@ -18,6 +18,7 @@ fields:
   amount: 20.25
   shipping_fee: 2.05
   payment_method: Carte bancaire
+  discount: 0.0
   sender_phone: +33 6 41 60 11 27
   sender_address: 137 rue de la Paix, 13001 Marseille
   recipient_phone: +33 6 20 38 36 90

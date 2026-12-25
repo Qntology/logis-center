@@ -19,6 +19,7 @@ fields:
   amount: 122.0
   shipping_fee: 0.0
   payment_method: Cartão de crédito
+  discount: 0.0
   sender_phone: +351 926 445 648
   sender_address: Rua das Oliveiras, 61, 4700-321 Braga
   recipient_phone: +351 926 445 648

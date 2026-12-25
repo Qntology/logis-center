@@ -192,7 +192,8 @@ impl LogisModel {
             }
             if meta.is_dir() {
                 if let Ok(rd) = std::fs::read_dir(p) {
-                    for e in rd.flatten() { walk(&e.path(), acc, depth + 1); }
+                    // 원본 곁의 양자화 캐시(`.pd-cache`)는 원본 대신 올라가는 것이라 더하지 않습니다.
+                    for e in rd.flatten().filter(|e| !e.file_name().to_string_lossy().starts_with('.')) { walk(&e.path(), acc, depth + 1); }
                 }
             }
         }
@@ -214,7 +215,8 @@ impl LogisModel {
             ModelSize::Qwen3 => &self.qwen3_model_path,
             ModelSize::Qwen3_5 => &self.qwen3_5_model_path,
         };
-        let disk = Self::path_footprint_mb(std::path::Path::new(dir));
+        // 폴더에는 원본과 거기서 만든 GGUF 가 함께 있으므로, 올라가는 GGUF 만 셉니다.
+        let disk = logis_llm::base_gguf::text_bytes(std::path::Path::new(dir)) / (1024 * 1024);
         self.costs().generation_budget_mb(Self::gen_kind(size), disk)
     }
 

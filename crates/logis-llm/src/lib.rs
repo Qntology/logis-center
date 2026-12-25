@@ -12,6 +12,7 @@
 
 pub mod chat_template;
 pub mod env_config;
+pub mod base_gguf;
 pub mod lang_gguf;
 pub mod lang_resident;
 pub mod models;

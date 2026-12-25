@@ -18,6 +18,7 @@ fields:
   amount: 185.25
   shipping_fee: 0.0
   payment_method: Cartão de crédito
+  discount: 0.0
   sender_phone: +351 922 879 507
   sender_address: Rua das Oliveiras, 77, 3000-123 Coimbra
   recipient_phone: +351 922 879 507

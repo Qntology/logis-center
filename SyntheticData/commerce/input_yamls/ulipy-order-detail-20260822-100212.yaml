@@ -19,6 +19,7 @@ fields:
   amount: 5400
   shipping_fee: 0
   payment_method: Platební karta
+  discount: 600
   sender_phone: +420 776 128 453
   sender_address: Školní 145, 779 00 Olomouc
   recipient_phone: +420 776 128 453

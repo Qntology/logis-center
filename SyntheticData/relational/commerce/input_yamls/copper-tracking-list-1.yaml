@@ -8,72 +8,84 @@ items:
   status: Delivered
   title: Rechargeable LED lantern
   shipping_date: '2026-09-30'
+  delivered_at: '2026-10-01'
   recipient_name: Finley Whitfield
 - id,link: '180347964021'
   carrier: Harbor Courier
   status: Delivered
   title: Temperature control kettle
   shipping_date: '2026-09-19'
+  delivered_at: '2026-09-22'
   recipient_name: Taylor Marsh
 - id,link: '406275153226'
   carrier: Pinewood Express
   status: Delivered
   title: Waterproof Bluetooth speaker
   shipping_date: '2026-09-10'
+  delivered_at: '2026-09-13'
   recipient_name: Finley Whitfield
 - id,link: '558752065596'
   carrier: BlueRoute Freight
   status: Delivered
   title: Microfiber throw blanket
   shipping_date: '2026-09-03'
+  delivered_at: '2026-09-04'
   recipient_name: Taylor Marsh
 - id,link: '728542500826'
   carrier: Harbor Courier
   status: Delivered
   title: Cooling neck band
   shipping_date: '2026-08-24'
+  delivered_at: '2026-08-25'
   recipient_name: Finley Whitfield
 - id,link: '141450883602'
   carrier: Harbor Courier
   status: Delivered
   title: 65W fast charger
   shipping_date: '2026-08-22'
+  delivered_at: '2026-08-25'
   recipient_name: Finley Whitfield
 - id,link: '834193774951'
   carrier: Swiftline Parcel
   status: Returned
   title: Toddler tableware set
   shipping_date: '2026-08-21'
+  delivered_at: '2026-08-23'
   recipient_name: Copperleaf Goods Inc.
 - id,link: '401273632939'
   carrier: Pinewood Express
   status: Delivered
   title: Document file organizer
   shipping_date: '2026-08-20'
+  delivered_at: '2026-08-23'
   recipient_name: Finley Whitfield
 - id,link: '780435405056'
   carrier: BlueRoute Freight
   status: Delivered
   title: Smart fitness band
   shipping_date: '2026-08-19'
+  delivered_at: '2026-08-22'
   recipient_name: Finley Whitfield
 - id,link: '107511662394'
   carrier: BlueRoute Freight
   status: Delivered
   title: Toddler tableware set
   shipping_date: '2026-08-17'
+  delivered_at: '2026-08-19'
   recipient_name: Emerson Whitfield
 - id,link: '858283630144'
   carrier: Harbor Courier
   status: Delivered
   title: Noise-cancelling wireless earbuds
   shipping_date: '2026-08-16'
+  delivered_at: '2026-08-19'
   recipient_name: Riley Holloway
 - id,link: '539027061263'
   carrier: Pinewood Express
   status: Delivered
   title: Cooling neck band
   shipping_date: '2026-08-14'
+  delivered_at: '2026-08-15'
   recipient_name: Riley Holloway
 - id,link: '544952251001'
   carrier: BlueRoute Freight
@@ -86,6 +98,7 @@ items:
   status: Delivered
   title: Temperature control kettle
   shipping_date: '2026-08-05'
+  delivered_at: '2026-08-07'
   recipient_name: Harper Marsh
 - id,link: '109152022586'
   carrier: Harbor Courier
@@ -98,24 +111,28 @@ items:
   status: Delivered
   title: Mineral sunscreen
   shipping_date: '2026-07-20'
+  delivered_at: '2026-07-23'
   recipient_name: Taylor Marsh
 - id,link: '469490076221'
   carrier: BlueRoute Freight
   status: Delivered
   title: Smart fitness band
   shipping_date: '2026-07-17'
+  delivered_at: '2026-07-18'
   recipient_name: Riley Mercer
 - id,link: '402651896898'
   carrier: Harbor Courier
   status: Delivered
   title: Cooling neck band
   shipping_date: '2026-07-16'
+  delivered_at: '2026-07-19'
   recipient_name: Riley Mercer
 - id,link: '108009013231'
   carrier: BlueRoute Freight
   status: Delivered
   title: Scorched brown rice crisps
   shipping_date: '2026-06-30'
+  delivered_at: '2026-07-02'
   recipient_name: Finley Marsh
 - id,link: '236960924483'
   carrier: Pinewood Express

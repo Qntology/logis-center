@@ -19,6 +19,7 @@ fields:
   amount: 33000
   shipping_fee: 3000
   payment_method: 신용카드
+  discount: 0
   sender_phone: 010-4553-9269
   sender_address: 서울특별시 마포구 합정로 246 5층
   recipient_phone: 010-8804-5100

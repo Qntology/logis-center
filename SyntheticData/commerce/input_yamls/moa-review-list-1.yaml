@@ -11,61 +11,85 @@ items:
 - id,link: RV7011
   status: 대기중
   title: 생각보다 튼튼해서 만족합니다.
+  goods: 노트북 거치대
   name: 권지우
+  rating: 5
   registration_date: '2026-08-27'
 - id,link: RV7022
   status: 승인
   title: 포장이 꼼꼼했고 가벼워서 괜찮습니다.
+  goods: 아이스 쿨매트
   name: 강소율
+  rating: 3
   registration_date: '2026-08-07'
 - id,link: RV7033
   status: 승인
   title: 생각보다 가벼워서 만족합니다.
+  goods: 스테인리스 프라이팬
   name: 박다은
+  rating: 5
   registration_date: '2026-07-03'
 - id,link: RV7044
   status: 승인
   title: 두 번째 구매인데 역시 가벼워서 좋네요.
+  goods: 경량 패딩 조끼
   name: 김유진
+  rating: 5
   registration_date: '2026-06-22'
 - id,link: RV7055
   status: 승인
   title: 포장이 꼼꼼했고 마감이 좋아서 괜찮습니다.
+  goods: 세라믹 식칼
   name: 김지우
+  rating: 3
   registration_date: '2026-07-28'
 - id,link: RV7066
   status: 승인
   title: 포장이 꼼꼼했고 색이 예뻐서 괜찮습니다.
+  goods: 원목 블록 세트
   name: 신현우
+  rating: 4
   registration_date: '2026-06-26'
 - id,link: RV7077
   status: 숨김
   title: 포장이 꼼꼼했고 색이 예뻐서 괜찮습니다.
+  goods: USB-C 멀티 허브
   name: 윤하은
+  rating: 5
   registration_date: '2026-05-29'
 - id,link: RV7088
   status: 대기중
   title: 포장이 꼼꼼했고 마감이 좋아서 괜찮습니다.
+  goods: 휴대용 미니 선풍기
   name: 임시우
+  rating: 5
   registration_date: '2026-05-08'
 - id,link: RV7099
   status: 숨김
   title: 두 번째 구매인데 역시 색이 예뻐서 좋네요.
+  goods: 노이즈캔슬링 무선 이어폰
   name: 강유진
+  rating: 3
   registration_date: '2026-07-21'
 - id,link: RV7110
   status: 숨김
   title: 생각보다 가벼워서 만족합니다.
+  goods: 서류 정리함
   name: 김도윤
+  rating: 3
   registration_date: '2026-05-11'
 - id,link: RV7121
   status: 승인
   title: 생각보다 가벼워서 만족합니다.
+  goods: 저소음 기계식 키보드
   name: 윤주원
+  rating: 5
   registration_date: '2026-08-11'
 - id,link: RV7132
   status: 승인
   title: 포장이 꼼꼼했고 가벼워서 괜찮습니다.
+  goods: 스테인리스 프라이팬
   name: 장수아
+  rating: 3
   registration_date: '2026-06-27'
 title: 상품후기 관리

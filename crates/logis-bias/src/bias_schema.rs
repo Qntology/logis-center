@@ -768,6 +768,7 @@ pub fn get_list_schema_fields(page_type: &str, _href: &str, lang: &str) -> Vec<(
             add("quantity", "Number", "quantity ordered count", "");
             add("amount", "Number", "order total amount payment", "");
             add("shipping_fee", "Number", "shipping fee cost", "");
+            add("discount", "Number", "discount coupon reduction", "");
         },
         "coupon" | "event" => {
             add("id,link", "", "id link", "");
@@ -785,6 +786,8 @@ pub fn get_list_schema_fields(page_type: &str, _href: &str, lang: &str) -> Vec<(
             add("status", "String", "status state", "");
             add("name", "String", "name reviewer author", "");
             add("title", "String", "title subject product", "");
+            add("goods", "Array of Objects [ { title:String, link:String, id:String } ]", "goods product item reviewed", "");
+            add("rating", "Number", "rating stars score", "");
             add("completed", "Boolean", "completed purchased", "");
             add("registration_date", "String", "date registration time", "");
         },
@@ -1037,6 +1040,7 @@ pub fn get_detail_schema_fields(page_type: &str, _href: &str, lang: &str) -> Vec
             add("title", "String", "title product name", "");
             add("registration_date", "String", "date registration", "");
             add("shipping_date", "String", "date shipping dispatch", "");
+            add("delivered_at", "String", "date delivered arrival", "");
             add("sender_name", "String", "sender seller name", "");
             add("sender_address", "String", "sender address location", "");
             add("sender_phone", "String", "sender phone contact", "");
@@ -1120,6 +1124,7 @@ pub fn get_detail_schema_fields(page_type: &str, _href: &str, lang: &str) -> Vec
             add("quantity", "Number", "quantity ordered count", "");
             add("amount", "Number", "order total amount payment", "");
             add("shipping_fee", "Number", "shipping fee cost", "");
+            add("discount", "Number", "discount coupon reduction", "");
         },
         "coupon" | "event" => {
             add("id,link", "", "id link", "");
@@ -1148,6 +1153,8 @@ pub fn get_detail_schema_fields(page_type: &str, _href: &str, lang: &str) -> Vec
             add("status", "String", "status state", "");
             add("name", "String", "name reviewer author", "");
             add("title", "String", "title subject product", "");
+            add("goods", "Array of Objects [ { title:String, link:String, id:String } ]", "goods product item reviewed", "");
+            add("rating", "Number", "rating stars score", "");
             add("completed", "Boolean", "completed purchased", "");
             add("registration_date", "String", "date registration time", "");
         },

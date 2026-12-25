@@ -18,6 +18,7 @@ fields:
   amount: 29.21
   shipping_fee: 2.3
   payment_method: Wire transfer
+  discount: 2.99
   sender_phone: +1-871-555-0158
   sender_address: 9648 Alder St, Portland, OR 97205
   recipient_phone: +1-425-555-0123

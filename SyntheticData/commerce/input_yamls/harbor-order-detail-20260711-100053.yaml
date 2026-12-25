@@ -18,6 +18,7 @@ fields:
   amount: 173.6
   shipping_fee: 0.0
   payment_method: Credit card
+  discount: 0.0
   sender_phone: +1-487-555-0182
   sender_address: 1452 Birch Ave, Burlington, VT 05401
   recipient_phone: +1-449-555-0187

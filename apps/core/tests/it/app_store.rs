@@ -479,6 +479,20 @@ async fn routing_lookup_and_delete_cascade() -> anyhow::Result<()> {
     Ok(())
 }
 
+/// 같은 쇼핑몰 프로그램을 쓰는 두 가게는 주소의 뒷부분이 같습니다. 이벤트 'EV303' 이 가게마다 있을 수 있습니다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn two_shops_with_the_same_address_keep_their_own_records() -> anyhow::Result<()> {
+    let (_dir, s) = item_store("site").await?;
+    let link = json!("/admin/event/view?id=ev303");
+    put(&s, "ev-a", "event", json!({"text": "spring trip", "link": link}), "shop-a", "d1").await?;
+    put(&s, "ev-b", "event", json!({"text": "tasting day", "link": link}), "shop-b", "d2").await?;
+    for (team, site, expected) in [("t", "shop-a", Some("ev-a")), ("t", "shop-b", Some("ev-b")), ("t", "shop-c", None), ("other team", "shop-a", None)] {
+        let found = s.find_item_of_site("event", team, site, "link", &link).await?;
+        assert_eq!(found.map(|(id, _)| id).as_deref(), expected, "{team} {site}");
+    }
+    Ok(())
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn settings_json_roundtrip() -> anyhow::Result<()> {
     let dir = TempDir::new("store_settings");

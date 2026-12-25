@@ -19,6 +19,7 @@ items:
   amount: 162900
   shipping_fee: 0
   payment_method: 간편결제
+  discount: 0
 - id,link: 20260907-100742
   registration_date: '2026-09-07'
   status: 입금대기
@@ -29,6 +30,7 @@ items:
   amount: 234500
   shipping_fee: 0
   payment_method: 신용카드
+  discount: 0
 - id,link: 20260916-100795
   registration_date: '2026-09-16'
   status: 취소
@@ -39,6 +41,7 @@ items:
   amount: 136170
   shipping_fee: 0
   payment_method: 신용카드
+  discount: 15130
 - id,link: 20260829-100848
   registration_date: '2026-08-29'
   status: 취소
@@ -49,6 +52,7 @@ items:
   amount: 101070
   shipping_fee: 0
   payment_method: 신용카드
+  discount: 11230
 - id,link: 20260519-100901
   registration_date: '2026-05-19'
   status: 입금대기
@@ -59,6 +63,7 @@ items:
   amount: 39200
   shipping_fee: 3000
   payment_method: 간편결제
+  discount: 0
 - id,link: 20260415-100954
   registration_date: '2026-04-15'
   status: 배송완료
@@ -70,6 +75,7 @@ items:
   amount: 25000
   shipping_fee: 3000
   payment_method: 간편결제
+  discount: 0
 - id,link: 20260624-101007
   registration_date: '2026-06-24'
   status: 취소
@@ -80,6 +86,7 @@ items:
   amount: 17300
   shipping_fee: 3000
   payment_method: 신용카드
+  discount: 0
 - id,link: 20260822-101060
   registration_date: '2026-08-22'
   status: 배송완료
@@ -91,6 +98,7 @@ items:
   amount: 169600
   shipping_fee: 0
   payment_method: 무통장입금
+  discount: 0
 - id,link: 20260607-101113
   registration_date: '2026-06-07'
   status: 취소
@@ -101,6 +109,7 @@ items:
   amount: 686200
   shipping_fee: 0
   payment_method: 무통장입금
+  discount: 0
 - id,link: 20260531-101166
   registration_date: '2026-05-31'
   status: 배송중
@@ -112,6 +121,7 @@ items:
   amount: 329800
   shipping_fee: 0
   payment_method: 신용카드
+  discount: 0
 - id,link: 20260925-101219
   registration_date: '2026-09-25'
   status: 결제완료
@@ -122,6 +132,7 @@ items:
   amount: 234720
   shipping_fee: 0
   payment_method: 무통장입금
+  discount: 26080
 - id,link: 20260716-101272
   registration_date: '2026-07-16'
   status: 배송중
@@ -133,4 +144,5 @@ items:
   amount: 15510
   shipping_fee: 3000
   payment_method: 신용카드
+  discount: 1390
 title: 주문내역 관리

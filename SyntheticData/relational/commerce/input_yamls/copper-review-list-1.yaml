@@ -6,70 +6,98 @@ items:
 - id,link: RV8100
   status: Approved
   title: Packed with care and sturdy overall.
+  goods: Temperature control kettle
   name: Taylor Marsh
+  rating: 5
   registration_date: '2026-04-20'
 - id,link: RV8117
   status: Approved
   title: Arrived damaged, very disappointed.
+  goods: USB-C multiport hub
   name: Riley Mercer
+  rating: 1
   registration_date: '2026-04-25'
 - id,link: RV8134
   status: Approved
   title: Second purchase and still well finished.
+  goods: Document file organizer
   name: Taylor Marsh
+  rating: 5
   registration_date: '2026-05-13'
 - id,link: RV8151
   status: Approved
   title: Second purchase and still lightweight.
+  goods: Microfiber throw blanket
   name: Riley Holloway
+  rating: 5
   registration_date: '2026-06-15'
 - id,link: RV8168
   status: Approved
   title: Better than expected, really well finished.
+  goods: Scorched brown rice crisps
   name: Riley Mercer
+  rating: 4
   registration_date: '2026-06-27'
 - id,link: RV8185
   status: Approved
   title: Second purchase and still sturdy.
+  goods: Low-sugar protein bar
   name: Taylor Marsh
+  rating: 5
   registration_date: '2026-07-01'
 - id,link: RV8202
   status: Approved
   title: Better than expected, really sturdy.
+  goods: Scorched brown rice crisps
   name: Finley Marsh
+  rating: 5
   registration_date: '2026-07-07'
 - id,link: RV8219
   status: Approved
   title: Not as described, sent it back.
+  goods: Smart fitness band
   name: Taylor Marsh
+  rating: 1
   registration_date: '2026-07-20'
 - id,link: RV8236
   status: Pending
   title: Better than expected, really lightweight.
+  goods: Mineral sunscreen
   name: Taylor Marsh
+  rating: 5
   registration_date: '2026-07-29'
 - id,link: RV8253
   status: Approved
   title: Better than expected, really sturdy.
+  goods: Temperature control kettle
   name: Harper Marsh
+  rating: 5
   registration_date: '2026-08-16'
 - id,link: RV8270
   status: Approved
   title: Packed with care and sturdy overall.
+  goods: Cooling neck band
   name: Riley Holloway
+  rating: 4
   registration_date: '2026-08-26'
 - id,link: RV8287
   status: Approved
   title: Arrived damaged, very disappointed.
+  goods: Document file organizer
   name: Finley Whitfield
+  rating: 2
   registration_date: '2026-08-30'
 - id,link: RV8304
   status: Approved
   title: Packed with care and lightweight overall.
+  goods: 65W fast charger
   name: Taylor Marsh
+  rating: 5
   registration_date: '2026-09-04'
 - id,link: RV8321
   status: Approved
   title: Packed with care and lightweight overall.
+  goods: Microfiber throw blanket
   name: Taylor Marsh
+  rating: 5
   registration_date: '2026-09-08'

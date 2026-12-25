@@ -11,6 +11,8 @@ fields:
   id,link: RV7011
   status: 승인
   title: 포장이 꼼꼼했고 마감이 좋아서 괜찮습니다.
+  goods: 강아지 하네스
   name: 조은호
+  rating: 5
   registration_date: '2026-09-10'
 title: 후기 보기

@@ -11,61 +11,85 @@ items:
 - id,link: RV7011
   status: معتمد
   title: أفضل مما توقعت، خفيف فعلًا.
+  goods: سماعات أذن لاسلكية بخاصية إلغاء الضوضاء
   name: نورة الحربي
+  rating: 3
   registration_date: '2026-08-04'
 - id,link: RV7022
   status: قيد المراجعة
   title: اشتريته للمرة الثانية وما زال خفيف.
+  goods: كريم مرطب واقٍ للبشرة
   name: فاطمة السبيعي
+  rating: 4
   registration_date: '2026-06-08'
 - id,link: RV7033
   status: قيد المراجعة
   title: اشتريته للمرة الثانية وما زال لونه جميل.
+  goods: رغوة تنظيف بدرجة حموضة منخفضة
   name: سارة العنزي
+  rating: 5
   registration_date: '2026-06-27'
 - id,link: RV7044
   status: معتمد
   title: أفضل مما توقعت، خفيف فعلًا.
+  goods: دفتر تلوين
   name: هند الحربي
+  rating: 3
   registration_date: '2026-08-21'
 - id,link: RV7055
   status: مخفي
   title: أفضل مما توقعت، خفيف فعلًا.
+  goods: خيمة قبة لشخصين
   name: لمى العنزي
+  rating: 4
   registration_date: '2026-05-17'
 - id,link: RV7066
   status: معتمد
   title: أفضل مما توقعت، جيد التشطيب فعلًا.
+  goods: مدفأة يد قابلة لإعادة الشحن
   name: خالد السبيعي
+  rating: 4
   registration_date: '2026-09-06'
 - id,link: RV7077
   status: مخفي
   title: اشتريته للمرة الثانية وما زال جيد التشطيب.
+  goods: وحدة إطعام تلقائية للحيوانات الأليفة
   name: خالد السبيعي
+  rating: 5
   registration_date: '2026-05-24'
 - id,link: RV7088
   status: معتمد
   title: تغليف ممتاز وبشكل عام متين.
+  goods: خف منزلي من القطيفة
   name: ريم الدوسري
+  rating: 4
   registration_date: '2026-05-21'
 - id,link: RV7099
   status: قيد المراجعة
   title: أفضل مما توقعت، متين فعلًا.
+  goods: مظلة شمسية بحماية من الأشعة فوق البنفسجية
   name: عبدالله العنزي
+  rating: 4
   registration_date: '2026-07-22'
 - id,link: RV7110
   status: قيد المراجعة
   title: اشتريته للمرة الثانية وما زال جيد التشطيب.
+  goods: دفتر تلوين
   name: ريم العتيبي
+  rating: 4
   registration_date: '2026-05-08'
 - id,link: RV7121
   status: مخفي
   title: تغليف ممتاز وبشكل عام لونه جميل.
+  goods: خف منزلي من القطيفة
   name: نورة القحطاني
+  rating: 5
   registration_date: '2026-08-11'
 - id,link: RV7132
   status: قيد المراجعة
   title: أفضل مما توقعت، متين فعلًا.
+  goods: فأرة عمودية مريحة
   name: خالد الزهراني
+  rating: 4
   registration_date: '2026-07-07'
 title: مراجعات المنتجات

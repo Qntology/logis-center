@@ -41,7 +41,7 @@ pub const CHAT_TEMPLATE: &str = "{%- for message in messages -%}{{- '<|im_start|
 pub enum Precision {
     Q4KM,
     Exact,
-    /// 측정 기준: 양자화하는 텐서를 모두 Q8_0 으로 (앱은 쓰지 않습니다)
+    /// 양자화하는 텐서를 모두 Q8_0 으로. Qwen3.5-2B 와 측정에 쓴다
     Q8,
 }
 
@@ -200,7 +200,11 @@ impl StSet {
         self.which.keys().cloned().collect()
     }
 
-    fn load(&self, name: &str) -> Result<Tensor> {
+    pub fn shape(&self, name: &str) -> Option<Vec<usize>> {
+        self.which.get(name).map(|i| self.files[*i].entries[name].shape.clone())
+    }
+
+    pub fn load(&self, name: &str) -> Result<Tensor> {
         let i = *self.which.get(name).ok_or_else(|| anyhow!("가중치 파일에 {} 가 없습니다", name))?;
         self.files[i].load(name)
     }
@@ -259,6 +263,17 @@ pub enum Meta {
     Str(String),
     ArrStr(Vec<String>),
     ArrI32(Vec<i32>),
+    Bool(bool),
+    ArrBool(Vec<bool>),
+}
+
+/// [`write_gguf`] 가 텐서를 적는 형식
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Out {
+    F32,
+    F16,
+    /// 마지막 축이 32 의 배수인 2차원 가중치
+    Q8,
 }
 
 pub fn runtime_dir_for(model_dir: &Path, precision: Precision) -> PathBuf {
@@ -307,11 +322,13 @@ pub fn v_head_order() -> Result<&'static str> {
     }
 }
 
+/// 원본 가중치 파일들의 바이트 수. 원본이 바뀌었는지 보는 데 쓴다.
+pub fn source_bytes(model_dir: &Path) -> Result<u64> {
+    weight_files(model_dir)?.iter().map(|p| Ok(std::fs::metadata(p).with_context(|| format!("{:?} 가 없습니다", p))?.len())).sum()
+}
+
 fn recipe_key(model_dir: &Path, precision: Precision) -> Result<String> {
-    let mut src = 0u64;
-    for p in weight_files(model_dir)? {
-        src += std::fs::metadata(&p).with_context(|| format!("{:?} 가 없습니다", p))?.len();
-    }
+    let src = source_bytes(model_dir)?;
     Ok(format!(
         "{}|{:?}|vhead={}|src={}",
         RECIPE,
@@ -352,9 +369,14 @@ pub fn runtime_ready_for(model_dir: &Path, precision: Precision) -> bool {
     };
     // 1. Prefer READY.json (survives original .safetensors shard deletion)
     if let Some(m) = read_ready_manifest_for(model_dir, precision) {
+        let same_source = match (m.source_revision.strip_prefix("src="), source_bytes(model_dir)) {
+            (Some(made_from), Ok(now)) => made_from == now.to_string(),
+            _ => true, // 예전 표식이거나 원본을 지운 경우
+        };
         return m.gguf_bytes == gguf_len
             && m.v_head_order == expected_vhead
-            && recipe_ok(&m.recipe);
+            && recipe_ok(&m.recipe)
+            && same_source;
     }
     if precision != Precision::Q4KM {
         return false;
@@ -418,9 +440,19 @@ pub fn runtime_ready(model_dir: &Path) -> bool {
     runtime_ready_for(model_dir, Precision::Q4KM)
 }
 
+/// 쓰는 중인 파일의 확장자. 프로세스마다 달라 서로 덮어쓰지 않는다.
+fn part_extension() -> String {
+    format!("gguf.part-{}", std::process::id())
+}
+
 static CONVERT_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 pub fn prepare(model_dir: &Path, progress: &(dyn Fn(u64, u64) + Sync)) -> Result<PathBuf> {
+    prepare_for(model_dir, Precision::Q4KM, progress)
+}
+
+/// 원본에서 `precision` 의 GGUF 를 만든다. 이미 있으면 그 길을 돌려준다. 모델 폴더는 세 앱이 함께 쓰므로 프로세스 사이에서도 잠근다.
+pub fn prepare_for(model_dir: &Path, precision: Precision, progress: &(dyn Fn(u64, u64) + Sync)) -> Result<PathBuf> {
     // 🌟 [QWEN4-EXP] qwen4_exp 체크포인트는 qwen35 GGUF 로 변환하면 그래프가 달라집니다 (hc/PLE/QSA/MoE).
     if crate::models::qwen4_exp::registry::is_qwen4_exp_dir(model_dir) {
         bail!(
@@ -428,24 +460,25 @@ pub fn prepare(model_dir: &Path, progress: &(dyn Fn(u64, u64) + Sync)) -> Result
             model_dir
         );
     }
-    if runtime_ready(model_dir) {
-        return Ok(runtime_gguf(model_dir));
+    if runtime_ready_for(model_dir, precision) {
+        return Ok(runtime_gguf_for(model_dir, precision));
     }
     let _guard = CONVERT_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    if runtime_ready(model_dir) {
-        return Ok(runtime_gguf(model_dir));
+    let _shared = premium_discount_manifest::models::lock(model_dir)?;
+    if runtime_ready_for(model_dir, precision) {
+        return Ok(runtime_gguf_for(model_dir, precision));
     }
-    let out = runtime_gguf(model_dir);
-    if let Err(e) = convert_with(model_dir, &out, Precision::Q4KM, progress) {
-        let _ = std::fs::remove_file(out.with_extension("gguf.part"));
+    let out = runtime_gguf_for(model_dir, precision);
+    if let Err(e) = convert_with(model_dir, &out, precision, progress) {
+        let _ = std::fs::remove_file(out.with_extension(part_extension()));
         return Err(e);
     }
     let _ = std::fs::write(
-        runtime_dir(model_dir).join(READY_FILE),
-        recipe_key(model_dir, Precision::Q4KM)?,
+        runtime_dir_for(model_dir, precision).join(READY_FILE),
+        recipe_key(model_dir, precision)?,
     );
     if let Ok(cfg) = read_text_cfg(model_dir) {
-        let gguf_bytes = runtime_bytes(model_dir);
+        let gguf_bytes = runtime_bytes_for(model_dir, precision);
         let embd_row_bytes = (cfg.hidden as u64 / 32) * 34;
         let embd_bytes = cfg.vocab as u64 * embd_row_bytes;
         let backbone_bytes = gguf_bytes.saturating_sub(embd_bytes);
@@ -453,9 +486,9 @@ pub fn prepare(model_dir: &Path, progress: &(dyn Fn(u64, u64) + Sync)) -> Result
             &format!("{gguf_bytes}:{}:{}", cfg.vocab, v_head_order().unwrap_or("grouped")).into_bytes(),
         );
         let manifest = ReadyManifest {
-            recipe: RECIPE.into(),
-            engine_fp: format!("q35_4b-v{}k-q4km", cfg.vocab / 1000),
-            source_revision: "local".into(),
+            recipe: if precision == Precision::Q8 { RECIPE_Q8 } else { RECIPE }.into(),
+            engine_fp: if precision == Precision::Q8 { format!("q35-h{}-v{}k-q8_0", cfg.hidden, cfg.vocab / 1000) } else { format!("q35_4b-v{}k-q4km", cfg.vocab / 1000) },
+            source_revision: format!("src={}", source_bytes(model_dir)?),
             gguf_sha256: sha,
             gguf_bytes,
             backbone_bytes,
@@ -464,7 +497,7 @@ pub fn prepare(model_dir: &Path, progress: &(dyn Fn(u64, u64) + Sync)) -> Result
             v_head_order: v_head_order()?.into(),
             ascii_intact: true,
         };
-        let _ = write_ready_manifest(model_dir, &manifest);
+        let _ = write_ready_manifest_for(model_dir, precision, &manifest);
     }
     Ok(out)
 }
@@ -486,7 +519,26 @@ pub fn load_from(model_dir: &Path, gguf: &Path, device: &Device) -> Result<Qwen3
         .parent()
         .ok_or_else(|| anyhow!("{:?} 의 상위 폴더를 알 수 없습니다", gguf))?;
     install_chat_template(rdir)?;
-    let mut gen = Qwen3_5GenerateModel::init_from_gguf(path_str(gguf)?, None, Some(device))?;
+    finish_load(model_dir, gguf, None, device)
+}
+
+/// 원본의 대화 틀을 그대로 쓰는 적재 (Qwen3.5-2B). 만든 GGUF 곁에 원본 설정을 복사해 둔다.
+pub fn load_with_original_settings(model_dir: &Path, gguf: &Path, mmproj: Option<&str>, device: &Device) -> Result<Qwen3_5GenerateModel> {
+    let rdir = gguf.parent().ok_or_else(|| anyhow!("{:?} 의 상위 폴더를 알 수 없습니다", gguf))?;
+    for name in ["config.json", "tokenizer_config.json", "chat_template.jinja"] {
+        let (from, to) = (model_dir.join(name), rdir.join(name));
+        if from.is_file() {
+            let bytes = std::fs::read(&from)?;
+            if std::fs::read(&to).ok().as_ref() != Some(&bytes) {
+                std::fs::write(&to, bytes)?;
+            }
+        }
+    }
+    finish_load(model_dir, gguf, mmproj, device)
+}
+
+fn finish_load(model_dir: &Path, gguf: &Path, mmproj: Option<&str>, device: &Device) -> Result<Qwen3_5GenerateModel> {
+    let mut gen = Qwen3_5GenerateModel::init_from_gguf(path_str(gguf)?, mmproj, Some(device))?;
     gen.tokenizer = crate::tokenizer::TokenizerModel::init(path_str(model_dir)?)?;
     // Sync vision special token IDs from tokenizer.json so remapped/trimmed artifacts never use stale literals.
     let single_tok_id = |tok: &crate::tokenizer::TokenizerModel, s: &str| -> Option<u32> {
@@ -575,7 +627,7 @@ fn install_chat_template(rdir: &Path) -> Result<()> {
     Ok(())
 }
 
-fn read_json(path: &Path) -> Result<Value> {
+pub(crate) fn read_json(path: &Path) -> Result<Value> {
     let bytes = std::fs::read(path).with_context(|| format!("{:?} 를 읽을 수 없습니다", path))?;
     serde_json::from_slice(&bytes).with_context(|| format!("{:?} 가 올바른 JSON 이 아닙니다", path))
 }
@@ -975,6 +1027,16 @@ pub fn put_meta<W: Write>(w: &mut W, key: &str, v: &Meta) -> Result<()> {
                 w.write_all(&x.to_le_bytes())?;
             }
         }
+        Meta::Bool(x) => {
+            w.write_all(&7u32.to_le_bytes())?;
+            w.write_all(&[u8::from(*x)])?;
+        }
+        Meta::ArrBool(a) => {
+            w.write_all(&9u32.to_le_bytes())?;
+            w.write_all(&7u32.to_le_bytes())?;
+            w.write_all(&(a.len() as u64).to_le_bytes())?;
+            w.write_all(&a.iter().map(|x| u8::from(*x)).collect::<Vec<u8>>())?;
+        }
     }
     Ok(())
 }
@@ -1171,49 +1233,62 @@ pub fn convert_variant(model_dir: &Path, out: &Path, precision: Precision, quant
     } else if out.starts_with(runtime_dir_for(model_dir, Precision::Q8)) {
         let _ = std::fs::remove_file(runtime_dir_for(model_dir, Precision::Q8).join(READY_FILE));
     }
-    let part = out.with_extension("gguf.part");
+    let infos = items.iter().map(|it| Ok(Info { name: it.gguf.clone(), shape: it.shape.clone(), kind: ggml_type_id(it.store)?, bytes: store_bytes(it) })).collect::<Result<Vec<_>>>()?;
+    let threads = threads();
+    write_file(out, &meta, &infos, progress, &mut |i, sink| produce(&st, &items[i], &cfg, threads, quantizer, sink))
+}
+
+fn threads() -> usize {
+    std::thread::available_parallelism().map(|n| (n.get() / 2).max(1)).unwrap_or(1).min(8)
+}
+
+struct Info {
+    name: String,
+    shape: Vec<usize>,
+    kind: u32,
+    bytes: u64,
+}
+
+type Sink<'a> = &'a mut dyn FnMut(&[u8]) -> Result<()>;
+
+/// GGUF v3 한 파일. 옆에 다 쓴 뒤 제 이름으로 옮긴다.
+fn write_file(out: &Path, meta: &[(&str, Meta)], infos: &[Info], progress: &(dyn Fn(u64, u64) + Sync), produce: &mut dyn FnMut(usize, Sink) -> Result<()>) -> Result<()> {
+    let part = out.with_extension(part_extension());
     let file = std::fs::File::create(&part).with_context(|| format!("{:?} 를 만들 수 없습니다", part))?;
     let mut w = BufWriter::with_capacity(8 << 20, file);
     let mut head: Vec<u8> = Vec::new();
     head.extend_from_slice(b"GGUF");
     head.extend_from_slice(&3u32.to_le_bytes());
-    head.extend_from_slice(&(items.len() as u64).to_le_bytes());
+    head.extend_from_slice(&(infos.len() as u64).to_le_bytes());
     head.extend_from_slice(&(meta.len() as u64).to_le_bytes());
     for (k, v) in meta.iter() {
         put_meta(&mut head, k, v)?;
     }
     let mut offset = 0u64;
-    let mut sizes: Vec<u64> = Vec::with_capacity(items.len());
-    for it in items.iter() {
-        put_str(&mut head, &it.gguf)?;
+    for it in infos {
+        put_str(&mut head, &it.name)?;
         head.extend_from_slice(&(it.shape.len() as u32).to_le_bytes());
         for d in it.shape.iter().rev() {
             head.extend_from_slice(&(*d as u64).to_le_bytes());
         }
-        head.extend_from_slice(&ggml_type_id(it.store)?.to_le_bytes());
+        head.extend_from_slice(&it.kind.to_le_bytes());
         head.extend_from_slice(&offset.to_le_bytes());
-        let size = store_bytes(it);
-        sizes.push(size);
-        offset = (offset + size).div_ceil(ALIGN) * ALIGN;
+        offset = (offset + it.bytes).div_ceil(ALIGN) * ALIGN;
     }
     w.write_all(&head)?;
     pad_to(&mut w, head.len() as u64)?;
     let total: u64 = offset;
-    let threads = std::thread::available_parallelism()
-        .map(|n| (n.get() / 2).max(1))
-        .unwrap_or(1)
-        .min(8);
     let mut done = 0u64;
     progress(0, total);
-    for (it, size) in items.iter().zip(sizes.iter()) {
+    for (i, it) in infos.iter().enumerate() {
         let mut wrote = 0u64;
-        produce(&st, it, &cfg, threads, quantizer, &mut |bytes: &[u8]| {
+        produce(i, &mut |bytes: &[u8]| {
             w.write_all(bytes)?;
             wrote += bytes.len() as u64;
             Ok(())
         })?;
-        if wrote != *size {
-            bail!("{} 가 {} 바이트로 기록되어 예상 {} 와 다릅니다", it.gguf, wrote, size);
+        if wrote != it.bytes {
+            bail!("{} 가 {} 바이트로 기록되어 예상 {} 와 다릅니다", it.name, wrote, it.bytes);
         }
         let padded = pad_to(&mut w, wrote)?;
         done += padded;
@@ -1227,4 +1302,51 @@ pub fn convert_variant(model_dir: &Path, out: &Path, precision: Precision, quant
     }
     std::fs::rename(&part, out)?;
     Ok(())
+}
+
+/// 이름 · 형상 · 형식과 텐서를 주는 함수로 GGUF 를 쓴다 ([`crate::base_gguf`]).
+pub fn write_gguf(
+    out: &Path,
+    meta: &[(&str, Meta)],
+    tensors: &[(String, Vec<usize>, Out)],
+    progress: &(dyn Fn(u64, u64) + Sync),
+    load: &mut dyn FnMut(usize) -> Result<Tensor>,
+) -> Result<()> {
+    if let Some(parent) = out.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let kind = |o: Out| match o {
+        Out::F32 => Store::F32,
+        Out::F16 => Store::Q(GgmlDType::F16),
+        Out::Q8 => Store::Q(GgmlDType::Q8_0),
+    };
+    let mut infos = Vec::with_capacity(tensors.len());
+    for (name, shape, o) in tensors {
+        let n = shape.iter().product::<usize>();
+        let bytes = match o {
+            Out::F32 => n * 4,
+            Out::F16 => n * 2,
+            Out::Q8 => n / GgmlDType::Q8_0.block_size() * GgmlDType::Q8_0.type_size(),
+        };
+        infos.push(Info { name: name.clone(), shape: shape.clone(), kind: ggml_type_id(kind(*o))?, bytes: bytes as u64 });
+    }
+    let threads = threads();
+    write_file(out, meta, &infos, progress, &mut |i, sink| {
+        let (name, shape, o) = &tensors[i];
+        let t = load(i)?;
+        if t.dims() != shape.as_slice() {
+            bail!("{name} 의 형상 {:?} 가 예상 {shape:?} 와 다릅니다", t.dims());
+        }
+        match o {
+            Out::Q8 => {
+                let step = (ROUND_ELEMS / shape[1].max(1)).max(1);
+                for start in (0..shape[0]).step_by(step) {
+                    sink(&quantize_rows_with(&t.narrow(0, start, step.min(shape[0] - start))?, GgmlDType::Q8_0, threads, QUANTIZER)?)?;
+                }
+                Ok(())
+            }
+            Out::F16 => sink(&t.flatten_all()?.to_dtype(DType::F16)?.to_vec1::<half::f16>()?.iter().flat_map(|x| x.to_le_bytes()).collect::<Vec<u8>>()),
+            Out::F32 => sink(&t.flatten_all()?.to_dtype(DType::F32)?.to_vec1::<f32>()?.iter().flat_map(|x| x.to_le_bytes()).collect::<Vec<u8>>()),
+        }
+    })
 }

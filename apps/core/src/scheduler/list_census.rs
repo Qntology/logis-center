@@ -1,3 +1,4 @@
+use crate::utils::main_content::{link_boxes, NodeId};
 use scraper::{ElementRef, Html, Selector};
 use std::collections::{HashMap, HashSet};
 
@@ -17,6 +18,8 @@ const FALLBACK_DOMINANCE: f32 = 2.0;
 const LAYOUT_MIN_ROWS: usize = 5;
 const LAYOUT_MIN_SHARE: f32 = 0.35;
 const LAYOUT_SPARSE_PAIRS: usize = 3;
+/// 값을 보여 주는 라벨-값 쌍이 있는 페이지에서, 레코드 묶음이 본문의 이만큼을 차지해야 목록으로 봅니다.
+const LAYOUT_DOMINANT_SHARE: f32 = 0.6;
 const SECTION_MAX_MEMBERS: usize = 3;
 const SECTION_DISTINCT_LABELS: f32 = 0.8;
 const SECTION_LABEL_CHARS: usize = 40;
@@ -43,6 +46,10 @@ pub struct CensusGroup {
     pub mirror: f32,
     pub content_margin: Option<f32>,
     pub samples: Vec<String>,
+    /// 링크로만 된 상자 안에 있는가: 메뉴이거나, 통째로 링크인 카드들
+    linked: bool,
+    /// 첫 칸이 링크 없는 짧은 글인 구성원의 비율. 라벨과 값의 줄이면 1에 가깝습니다
+    labelled: f32,
     member_order: Vec<usize>,
     member_texts: Vec<String>,
     ranges: Vec<(usize, usize)>,
@@ -88,6 +95,18 @@ impl CensusGroup {
         (lo, hi)
     }
 
+    /// 구성원 하나가 `other` 를 통째로 품었는가
+    fn holds(&self, other: &CensusGroup) -> bool {
+        let (lo, hi) = other.envelope();
+        self.ranges.iter().any(|&(start, end)| start < lo && hi <= end)
+    }
+
+    /// 다른 묶음을 품은 이것이 쪽의 뼈대인가, 라벨과 값의 줄인가. 모두 `div` 이면 머리 · 본체 · 바닥 상자가 서로 닮아 한 묶음이 됩니다.
+    /// 값 하나가 상품 표인 라벨-값 표도 표를 품고 있지만, 그 줄들은 라벨로 시작하고 두세 줄보다 많습니다.
+    fn is_skeleton(&self) -> bool {
+        self.members <= SECTION_MAX_MEMBERS || self.labelled < 0.6
+    }
+
     fn text_chars(&self) -> usize {
         self.member_texts.iter().map(|t| t.chars().filter(|c| !c.is_whitespace()).count()).sum()
     }
@@ -96,7 +115,7 @@ impl CensusGroup {
     ///   `<tr><th>라벨</th><td>값</td></tr>` · `<li><span/><span/></li>` · `<p><b>라벨</b> 값</p>` 은 칸이 둘이고,
     ///   `<dl>` 은 dt 와 dd 가 형제라 dt 하나가 한 쌍입니다. 링크 · 버튼 줄은 라벨과 값이 아닙니다.
     fn label_value_pairs(&self) -> usize {
-        if self.mirror_copy() || matches!(self.tag.as_str(), "a" | "button" | "span" | "td" | "th" | "dd") {
+        if self.linked || self.mirror_copy() || matches!(self.tag.as_str(), "a" | "button" | "span" | "td" | "th" | "dd") {
             return 0;
         }
         if self.tag == "dt" {
@@ -246,7 +265,36 @@ fn colspan_sum(tr: &ElementRef) -> usize {
     row_cells(tr).iter().map(|c| attr_span(c, "colspan")).sum()
 }
 
-fn similarity(a: &ElementRef, b: &ElementRef) -> f32 {
+/// 줄무늬: 같은 부모 아래에서 번갈아 나오는 두 이름. 어느 쪽이든 한 건이므로 견줄 때 보지 않습니다. `odd` 나 `bg1` 처럼 아는 낱말만 빼면,
+/// 기계가 지은 이름(`css-1k2j9x`)으로 줄무늬를 그린 표에서 기록의 절반을 잃습니다.
+/// 두 이름은 겹치지 않고, 두 번 넘게 자리를 바꾸며, 수가 비슷하고, 같은 짜임의 줄에 붙어 있습니다. 소계 줄은 칸의 수가 달라 줄무늬가 아닙니다.
+fn stripes(kids: &[ElementRef]) -> HashSet<String> {
+    let mut places: std::collections::BTreeMap<(String, String), Vec<usize>> = Default::default();
+    for (i, kid) in kids.iter().enumerate() {
+        for class in clean_classes(kid, true) {
+            places.entry((kid.value().name().to_lowercase(), class)).or_default().push(i);
+        }
+    }
+    let build = |i: &usize| element_children(&kids[*i]).iter().map(|c| c.value().name()).collect::<Vec<_>>().join(" ");
+    let mut found = HashSet::new();
+    let names: Vec<_> = places.iter().filter(|(_, at)| at.len() * 5 >= kids.len()).collect();
+    for (n, ((tag, one), a)) in names.iter().enumerate() {
+        for ((other_tag, other), b) in &names[n + 1..] {
+            let mut order: Vec<(usize, bool)> = a.iter().map(|&i| (i, true)).chain(b.iter().map(|&i| (i, false))).collect();
+            order.sort_unstable();
+            let apart = order.windows(2).all(|w| w[0].0 != w[1].0);
+            let turns = order.windows(2).filter(|w| w[0].1 != w[1].1).count();
+            let (x, y): (HashSet<_>, HashSet<_>) = (a.iter().map(build).collect(), b.iter().map(build).collect());
+            let alike = x.intersection(&y).count() * 2 >= x.union(&y).count();
+            if tag == other_tag && apart && turns >= 2 && a.len().min(b.len()) * 2 >= a.len().max(b.len()) && alike {
+                found.extend([one.clone(), other.clone()]);
+            }
+        }
+    }
+    found
+}
+
+fn similarity(a: &ElementRef, b: &ElementRef, stripes: &HashSet<String>) -> f32 {
     let (na, nb) = (a.value().name(), b.value().name());
     if na != nb {
         return 0.0;
@@ -262,8 +310,8 @@ fn similarity(a: &ElementRef, b: &ElementRef) -> f32 {
             return 0.0;
         }
     }
-    let ca = clean_classes(a, true);
-    let cb = clean_classes(b, true);
+    let named = |el: &ElementRef| clean_classes(el, true).into_iter().filter(|c| !stripes.contains(c)).collect::<Vec<_>>();
+    let (ca, cb) = (named(a), named(b));
     if ca.is_empty() && cb.is_empty() {
         return 100.0;
     }
@@ -312,22 +360,28 @@ fn effective_cells(el: &ElementRef, probe: &Probe) -> usize {
     n
 }
 
-pub fn in_landmark(el: &ElementRef) -> bool {
-    let mut cur = Some(*el);
-    while let Some(e) = cur {
-        let name = e.value().name();
-        if LANDMARK_TAGS.contains(&name) {
-            return true;
+/// 첫 칸이 짧고 링크가 없는가
+fn starts_with_a_label(el: &ElementRef, probe: &Probe) -> bool {
+    let mut cur = *el;
+    for _ in 0..3 {
+        match element_children(&cur)[..] {
+            [only] if !has_own_text(&cur) => cur = only,
+            _ => break,
         }
-        if let Some(role) = e.value().attr("role") {
-            let r = role.trim().to_lowercase();
-            if LANDMARK_ROLES.contains(&r.as_str()) {
-                return true;
-            }
-        }
-        cur = e.parent().and_then(ElementRef::wrap);
     }
-    false
+    let cells = if cur.value().name() == "tr" { row_cells(&cur) } else { element_children(&cur) };
+    cells.iter().find(|c| has_content(c, probe)).map_or(false, |first| {
+        let text = norm_text(first, SECTION_LABEL_CHARS + 1);
+        !text.is_empty() && text.chars().count() <= SECTION_LABEL_CHARS && first.value().name() != "a" && !first.descendants().any(|n| n.value().as_element().map_or(false, |e| e.name() == "a"))
+    })
+}
+
+fn is_landmark(e: &ElementRef) -> bool {
+    LANDMARK_TAGS.contains(&e.value().name()) || e.value().attr("role").map_or(false, |role| LANDMARK_ROLES.contains(&role.trim().to_lowercase().as_str()))
+}
+
+pub fn in_landmark(el: &ElementRef) -> bool {
+    std::iter::successors(Some(*el), |e| e.parent().and_then(ElementRef::wrap)).any(|e| is_landmark(&e))
 }
 
 fn is_data_row(tr: &ElementRef) -> bool {
@@ -425,6 +479,7 @@ pub fn run(html: &str) -> ListCensus {
     }
 
     let order_of = |e: &ElementRef| order.get(&e.id()).copied();
+    let menus = link_boxes(&doc);
     let mut raw: Vec<CensusGroup> = Vec::new();
     let mut landmark_dropped = 0usize;
     for p in doc.select(&probe.all) {
@@ -433,6 +488,7 @@ pub fn run(html: &str) -> ListCensus {
             continue;
         }
         let mut assigned = vec![false; kids.len()];
+        let striped = stripes(&kids);
         for i in 0..kids.len() {
             if assigned[i] {
                 continue;
@@ -443,7 +499,7 @@ pub fn run(html: &str) -> ListCensus {
             }
             let mut idx = vec![i];
             for j in (i + 1)..kids.len() {
-                if !assigned[j] && similarity(&rep, &kids[j]) >= 60.0 {
+                if !assigned[j] && similarity(&rep, &kids[j], &striped) >= 60.0 {
                     idx.push(j);
                 }
             }
@@ -464,7 +520,8 @@ pub fn run(html: &str) -> ListCensus {
                 landmark_dropped += 1;
                 continue;
             }
-            raw.push(build_group(&p, &members, &order_of, &subtree_end, &probe, &doc));
+            let linked = p.ancestors().any(|a| menus.contains(&a.id())) || menus.contains(&p.id());
+            raw.push(CensusGroup { linked, ..build_group(&p, &members, &order_of, &subtree_end, &probe, &doc) });
         }
     }
 
@@ -478,9 +535,10 @@ pub fn run(html: &str) -> ListCensus {
         if let Some(k) = kept.iter().find(|k| nested(k, &c)) {
             suppressed += 1;
             // 주문 정보 표와 상품 표가 닮으면 표 묶음이 먼저 뽑혀 안쪽 행이 빠집니다.
-            let pairs = c.label_value_pairs();
+            let holds = c.holds(k);
+            let pairs = if holds && k.structural_grade() && c.is_skeleton() { 0 } else { c.label_value_pairs() };
             if pairs > 0 {
-                if k.members <= SECTION_MAX_MEMBERS {
+                if k.members <= SECTION_MAX_MEMBERS || holds && !c.is_skeleton() {
                     section_pairs += pairs;
                 }
                 nested_pairs += pairs;
@@ -504,24 +562,26 @@ pub fn run(html: &str) -> ListCensus {
     }
 
     let empty_tables = find_empty_tables(&doc, &probe);
-    let main_chars = main_text_chars(&doc);
+    let main_chars = main_text_chars(&doc, &menus);
     ListCensus { groups: kept, suppressed, landmark_dropped, empty_tables, main_chars, section_pairs, sectioned }
 }
 
-/// 랜드마크(nav · header · footer · aside)와 스크립트를 뺀 본문 글자 수.
-fn main_text_chars(doc: &Html) -> usize {
+/// 본문의 글자 수. 스크립트와 랜드마크(nav · header · footer · aside)뿐 아니라, 스스로 밝히지 않은 메뉴(링크로만 된 상자)도 뺍니다.
+/// 밝힌 것만 빼면 `div` 로만 그린 가게의 작은 목록은 메뉴에 묻혀 상세 화면이 됩니다.
+fn main_text_chars(doc: &Html, menus: &HashSet<NodeId>) -> usize {
     let mut total = 0usize;
-    for n in doc.tree.root().descendants() {
-        let Some(t) = n.value().as_text() else { continue };
-        let chars = t.chars().filter(|c| !c.is_whitespace()).count();
-        if chars == 0 {
+    let mut open = vec![doc.tree.root()];
+    while let Some(n) = open.pop() {
+        if let Some(t) = n.value().as_text() {
+            total += t.chars().filter(|c| !c.is_whitespace()).count();
             continue;
         }
-        let Some(parent) = n.parent().and_then(ElementRef::wrap) else { continue };
-        if matches!(parent.value().name(), "script" | "style" | "title" | "option") || in_landmark(&parent) {
-            continue;
+        let frame = ElementRef::wrap(n).map_or(false, |e| {
+            matches!(e.value().name(), "script" | "style" | "title" | "option") || is_landmark(&e)
+        });
+        if !frame && !menus.contains(&n.id()) {
+            open.extend(n.children());
         }
-        total += chars;
     }
     total
 }
@@ -556,19 +616,11 @@ fn build_group(
         .iter()
         .map(|&s| (s, subtree_end.get(s).copied().unwrap_or(s)))
         .collect();
-    let exact = match Selector::parse(&item_selector) {
-        Ok(sel) => {
-            let picked: HashSet<usize> = doc
-                .select(&sel)
-                .filter_map(|e| order_of(&e))
-                .collect();
-            let mine: HashSet<usize> = member_order.iter().copied().collect();
-            let covered = mine.iter().all(|i| picked.contains(i));
-            let extra = picked.len().saturating_sub(mine.len());
-            covered && extra <= (mine.len() / 5).max(1)
-        }
-        Err(_) => false,
-    };
+    // 기록으로 셉니다. 두 줄짜리 기록의 둘째 줄은 셀렉터가 더 고른 것이 아니라 그 기록의 것입니다
+    let exact = picked_records(doc, &item_selector).map_or(false, |(records, rows)| {
+        let mine: HashSet<usize> = member_order.iter().copied().collect();
+        mine.is_subset(&rows) && records.len() <= mine.len() + (mine.len() / 5).max(1)
+    });
     let cells: Vec<usize> = members.iter().map(|m| effective_cells(m, probe)).collect();
     let avg_cells = cells.iter().sum::<usize>() as f32 / cells.len().max(1) as f32;
     let member_texts: Vec<String> = members.iter().map(|m| norm_text(m, MATCH_CHARS)).collect();
@@ -601,6 +653,8 @@ fn build_group(
         mirror,
         content_margin: None,
         samples,
+        linked: false,
+        labelled: members.iter().filter(|m| starts_with_a_label(m, probe)).count() as f32 / members.len().max(1) as f32,
         member_order,
         member_texts,
         ranges,
@@ -710,6 +764,10 @@ impl ListCensus {
     ///   상당 부분을 차지하고 라벨-값 쌍보다 넓을 때만 목록으로 봅니다. 어느 쪽도 뚜렷하지 않으면 Unknown 을 돌려주고
     ///   임베딩 근거에 맡깁니다(행이 한두 개뿐인 목록 등).
     ///
+    ///   값을 보여 주는 쌍이 뼈대를 이루면(5쌍 이상) 레코드 묶음은 그 레코드에 딸린 표입니다. 본문을 지배하지 않는 한 상세로 봅니다.
+    ///   이벤트 상세의 추천 상품 5행이 그 경우로, 본문의 절반 가까이를 차지해 목록으로 잘못 읽혔습니다. 검색 양식의 쌍은 세지
+    ///   않으므로 조건이 많은 목록은 그대로 목록입니다.
+    ///
     ///  ── 값이 몇 개뿐인 상세 ──
     ///   기획전이나 후기 상세는 라벨-값이 서너 쌍뿐입니다. 레코드가 하나도 없는데 표시된 값 쌍이 있으면 상세로 봅니다.
     ///   빈 목록은 필터 양식(form_like)과 빈 표가 남으므로 이 판정에 들어오지 않습니다.
@@ -720,9 +778,10 @@ impl ListCensus {
         let share = top.map_or(0.0, |g| g.text_chars() as f32 / self.main_chars.max(1) as f32).min(1.0);
         let pairs: usize = self.groups.iter().map(|g| g.label_value_pairs()).sum::<usize>() + self.section_pairs;
         let shown_pairs: usize = self.groups.iter().filter(|g| !g.form_like).map(|g| g.label_value_pairs()).sum();
-        let verdict = if rows >= LAYOUT_MIN_ROWS && share >= LAYOUT_MIN_SHARE && cells > (pairs * 2) as f32 {
+        let attached = shown_pairs + self.section_pairs >= LAYOUT_MIN_ROWS && share < LAYOUT_DOMINANT_SHARE;
+        let verdict = if !attached && rows >= LAYOUT_MIN_ROWS && share >= LAYOUT_MIN_SHARE && cells > (pairs * 2) as f32 {
             StructuralLayout::List
-        } else if pairs >= LAYOUT_MIN_ROWS && (pairs * 2) as f32 >= cells {
+        } else if attached || (pairs >= LAYOUT_MIN_ROWS && (pairs * 2) as f32 >= cells) {
             StructuralLayout::Detail
         } else if rows == 0 && shown_pairs >= LAYOUT_SPARSE_PAIRS && self.empty_tables.is_empty() {
             StructuralLayout::Detail
@@ -743,10 +802,14 @@ impl ListCensus {
         self.empty_tables.iter().find(|t| t.body_rows <= EMPTY_MAX_BODY_ROWS)
     }
 
-    pub fn decisive_fallback(&self) -> Option<&CensusGroup> {
+    /// 되풀이 구조 하나가 나머지를 압도하면 그것이 목록입니다. 태그는 묻지 않습니다: 표의 행, 카드, `dl` 한 벌이 모두 한 건입니다.
+    ///
+    /// 앱은 이것을 가장 먼저 봅니다. 모델이 적은 제목으로 행을 찾으면 제목이 든 칸이나 상태 탭을 행으로 고르는 일이 많았고
+    /// (12건짜리 목록이 84건), 다른 가게에서 기억한 셀렉터도 같은 잘못을 옮깁니다.
+    pub fn decisive_list(&self) -> Option<&CensusGroup> {
         let data: Vec<&CensusGroup> = self.groups.iter().filter(|g| g.data_grade() && g.exact).collect();
         let top = *data.first()?;
-        if top.tag != "tr" || top.members < FALLBACK_MIN_ROWS || top.avg_cells < FALLBACK_MIN_CELLS {
+        if top.members < FALLBACK_MIN_ROWS || top.avg_cells < FALLBACK_MIN_CELLS {
             return None;
         }
         if top.content_margin.map_or(true, |m| m <= 0.0) {
@@ -786,42 +849,59 @@ impl ListCensus {
         best.map(|(g, _)| g)
     }
 
+    /// `selector` 가 고른 행이 되풀이 구조 하나의 일부일 뿐이면 그 구조. 줄마다 번갈아 붙은 이름 하나만 고르면 기록의 절반이 빠집니다.
+    /// 한두 줄 모자란 것은 머리글이나 합계 줄을 일부러 뺀 것일 수 있어, 셋 중 하나 넘게 빠졌을 때만 그렇다고 봅니다.
+    pub fn whole_of(&self, html: &str, selector: &str) -> Option<&CensusGroup> {
+        let (picked, rows) = picked_records(&Html::parse_document(html), selector)?;
+        self.groups.iter().filter(|g| g.structural_grade() && g.exact).find(|g| {
+            // 두 줄짜리 기록은 첫 줄만 묶음에 들기도, 두 줄 다 들기도 합니다. 그래서 빠진 것은 고른 줄 전부로 셉니다
+            let mine: HashSet<usize> = g.member_order.iter().copied().collect();
+            picked.len() >= 2 && picked.is_subset(&mine) && rows.intersection(&mine).count() * 3 <= mine.len() * 2
+        })
+    }
+
     pub fn shadow_agreement(&self, html: &str, selector: &str) -> Option<(f32, &CensusGroup, usize, usize)> {
         let top = self.groups.iter().find(|g| g.structural_grade())?;
-        let sel = Selector::parse(selector).ok()?;
-        let cell_q = Selector::parse("td, th").ok()?;
-        let doc = Html::parse_document(html);
-        let mut rows = 0usize;
-        let mut pending = 0usize;
-        let mut boa: HashSet<usize> = HashSet::new();
-        for (i, n) in doc.tree.root().descendants().enumerate() {
-            let e = match ElementRef::wrap(n) {
-                Some(e) => e,
-                None => continue,
-            };
-            if !sel.matches(&e) {
-                continue;
-            }
-            rows += 1;
-            if pending > 0 {
-                pending -= 1;
-                continue;
-            }
-            let span = e
-                .select(&cell_q)
-                .filter_map(|c| c.value().attr("rowspan"))
-                .filter_map(|s| s.trim().parse::<usize>().ok())
-                .max()
-                .unwrap_or(1);
-            pending = span.saturating_sub(1);
-            boa.insert(i);
-        }
+        let (boa, rows) = picked_records(&Html::parse_document(html), selector)?;
         let mine: HashSet<usize> = top.member_order.iter().copied().collect();
         let inter = boa.intersection(&mine).count();
         let uni = boa.union(&mine).count().max(1);
-        Some((inter as f32 / uni as f32, top, rows, boa.len()))
+        Some((inter as f32 / uni as f32, top, rows.len(), boa.len()))
     }
+}
 
+/// 셀렉터가 고른 기록들의 첫 줄과, 고른 줄 모두(문서에서의 순서). `rowspan` 으로 이어진 줄은 한 기록입니다.
+fn picked_records(doc: &Html, selector: &str) -> Option<(HashSet<usize>, HashSet<usize>)> {
+    let sel = Selector::parse(selector).ok()?;
+    let cell_q = Selector::parse("td, th").ok()?;
+    let mut pending = 0usize;
+    let (mut picked, mut rows) = (HashSet::new(), HashSet::new());
+    for (i, n) in doc.tree.root().descendants().enumerate() {
+        let e = match ElementRef::wrap(n) {
+            Some(e) => e,
+            None => continue,
+        };
+        if !sel.matches(&e) {
+            continue;
+        }
+        rows.insert(i);
+        if pending > 0 {
+            pending -= 1;
+            continue;
+        }
+        let span = e
+            .select(&cell_q)
+            .filter_map(|c| c.value().attr("rowspan"))
+            .filter_map(|s| s.trim().parse::<usize>().ok())
+            .max()
+            .unwrap_or(1);
+        pending = span.saturating_sub(1);
+        picked.insert(i);
+    }
+    Some((picked, rows))
+}
+
+impl ListCensus {
     pub fn title_excerpt(&self, html: &str) -> Option<TitleExcerpt> {
         let top_idx = self.groups.iter().position(|g| g.structural_grade())?;
         let top = &self.groups[top_idx];

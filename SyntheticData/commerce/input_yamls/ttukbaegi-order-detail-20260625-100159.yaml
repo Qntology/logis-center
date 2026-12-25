@@ -19,6 +19,7 @@ fields:
   amount: 128520
   shipping_fee: 0
   payment_method: 간편결제
+  discount: 14280
   sender_phone: 010-2045-2173
   sender_address: 부산광역시 수영구 광남로 251 13층
   recipient_phone: 010-2045-2173

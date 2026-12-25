@@ -18,6 +18,7 @@ fields:
   amount: 53300
   shipping_fee: 0
   payment_method: 신용카드
+  discount: 0
   sender_phone: 010-3398-9995
   sender_address: 강원특별자치도 춘천시 공지로 292
   recipient_phone: 010-7771-2190

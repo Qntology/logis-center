@@ -11,61 +11,85 @@ items:
 - id,link: RV7011
   status: Hidden
   title: Better than expected, really well finished.
+  goods: Airtight glass container set
   name: Quinn Dorsey
+  rating: 4
   registration_date: '2026-07-14'
 - id,link: RV7022
   status: Hidden
   title: Packed with care and lightweight overall.
+  goods: Vitamin C serum
   name: Jordan Sinclair
+  rating: 3
   registration_date: '2026-07-13'
 - id,link: RV7033
   status: Approved
   title: Second purchase and still sturdy.
+  goods: Linen short-sleeve shirt
   name: Jordan Marsh
+  rating: 3
   registration_date: '2026-06-24'
 - id,link: RV7044
   status: Approved
   title: Better than expected, really sturdy.
+  goods: Fragrance-free body lotion
   name: Sawyer Marsh
+  rating: 5
   registration_date: '2026-06-26'
 - id,link: RV7055
   status: Approved
   title: Packed with care and sturdy overall.
+  goods: Ice gel cooling mat
   name: Sawyer Kendrick
+  rating: 4
   registration_date: '2026-05-29'
 - id,link: RV7066
   status: Pending
   title: Better than expected, really sturdy.
+  goods: Airtight glass container set
   name: Quinn Ashby
+  rating: 5
   registration_date: '2026-08-13'
 - id,link: RV7077
   status: Pending
   title: Second purchase and still lightweight.
+  goods: Toddler tableware set
   name: Emerson Kendrick
+  rating: 5
   registration_date: '2026-06-17'
 - id,link: RV7088
   status: Pending
   title: Second purchase and still well finished.
+  goods: Noise-cancelling wireless earbuds
   name: Harper Ashby
+  rating: 3
   registration_date: '2026-09-13'
 - id,link: RV7099
   status: Approved
   title: Second purchase and still lovely in colour.
+  goods: Scorched brown rice crisps
   name: Emerson Langley
+  rating: 4
   registration_date: '2026-05-11'
 - id,link: RV7110
   status: Hidden
   title: Better than expected, really lightweight.
+  goods: Rechargeable hand warmer
   name: Jordan Dorsey
+  rating: 3
   registration_date: '2026-05-18'
 - id,link: RV7121
   status: Hidden
   title: Better than expected, really lovely in colour.
+  goods: Pet travel carrier
   name: Morgan Sinclair
+  rating: 4
   registration_date: '2026-08-13'
 - id,link: RV7132
   status: Hidden
   title: Packed with care and well finished overall.
+  goods: Linen short-sleeve shirt
   name: Casey Sinclair
+  rating: 4
   registration_date: '2026-07-12'
 title: Product reviews

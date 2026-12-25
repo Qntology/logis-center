@@ -18,6 +18,7 @@ fields:
   amount: 48.0
   shipping_fee: 0.0
   payment_method: Portafoglio digitale
+  discount: 0.0
   sender_phone: +39 360 899 6752
   sender_address: Via Mazzini 104, 10121 Torino
   recipient_phone: +39 345 824 3822

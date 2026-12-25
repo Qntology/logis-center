@@ -19,6 +19,7 @@ fields:
   amount: 1260
   shipping_fee: 0
   payment_method: Platební karta
+  discount: 0
   sender_phone: +420 733 201 990
   sender_address: Zahradní 16, 301 00 Plzeň
   recipient_phone: +420 733 201 990

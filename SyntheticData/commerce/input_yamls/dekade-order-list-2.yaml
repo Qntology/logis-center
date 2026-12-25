@@ -19,6 +19,7 @@ items:
   amount: 11.55
   shipping_fee: 2.05
   payment_method: Digitale portemonnee
+  discount: 1.05
 - id,link: 20261002-100742
   registration_date: '2026-10-02'
   status: Bezorgd
@@ -30,6 +31,7 @@ items:
   amount: 64.75
   shipping_fee: 0.0
   payment_method: Bankoverschrijving
+  discount: 0.0
 - id,link: 20260623-100795
   registration_date: '2026-06-23'
   status: Bezorgd
@@ -41,6 +43,7 @@ items:
   amount: 56.52
   shipping_fee: 0.0
   payment_method: Creditcard
+  discount: 6.28
 - id,link: 20260805-100848
   registration_date: '2026-08-05'
   status: Geretourneerd
@@ -52,6 +55,7 @@ items:
   amount: 38.43
   shipping_fee: 0.0
   payment_method: Creditcard
+  discount: 4.27
 - id,link: 20260522-100901
   registration_date: '2026-05-22'
   status: Verzonden
@@ -63,6 +67,7 @@ items:
   amount: 136.44
   shipping_fee: 0.0
   payment_method: Creditcard
+  discount: 15.16
 - id,link: 20260617-100954
   registration_date: '2026-06-17'
   status: Bezorgd
@@ -74,6 +79,7 @@ items:
   amount: 15.0
   shipping_fee: 2.05
   payment_method: Digitale portemonnee
+  discount: 0.0
 - id,link: 20260809-101007
   registration_date: '2026-08-09'
   status: Bezorgd
@@ -85,6 +91,7 @@ items:
   amount: 270.2
   shipping_fee: 0.0
   payment_method: Creditcard
+  discount: 0.0
 - id,link: 20260725-101060
   registration_date: '2026-07-25'
   status: Geannuleerd
@@ -95,6 +102,7 @@ items:
   amount: 180.3
   shipping_fee: 0.0
   payment_method: Creditcard
+  discount: 0.0
 - id,link: 20260812-101113
   registration_date: '2026-08-12'
   status: Verzonden
@@ -106,6 +114,7 @@ items:
   amount: 79.55
   shipping_fee: 0.0
   payment_method: Creditcard
+  discount: 0.0
 - id,link: 20260801-101166
   registration_date: '2026-08-01'
   status: Verzonden
@@ -117,6 +126,7 @@ items:
   amount: 105.3
   shipping_fee: 0.0
   payment_method: Digitale portemonnee
+  discount: 0.0
 - id,link: 20260913-101219
   registration_date: '2026-09-13'
   status: Betaald
@@ -127,6 +137,7 @@ items:
   amount: 90.35
   shipping_fee: 0.0
   payment_method: Creditcard
+  discount: 0.0
 - id,link: 20261001-101272
   registration_date: '2026-10-01'
   status: Wacht op betaling
@@ -137,4 +148,5 @@ items:
   amount: 35.15
   shipping_fee: 0.0
   payment_method: Creditcard
+  discount: 0.0
 title: Bestellingen

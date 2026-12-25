@@ -19,6 +19,7 @@ fields:
   amount: 8650
   shipping_fee: 0
   payment_method: クレジットカード
+  discount: 0
   sender_phone: 090-3874-0559
   sender_address: 〒460-0008 愛知県名古屋市中区本町8-20-12
   recipient_phone: 090-3079-7111
