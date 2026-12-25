@@ -8604,6 +8604,18 @@ pub fn raw_chunk_spans(words: &[&str]) -> Vec<(usize, usize, String)> {
     spans
 }
 
+/// 어떤 기록을 묻는지 정하는 투표에 나가는 조각. 달 이름은 기록의 종류를 말해 주지 않는데도 'in april' 이 가장 센 표를 던져, 그 옆에서
+/// 주문이라고 말하는 'bestellingen in' 을 지웠습니다. 그래서 기간의 낱말이 든 조각은, 다른 조각에 없는 낱말도 들어 있을 때만 남깁니다.
+pub fn spans_that_say_the_kind(words: &[&str], period: &[usize]) -> Vec<(usize, usize, String)> {
+    let mut spans = raw_chunk_spans(words);
+    let says_when = |(start, end, _): &(usize, usize, String)| period.iter().any(|token| (*start..*end).contains(token));
+    let heard: std::collections::HashSet<usize> = spans.iter().filter(|span| !says_when(span)).flat_map(|(start, end, _)| *start..*end).chain(period.iter().copied()).collect();
+    if (0..words.len()).any(|i| !period.contains(&i)) {
+        spans.retain(|span| !says_when(span) || (span.0..span.1).any(|i| !heard.contains(&i)));
+    }
+    spans
+}
+
 /// 🌟 [EMBED-PREFETCH] 연속 단어 창(길이 min_len..=max_len) 텍스트. 추측성 프리패치용.
 pub fn contiguous_windows(words: &[&str], min_len: usize, max_len: usize) -> Vec<String> {
     let mut out = Vec::new();
@@ -9017,6 +9029,19 @@ mod record_pair_tests {
         let found = whole.within(&question, &part).unwrap();
         assert_eq!((found.start, found.end, found.tokens), (whole.start, whole.end, vec![0]));
         assert!(whole.within(&question, &words("zendingen die in")).is_none() && whole.within(&question, &[]).is_none());
+    }
+
+    #[test]
+    fn a_month_has_no_vote_on_the_kind_of_record() {
+        let spans = |text: &str, period: &[usize]| {
+            let words: Vec<&str> = text.split(' ').collect();
+            spans_that_say_the_kind(&words, period).into_iter().map(|(_, _, text)| text).collect::<Vec<_>>()
+        };
+        assert_eq!(spans("bestellingen in april Slimme activiteitentracker", &[2]), ["bestellingen in", "Slimme activiteitentracker"]);
+        assert_eq!(spans("Taylor Marsh 6월에 주문", &[2]), ["Taylor Marsh", "Taylor Marsh 6월에 주문", "Marsh 6월에 주문", "6월에 주문"], "주문은 달과 함께만 조각이 됩니다");
+        assert_eq!(spans("6월에 주문", &[0]), ["6월에 주문"]);
+        assert_eq!(spans("2026년 6월에", &[0, 1]), ["2026년 6월에"], "기간뿐인 질문도 조각을 잃지 않습니다");
+        assert_eq!(spans("orders with a refund", &[]).len(), 6, "기간이 없으면 그대로입니다");
     }
 
     /// 무역 서류에는 두 당사자의 이름과 주소가 있습니다. 같은 라벨이 두 번 나온다고 쌍을 모두 버리면 서류에서 아무것도 읽지 못합니다

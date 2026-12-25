@@ -376,7 +376,7 @@ impl crate::model::LogisModel {
         //    기존에는 n-gram 마다 get_embedding 을 1건씩(spawn_blocking + NVML + 배치 1 순전파)
         //    불렀습니다(10단어 질의 = 42회). 한 번의 배치로 전부 임베딩합니다.
         //    get_embedding_batch 는 get_embedding 과 같은 순전파·같은 캐시를 쓰므로 벡터가 같습니다.
-        let span_list = crate::utils::ai_utils::raw_chunk_spans(&words);
+        let span_list = crate::utils::ai_utils::spans_that_say_the_kind(&words, question_period.as_ref().map_or(&[], |p| p.tokens.as_slice()));
         if cancel_token.load(std::sync::atomic::Ordering::Relaxed) {
             emit_term("[ENGINE] 🛑 Task cancelled by user. Terminating safely.");
             return Ok(json!({ "context": [], "cancelled": true }));
