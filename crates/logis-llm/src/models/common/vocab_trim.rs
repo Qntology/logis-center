@@ -551,7 +551,8 @@ pub fn ascii_core_for(tok: &tokenizers::Tokenizer, vocab: usize) -> Arc<BTreeSet
     arc
 }
 
-/// Expand prompt tokens with 1-hop spacing/punctuation variants (e.g., `"foo"` <-> `" foo"`) via O(1) vocab lookup.
+/// Expand prompt tokens with 1-hop spacing/punctuation variants (e.g., `"foo"` <-> `" foo"`) via O(1) vocab lookup,
+/// and with the pieces of every word of the prompt as an answer writes it.
 pub fn expand_prompt_context_ids(
     tok: &tokenizers::Tokenizer,
     pieces: &[Vec<u8>],
@@ -604,6 +605,18 @@ pub fn expand_prompt_context_ids(
                         }
                     }
                 }
+            }
+        }
+    }
+    // A document has its words after a space, an answer in JSON after a quotation mark, and the two are cut into different
+    // pieces: ` Copper` + `leaf`, but `"C` + `opper` + `leaf`. Without `opper` the model writes "Cupperleaf".
+    let text: Vec<u8> = base_ids.iter().filter_map(|&id| pieces.get(id as usize)).flatten().copied().collect();
+    let text = String::from_utf8_lossy(&text);
+    let words: BTreeSet<&str> = text.split(|c: char| !c.is_alphabetic()).filter(|word| !word.is_empty()).collect();
+    for word in words {
+        for written in [word.to_string(), format!("\"{word}")] {
+            if let Ok(cut) = tok.encode(written, false) {
+                out.extend(cut.get_ids().iter().copied().filter(|&id| (id as usize) < vocab));
             }
         }
     }
@@ -3075,12 +3088,14 @@ pub fn refresh_for_ids(
         None => format!("{}:{}", rule.label(), langs.label()),
     };
 
-    if let Some(h) = slot.as_ref() {
-        if h.label == label
-            && (prompt_ids.is_empty() && compact_k.is_none()
-                || (!prompt_ids.is_empty()
-                    && prompt_ids.iter().all(|&id| (id as usize) >= h.vocab || h.row_of(id).is_some())))
-        {
+    if let Some(h) = slot.as_ref().filter(|h| h.label == label) {
+        let enough = if prompt_ids.is_empty() {
+            compact_k.is_none()
+        } else {
+            let base = kinds_and_pieces(tok, src.rows);
+            expand_prompt_context_ids(tok, &base.1, prompt_ids, src.rows).iter().all(|&id| h.row_of(id).is_some())
+        };
+        if enough {
             return Ok(());
         }
     }
@@ -3127,6 +3142,28 @@ mod tests {
         assert!(ko_hanja.hangul && ko_hanja.hanja && !ko_hanja.cjk, "{ko_hanja:?}");
         let zh = langs_of_document("给水泵压力");
         assert!(zh.cjk && !zh.hanja, "{zh:?}");
+    }
+
+    /// The paper has ` Copperleaf`, the answer `"Copperleaf`: one word, cut in two ways.
+    #[test]
+    fn a_word_of_the_prompt_can_be_written_after_a_quotation_mark() {
+        let merges = [("Ġ", "C"), ("o", "p"), ("op", "p"), ("e", "r"), ("opp", "er"), ("ĠC", "opper"), ("l", "e"), ("le", "a"), ("lea", "f")];
+        let letters = ["Ġ", "C", "o", "p", "e", "r", "l", "a", "f", "\""].map(String::from);
+        let vocab: Vec<String> = letters.into_iter().chain(merges.iter().map(|(a, b)| format!("{a}{b}"))).collect();
+        let bpe = tokenizers::models::bpe::BPE::new(
+            vocab.iter().enumerate().map(|(i, piece)| (piece.clone(), i as u32)).collect(),
+            merges.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect(),
+        );
+        let mut tok = tokenizers::Tokenizer::new(bpe);
+        tok.with_pre_tokenizer(Some(tokenizers::pre_tokenizers::byte_level::ByteLevel::new(false, true, true)));
+        let cut = |text: &str| tok.encode(text, false).unwrap().get_tokens().to_vec();
+        assert_eq!((cut(" Copperleaf"), cut("\"Copperleaf")), (vec!["ĠCopper".to_string(), "leaf".into()], vec!["\"".to_string(), "C".into(), "opper".into(), "leaf".into()]));
+
+        let pieces: Vec<Vec<u8>> = (0..vocab.len() as u32).map(|id| token_bytes(&tok, id)).collect();
+        let prompt = tok.encode(" Copperleaf", false).unwrap().get_ids().to_vec();
+        let kept = expand_prompt_context_ids(&tok, &pieces, &prompt, vocab.len());
+        let missing: Vec<String> = cut("\"Copperleaf").into_iter().filter(|p| p != "\"" && !kept.contains(&tok.token_to_id(p).unwrap())).collect();
+        assert!(missing.is_empty(), "the answer cannot be written without {missing:?}");
     }
 
     #[test]

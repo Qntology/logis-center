@@ -94,7 +94,7 @@ fn collect_title_candidates(pug: &str, band_ratio: f32) -> Vec<TitleCandidate> {
     let band = (((scan_cap as f32) * band_ratio).ceil() as usize)
         .max(1)
         .min(scan_cap);
-    let pairs = crate::utils::ai_utils::collect_detail_label_value_pairs(&scan);
+    let pairs = crate::utils::ai_utils::collect_record_pairs(&scan);
     let mut consumed: std::collections::HashSet<usize> = std::collections::HashSet::new();
     for p in pairs.iter() {
         consumed.insert(p.primary_line);
@@ -1105,6 +1105,30 @@ struct PartySectionEvidence {
     kinds: Vec<Option<&'static str>>,
 }
 
+impl PartySectionEvidence {
+    /// May a line under this heading fill the field? The sender's fields take nothing from the block of the consignee or of the carrier,
+    /// and the name in the sender's block is the sender's, not one of the other parties.
+    fn may_hold(&self, section: &str, field: &str) -> bool {
+        let Some(k) = self.sections.iter().position(|known| known == section.trim()) else { return true };
+        let owner = self.main_roles.iter().position(|(role, ..)| field.starts_with(&format!("{role}_")));
+        match (owner, self.verdicts[k]) {
+            (_, PartyRole::Undecided) | (None, PartyRole::Other) => true,
+            (None, PartyRole::Main(_)) => !matches!(field, "party_name" | "party_address"),
+            (Some(_), PartyRole::Other) => false,
+            (Some(owner), PartyRole::Main(party)) => owner == party,
+        }
+    }
+}
+
+/// 제목이 조각마다 한 주요 당사자의 이름과 글자까지 같으면("荷送人・輸出者") 견줄 것 없이 그 당사자입니다. 이름은 소문자 낱말을 빈칸으로 이은 꼴입니다
+fn party_named(heading: &str, parties: &[std::collections::HashSet<String>], roles: &std::collections::HashSet<String>) -> Option<usize> {
+    let word = |part: &str| part.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).map(str::to_lowercase).collect::<Vec<_>>().join(" ");
+    let parts: Vec<String> = heading.split(['・', '·', '/', '／', '|', '&', '、', ',']).map(word).filter(|part| !part.is_empty()).collect();
+    let mut named = (0..parties.len()).filter(|&p| !parts.is_empty() && parts.iter().all(|part| parties[p].contains(part) && !roles.contains(part)));
+    let party = named.next()?;
+    named.next().is_none().then_some(party)
+}
+
 fn party_section_evidence(
     detail_pairs: &[crate::utils::ai_utils::DetailPair],
     unique_section: &[String],
@@ -1286,7 +1310,9 @@ fn party_section_evidence(
         let role_hit = role_lex.iter().any(|p| grams.contains(p));
         let max_main = comps.iter().copied().fold(f32::MIN, f32::max);
         let positives: Vec<usize> = (0..comps.len()).filter(|&m| comps[m] > 0.0).collect();
-        let verdict = if role_sim > main_sim {
+        let verdict = if let Some(party) = party_named(s, &main_lex, &role_lex) {
+            PartyRole::Main(party)
+        } else if role_sim > main_sim {
             let lexical = role_hit && main_hits.is_empty();
             if lexical || (max_main <= 0.0 && -max_main >= spread) {
                 PartyRole::Other
@@ -1709,6 +1735,64 @@ fn reconcile_party_sections(
     }
 }
 
+/// The labels and values of a page, each with the heading it stands under, and how many headings were not marked as such.
+fn page_pairs(pug_lines: &[String]) -> (Vec<crate::utils::ai_utils::DetailPair>, usize) {
+    let lines: Vec<&str> = pug_lines.iter().map(|line| line.as_str()).collect();
+    let mut pairs = crate::utils::ai_utils::collect_record_pairs(&lines);
+    let anchors: Vec<(usize, usize)> = pairs.iter().map(|p| (p.label_line, p.primary_line)).collect();
+    let mut recovered = 0;
+    for (pair, section) in pairs.iter_mut().zip(recover_pair_sections(&anchors, pug_lines)) {
+        if pair.section.trim().is_empty() && !section.is_empty() {
+            pair.section = section;
+            recovered += 1;
+        }
+    }
+    (pairs, recovered)
+}
+
+/// The number at the foot of a page is no heading of a row, though it counts too
+const PAGE_WORDS: [&str; 11] = ["page", "seite", "pagina", "página", "strana", "ページ", "페이지", "쪽", "页", "頁", "صفحة"];
+
+/// What the next page goes on with: the last heading of this page, also when nothing stands under it here any more ("[ Item 1 ]" on the
+/// last line), or else the heading of the last pair. A line is a heading if it is marked as one, ends with a colon or counts the rows.
+fn heading_at_the_end(pug_lines: &[String], pairs: &[crate::utils::ai_utils::DetailPair]) -> String {
+    let after = pairs.iter().map(|p| p.cell_end.max(p.primary_line) + 1).max().unwrap_or(0).min(pug_lines.len());
+    let left = pug_lines[after..].iter().rev().find_map(|line| {
+        let (_, tag, _, text) = crate::utils::ai_utils::pug_line_parts(line);
+        let text = text.trim();
+        let counts_rows = || {
+            let numbers = text.split(|c: char| !c.is_ascii_digit()).filter(|part| !part.is_empty()).count();
+            let said = text.to_lowercase();
+            numbers == 1 && is_row_index_section(text) && text.chars().any(char::is_alphabetic) && text.chars().count() <= 24 && !PAGE_WORDS.iter().any(|word| said.contains(word))
+        };
+        let heading = crate::utils::ai_utils::is_heading_tag(&tag) || text.ends_with([':', '：']) || counts_rows();
+        heading.then(|| text.trim_end_matches([':', '：']).trim().to_string()).filter(|text| text.chars().count() > 1)
+    });
+    left.or_else(|| pairs.iter().rev().map(|p| p.section.trim().to_string()).find(|section| !section.is_empty())).unwrap_or_default()
+}
+
+/// The number of another paper is no date: "Cover commences 11 Jun 2026" had become the invoice an insurance policy refers to
+fn is_a_date_for_a_number(field: &str, value: &str) -> bool {
+    field.starts_with("reference_") && crate::utils::ai_utils::has_date_shape(value)
+}
+
+/// The label stands letter for letter among the names of the field
+fn is_own_name(label: &str, names: &[String]) -> bool {
+    let label = crate::utils::ai_utils::trade_title_key(label);
+    names.iter().any(|name| crate::utils::ai_utils::trade_title_key(name) == label)
+}
+
+/// A label that is a name of one field, and of no other that could take the value, is that field's. By meaning alone "陸揚港" (port of
+/// discharge) lies as near to the port of loading, and what is left open is asked of a small model, which mixed the two up.
+fn field_of_own_name(label: &str, names: &[Vec<String>], could: impl Fn(usize) -> bool) -> Option<usize> {
+    let mut owners = (0..names.len()).filter(|&f| could(f) && is_own_name(label, &names[f]));
+    let owner = owners.next()?;
+    owners.next().is_none().then_some(owner)
+}
+
+/// How much the name of its own lifts a field above the others. More than the widest noise margin (0.042) that was seen.
+const OWN_NAME: f32 = 0.1;
+
 fn recover_pair_sections(anchors: &[(usize, usize)], pug_lines: &[String]) -> Vec<String> {
     let mut consumed: std::collections::HashSet<usize> = std::collections::HashSet::new();
     for (label_line, primary_line) in anchors.iter() {
@@ -1785,7 +1869,8 @@ fn merge_trading_page_map(
             Value::Null => true,
             Value::String(s) => crate::model::merge::is_schema_echo(s),
             Value::Array(a) => a.is_empty(),
-            Value::Object(o) => o.is_empty(),
+            // 품목이 없는 쪽에 품목을 물으면 모델은 칸이 모두 빈 행을 하나 냅니다. 그것은 품목이 아닙니다
+            Value::Object(o) => logis_schema::json_order::sorted_values(o).all(is_empty_val),
             _ => false,
         }
     }
@@ -1801,8 +1886,8 @@ fn merge_trading_page_map(
     //   merge_json_manual 이 그것을 원소로 '추가' 하기 때문에 한 품목이 두 행이 됩니다.
     //
     //  ── 판정 규칙 (전부 구조) ──
-    //   R1 두 행의 '값이 있는 키 집합' 이 교집합 0 이어야 합니다.
-    //      (같은 축을 둘 다 갖고 있으면 서로 다른 품목이므로 절대 합치지 않습니다)
+    //   R1 두 행이 함께 가진 축의 값은 모두 같아야 합니다.
+    //      (같은 축에 다른 값을 갖고 있으면 서로 다른 품목이므로 절대 합치지 않습니다)
     //   R2 두 행 모두 '행 정체성 축'(description / item_code / container_number)을
     //      동시에 갖고 있으면 합치지 않습니다. 정체성이 둘이면 품목도 둘입니다.
     //   R3 인접한 행끼리만 봅니다. 표의 행 순서가 곧 품목 순서이기 때문입니다.
@@ -1819,6 +1904,9 @@ fn merge_trading_page_map(
             None => Vec::new(),
         }
     }
+    fn lower_alnum_of(value: &Value) -> String {
+        crate::utils::ai_utils::trade_title_key(&value.as_str().map_or_else(|| value.to_string(), str::to_string))
+    }
     fn try_fold_fragment_rows(arr: &mut Vec<Value>) -> usize {
         if arr.len() < 2 { return 0; }
         let ident = row_identity_keys();
@@ -1828,8 +1916,9 @@ fn merge_trading_page_map(
             let a_keys = filled_keys(&arr[i]);
             let b_keys = filled_keys(&arr[i + 1]);
             if a_keys.is_empty() || b_keys.is_empty() { i += 1; continue; }
-            let overlap = a_keys.iter().any(|k| b_keys.iter().any(|x| x == k));
-            if overlap { i += 1; continue; }
+            // 같은 축에 같은 값이면 같은 품목의 조각일 수 있습니다: 한 쪽에 이름과 관세 번호, 다음 쪽에 관세 번호와 수량
+            let conflict = a_keys.iter().any(|k| b_keys.contains(k) && lower_alnum_of(&arr[i][k]) != lower_alnum_of(&arr[i + 1][k]));
+            if conflict { i += 1; continue; }
             let a_ident = a_keys.iter().any(|k| ident.iter().any(|x| x == k));
             let b_ident = b_keys.iter().any(|k| ident.iter().any(|x| x == k));
             if a_ident && b_ident { i += 1; continue; }
@@ -1868,6 +1957,11 @@ fn merge_trading_page_map(
         }
     }
 
+    let names_of = |map: &serde_json::Map<String, Value>| -> std::collections::HashSet<String> {
+        map.get(SURE_KEY).and_then(|v| v.as_array()).into_iter().flatten().filter_map(|v| v.as_str().map(str::to_string)).collect()
+    };
+    // 뒤쪽에서 라벨과 함께 읽은 값은, 그 라벨이 없던 앞쪽에서 모델이 넘겨짚은 값보다 낫습니다
+    let better: std::collections::HashSet<String> = names_of(source).difference(&names_of(target)).cloned().collect();
     for (cat, src_val) in logis_schema::json_order::sorted_iter(source) {
         if cat == CARRY_ROWS_KEY { continue; }
 
@@ -1900,7 +1994,7 @@ fn merge_trading_page_map(
                     if is_empty_val(v) { continue; }
                     let need = match tgt_obj.get(k) {
                         None => true,
-                        Some(cur) => is_empty_val(cur),
+                        Some(cur) => is_empty_val(cur) || better.contains(k),
                     };
                     if need { tgt_obj.insert(k.clone(), v.clone()); }
                 }
@@ -2156,96 +2250,6 @@ pub(crate) fn normalize_trading_data(item: &mut Value, doc_lang: &str) {
     }
 }
 
-fn pdf_page_to_structured_html(page_text: &str) -> (String, usize) {
-    fn esc(s: &str) -> String {
-        s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
-    }
-
-    fn is_label_like(s: &str) -> bool {
-        let t = s.trim();
-        if t.is_empty() { return false; }
-        if t.chars().count() > 40 { return false; }
-        if !t.chars().any(|c| c.is_alphabetic()) { return false; }
-        
-        let digits = t.chars().filter(|c| c.is_ascii_digit()).count();
-        let alnum = t.chars().filter(|c| c.is_alphanumeric()).count().max(1);
-        digits * 2 < alnum
-    }
-
-    
-    fn split_by_colon(line: &str) -> Option<(String, String)> {
-        let chars: Vec<char> = line.chars().collect();
-        for (i, c) in chars.iter().enumerate() {
-            if *c != ':' && *c != '：' { continue; }
-            if i == 0 { continue; }
-            let head: String = chars[..i].iter().collect();
-            let tail: String = chars[i + 1..].iter().collect();
-
-            
-            if tail.starts_with("//") { continue; }
-            
-            let prev_digit = chars[i - 1].is_ascii_digit();
-            let next_digit = chars.get(i + 1).map_or(false, |c| c.is_ascii_digit());
-            if prev_digit && next_digit { continue; }
-
-            if !is_label_like(&head) { continue; }
-            return Some((head.trim().to_string(), tail.trim().to_string()));
-        }
-        None
-    }
-
-    
-    fn split_by_gap(line: &str) -> Option<(String, String)> {
-        let chars: Vec<char> = line.chars().collect();
-        let mut run = 0usize;
-        for i in 0..chars.len() {
-            if chars[i] == '\t' {
-                run = 2;
-            } else if chars[i] == ' ' {
-                run += 1;
-            } else {
-                if run >= 2 {
-                    let head: String = chars[..i].iter().collect();
-                    let tail: String = chars[i..].iter().collect();
-                    if is_label_like(&head) && !tail.trim().is_empty() {
-                        return Some((head.trim().to_string(), tail.trim().to_string()));
-                    }
-                }
-                run = 0;
-            }
-        }
-        None
-    }
-
-    let mut rows = String::new();
-    let mut pair_cnt = 0usize;
-
-    for raw in page_text.lines() {
-        let line = raw.trim_end();
-        if line.trim().is_empty() { continue; }
-
-        let pair = split_by_colon(line).or_else(|| split_by_gap(line));
-
-        match pair {
-            Some((label, value)) if !value.is_empty() => {
-                rows.push_str(&format!(
-                    "<tr><th scope=\"row\">{}</th><td>{}</td></tr>\n",
-                    esc(&label), esc(&value)
-                ));
-                pair_cnt += 1;
-            },
-            _ => {
-                
-                rows.push_str(&format!(
-                    "<tr><td colspan=\"2\">{}</td></tr>\n",
-                    esc(line.trim())
-                ));
-            }
-        }
-    }
-
-    (format!("<table>\n{}</table>", rows), pair_cnt)
-}
 
 /// 🌟 [TRADE LABEL BANKS] 첫 페이지 PLINKO 와 연속 페이지가 같은 라벨 · 편견 뱅크를 쓰도록 한 곳에서 만듭니다.
 struct TradeLabelBanks {
@@ -2412,25 +2416,12 @@ async fn extract_continuation_page(
     };
     let pug_lines: Vec<String> = content_pug.lines().map(|s| s.to_string()).collect();
     let pug_lines_ref: Vec<&str> = pug_lines.iter().map(|s| s.as_str()).collect();
-    let mut detail_pairs = crate::utils::ai_utils::collect_detail_label_value_pairs(&pug_lines_ref);
-    {
-        let anchors: Vec<(usize, usize)> = detail_pairs.iter()
-            .map(|p| (p.label_line, p.primary_line)).collect();
-        let recovered_secs = recover_pair_sections(&anchors, &pug_lines);
-        let mut recovered = 0usize;
-        for (i, p) in detail_pairs.iter_mut().enumerate() {
-            if !p.section.trim().is_empty() { continue; }
-            let s = match recovered_secs.get(i) { Some(s) => s, None => continue };
-            if s.is_empty() { continue; }
-            p.section = s.clone();
-            recovered += 1;
-        }
-        if recovered > 0 {
-            emit_term(&format!(
-                "  🧭 [SECTION RECOVERY / CONTINUATION] {}페이지 섹션 {}개 복원",
-                page_idx + 1, recovered
-            ));
-        }
+    let (mut detail_pairs, recovered) = page_pairs(&pug_lines);
+    if recovered > 0 {
+        emit_term(&format!(
+            "  🧭 [SECTION RECOVERY / CONTINUATION] {}페이지 섹션 {}개 복원",
+            page_idx + 1, recovered
+        ));
     }
     // ⑤ 쪽 첫머리의 섹션 없는 줄은 앞 페이지의 마지막 섹션에 속합니다.
     let mut carried_pair: Vec<bool> = vec![false; detail_pairs.len()];
@@ -2449,12 +2440,7 @@ async fn extract_continuation_page(
             ));
         }
     }
-    let last_section = detail_pairs
-        .iter()
-        .rev()
-        .map(|p| p.section.trim().to_string())
-        .find(|s| !s.is_empty())
-        .unwrap_or_else(|| carry_section.to_string());
+    let last_section = Some(heading_at_the_end(&pug_lines, &detail_pairs)).filter(|s| !s.is_empty()).unwrap_or_else(|| carry_section.to_string());
     emit_term(&format!(
         "  🧷 [CONTINUATION PAIR] {}페이지 구조적 라벨-값 페어 {}개 확보 (doc_type='{}')",
         page_idx + 1, detail_pairs.len(), doc_type
@@ -2506,6 +2492,8 @@ async fn extract_continuation_page(
         "  ✅ [CONTINUATION] {}페이지에서 {}개 필드를 앞 문서 '{}' 에 병합합니다. (LLM 호출 0회)",
         page_idx + 1, assigned, doc_type
     ));
+    let sure: Vec<String> = logis_schema::json_order::sorted_values(&out).filter_map(|v| v.as_object()).flat_map(|o| logis_schema::json_order::sorted_keys(o).cloned().collect::<Vec<_>>()).collect();
+    out.insert(SURE_KEY.to_string(), json!(sure));
     Ok((out, last_section))
 }
 
@@ -2597,8 +2585,8 @@ fn assign_continuation_pairs(
             } else {
                 crate::utils::ai_utils::max_pool_sim(&leaf_embs[h], &banks.prej_embs[f])
             };
-            if crate::utils::ai_utils::prejudice_dominates(own, prej, f_cohesion) { continue; }
-            if !crate::utils::ai_utils::field_value_matches(fname, f_fmt, &vals[h]) { continue; }
+            if crate::utils::ai_utils::prejudice_dominates(own, prej, f_cohesion) && !is_own_name(&labels[h], &banks.label_texts[f]) { continue; }
+            if is_a_date_for_a_number(fname, &vals[h]) || !crate::utils::ai_utils::field_value_matches(fname, f_fmt, &vals[h]) { continue; }
             if f_fmt == crate::utils::ai_utils::FieldFormat::Enum
                 && crate::utils::ai_utils::is_pure_numeric_value(&vals[h]) {
                 continue;
@@ -2628,6 +2616,12 @@ fn assign_continuation_pairs(
             if leaf_raw[f][h] < 0.0 { continue; }
             let sec_term = if qualified && sec_cnt > 1 && sec_raw[f][h] >= 0.0 { sec_raw[f][h] - sec_mean } else { 0.0 };
             matrix[f][h] = leaf_raw[f][h] + SECTION_WEIGHT * sec_term;
+        }
+        // The name of a party stands in several blocks, so there the heading decides. The rows of a table repeat their labels too
+        if !qualified || row_index_section[h] {
+            if let Some(f) = field_of_own_name(&labels[h], &banks.label_texts, |f| matrix[f][h] >= 0.0) {
+                matrix[f][h] += OWN_NAME;
+            }
         }
     }
 
@@ -2953,8 +2947,9 @@ fn assign_continuation_pairs(
                 emit_term(&format!(
                     "    🧾 [CONTINUATION CARRY ROW] {} 필드 {}개를 앞 페이지 마지막 행에 채웁니다.", arr_key, n
                 ));
-            } else if is_doc_level && n < 2 {
+            } else if is_doc_level && n < 2 && !["description", "item_code"].iter().any(|name| row.contains_key(*name)) {
                 // 행 섹션 밖(문서 수준)에서 1개 필드만 남은 경우는 총계 오배정 유령 행을 막기 위해 추가하지 않습니다.
+                // 이름이나 번호는 총계가 아닙니다: 선하증권과 보험증권은 화물을 "Description of goods" 한 줄로만 말합니다.
                 continue;
             } else if let Some(arr) = out.get_mut(arr_key).and_then(|v| v.as_array_mut()) {
                 arr.push(Value::Object(row));
@@ -2972,6 +2967,8 @@ fn assign_continuation_pairs(
 
 /// 연속 페이지 맵에서 '앞 페이지 마지막 행을 채울 값' 을 담는 키입니다(merge_trading_page_map 이 소비).
 const CARRY_ROWS_KEY: &str = "__carry_rows";
+/// 쪽의 맵에서 모델이 아니라 인쇄된 라벨로 정한 필드의 이름들입니다. 저장하기 전에 뺍니다.
+const SURE_KEY: &str = "__sure";
 pub async fn process_trading_task(
     task: Task,
     store_mutex: &Arc<Mutex<Option<VectorStore>>>,
@@ -3148,19 +3145,20 @@ pub async fn process_trading_task(
         let _ = app_handle.emit("extraction-progress", &payload);
         log_task_progress(app_handle, &task.id, &payload);
 
-        let pages = crate::parsers::extract_document_pages(file_path)
+        // 일반 문서와 같은 리더(louis-vision)가 쪽마다 읽습니다. 표는 표로, `라벨: 값` 줄은 라벨과 값으로 옵니다.
+        let pages = crate::parsers::document_pages_html(file_path)
             .map_err(|e| anyhow::anyhow!("Trading document parsing failed: {}", e))?;
 
         let mut out: Vec<String> = Vec::with_capacity(pages.len());
         let mut total_pairs = 0usize;
-        for (pi, page_text) in pages.iter().enumerate() {
-            if page_text.trim().is_empty() {
+        for (pi, page) in pages.into_iter().enumerate() {
+            if page.is_empty() {
                 emit_term(&format!("[TRADING] ⚪ {}페이지는 추출 가능한 텍스트가 없어 건너뜁니다.", pi + 1));
                 continue;
             }
-            let (fake_html, pair_cnt) = pdf_page_to_structured_html(page_text);
-            total_pairs += pair_cnt;
-            out.push(format!("<html><body>{}</body></html>", fake_html));
+            let pug = parsing::convert_to_clean_pug(&page, PugMode::ListMode, None);
+            total_pairs += page_pairs(&pug.lines().map(str::to_string).collect::<Vec<_>>()).0.len();
+            out.push(page);
         }
         if out.is_empty() {
             return Err(anyhow::anyhow!(
@@ -3315,22 +3313,8 @@ pub async fn process_trading_task(
         // ── ② 자기 문서번호 라벨 축 ──
         let mut self_id_top = f32::MIN;
         {
-            let pairs_all: Vec<&str> = light_pug.lines().collect();
-            let lines_owned: Vec<String> = pairs_all.iter().map(|s| s.to_string()).collect();
-            let dp = crate::utils::ai_utils::collect_detail_label_value_pairs(&pairs_all);
-            let anchors: Vec<(usize, usize)> = dp.iter().map(|p| (p.label_line, p.primary_line)).collect();
-            let recovered = recover_pair_sections(&anchors, &lines_owned);
-            let sections: Vec<String> = dp
-                .iter()
-                .enumerate()
-                .map(|(i, p)| {
-                    if p.section.trim().is_empty() {
-                        recovered.get(i).cloned().unwrap_or_default()
-                    } else {
-                        p.section.clone()
-                    }
-                })
-                .collect();
+            let (dp, _) = page_pairs(&light_pug.lines().map(str::to_string).collect::<Vec<_>>());
+            let sections: Vec<String> = dp.iter().map(|p| p.section.clone()).collect();
             let first_row_line: Option<usize> = dp
                 .iter()
                 .enumerate()
@@ -3596,6 +3580,7 @@ pub async fn process_trading_task(
     }
 
     let mut title_scores: Vec<(String, f32)> = Vec::new();
+    let mut declared: Option<String> = None;
     {
         let cands = collect_title_candidates(&light_pug, 0.30);
         emit_term(&format!("  🪪 [TITLE CANDIDATES] 상단 밴드 표제 후보 {}개 수집", cands.len()));
@@ -3645,6 +3630,13 @@ pub async fn process_trading_task(
                     if keep { "표제 후보 유지" } else { "참조/비표제 라벨 → 제외" }
                 ));
             }
+            // A paper that names its own form is that form. Compared by meaning, a Japanese "marine cargo insurance policy" was a bill of lading.
+            let said: Vec<&str> = cands
+                .iter()
+                .filter(|c| !c.label.trim().is_empty() && label_is_title.get(&humanize(&c.label)).copied().unwrap_or(false))
+                .map(|c| c.value.as_str())
+                .collect();
+            declared = crate::utils::ai_utils::declared_trade_code(&said).filter(|code| code != "TRACKING");
             // 🌟 [T-1] 값 축 후보를 강가중군과 약가중군으로 나눕니다.
             let mut raw_value_texts: Vec<String> = Vec::new();
             let mut raw_value_is_headless: Vec<bool> = Vec::new();
@@ -3982,7 +3974,10 @@ pub async fn process_trading_task(
     
     
     
-    let doc_type = if codes.len() == 1 {
+    let doc_type = if let Some(code) = declared {
+        emit_term(&format!("  🪪 [TRADE CODE DECLARED] 서류가 제 종류를 '{}' 라고 밝힙니다. (코사인은 '{}')", code, cosine_code));
+        code
+    } else if codes.len() == 1 {
         emit_term(&format!("  ⚡ [TRADE CODE DETERMINISTIC] 그룹 '{}' 의 코드가 1개뿐이라 LLM 호출을 생략합니다.", best_group));
         cosine_code
     } else if code_margin > 0.01 {
@@ -4123,25 +4118,12 @@ pub async fn process_trading_task(
     let pug_lines_ref: Vec<&str> = pug_lines.iter().map(|s| s.as_str()).collect();
 
     
-    let mut detail_pairs = crate::utils::ai_utils::collect_detail_label_value_pairs(&pug_lines_ref);
-    {
-        let anchors: Vec<(usize, usize)> = detail_pairs.iter()
-            .map(|p| (p.label_line, p.primary_line)).collect();
-        let recovered_secs = recover_pair_sections(&anchors, &pug_lines);
-        let mut recovered = 0usize;
-        for (i, p) in detail_pairs.iter_mut().enumerate() {
-            if !p.section.trim().is_empty() { continue; }
-            let s = match recovered_secs.get(i) { Some(s) => s, None => continue };
-            if s.is_empty() { continue; }
-            p.section = s.clone();
-            recovered += 1;
-        }
-        if recovered > 0 {
-            emit_term(&format!(
-                "  🧭 [SECTION RECOVERY v2] 직전 미소비 텍스트 행으로 섹션 {}개 복원 (동일 라벨 중복 구분 가능)",
-                recovered
-            ));
-        }
+    let (mut detail_pairs, recovered) = page_pairs(&pug_lines);
+    if recovered > 0 {
+        emit_term(&format!(
+            "  🧭 [SECTION RECOVERY v2] 직전 미소비 텍스트 행으로 섹션 {}개 복원 (동일 라벨 중복 구분 가능)",
+            recovered
+        ));
     }
     emit_term(&format!("  🧷 [TRADING PAIR] 구조적 라벨-값 페어 {}개 확보", detail_pairs.len()));
     for p in &detail_pairs {
@@ -4424,9 +4406,20 @@ pub async fn process_trading_task(
         }).collect();
         for h in 0..unique_labels.len() {
             if foreign_ref_label[h] {
+                // 번호의 머리가 어느 서식의 것인지 스스로 말하므로(CI-GB-2606-899) 그 서식을 가리키는 칸에 그대로 넣습니다. 이 칸을 묻던
+                // 모델은 송장의 칸에 날짜를 넣었습니다
+                let number = phrase_single[h].trim().to_string();
+                let field = leading_code(&number).and_then(crate::logic::trade_reference_field_of).filter(|field| t_field_names.iter().any(|name| name == field) && !assigned_fields.contains_key(*field));
+                let written = field.filter(|field| {
+                    let slot = final_data_map.get_mut(crate::logic::trade_field_category(field)).and_then(|v| v.as_object_mut());
+                    slot.map(|slot| slot.insert(field.to_string(), json!(number))).is_some()
+                });
+                if let Some(field) = written {
+                    assigned_fields.insert(field.to_string(), number);
+                }
                 emit_term(&format!(
-                    "    🚫 [FOREIGN REF SKIP] '{}' 값 \"{}\" 은 타 문서코드 접두어를 가집니다. header.reference_* 는 LLM 이 채우므로 PLINKO 배정에서 제외합니다.",
-                    unique_labels[h], phrase_single[h]
+                    "    🔖 [FOREIGN REF] '{}' 값 \"{}\" 은 타 문서코드 접두어를 가집니다 → {}",
+                    unique_labels[h], phrase_single[h], written.unwrap_or("넣을 칸이 없어 모델에 맡깁니다")
                 ));
             }
         }
@@ -4588,7 +4581,7 @@ pub async fn process_trading_task(
                 } else {
                     crate::utils::ai_utils::max_pool_sim(&leaf_embs[h], &t_prej_embs[f])
                 };
-                if crate::utils::ai_utils::prejudice_dominates(own, prej, f_cohesion) {
+                if crate::utils::ai_utils::prejudice_dominates(own, prej, f_cohesion) && !is_own_name(&unique_leaf[h], &t_label_texts[f]) {
                     emit_term(&format!("    🚫 [TRADING PREJUDICE GATE] '{}' → '{}' | Label: {:.4} | Prej: {:.4} | Cohesion: {:.4} (상대 우위 초과)",
                         unique_labels[h], t_field_names[f], own, prej, f_cohesion));
                     // 🌟 [SDS 계측] 게이트 거절은 '판정 결과' 가 아니라
@@ -4602,6 +4595,7 @@ pub async fn process_trading_task(
                 }
                 let pair_val = if f_multi { &phrase_multi[h] } else { &phrase_single[h] };
                 if pair_val.trim().is_empty()
+                    || is_a_date_for_a_number(&t_field_names[f], pair_val)
                     || !crate::utils::ai_utils::field_value_matches(&t_field_names[f], f_fmt, pair_val) {
                     emit_term(&format!("    🚫 [TRADING VALUE FORMAT GATE] '{}' → '{}' ({:?}) | 값 \"{}\" 형식 불일치",
                         unique_labels[h], t_field_names[f], f_fmt, pair_val));
@@ -4655,6 +4649,11 @@ pub async fn process_trading_task(
                 };
                 t_matrix[f][h] = leaf_raw[f][h] + SECTION_WEIGHT * sec_term;
             }
+            if !qualified || row_index_section[h] {
+                if let Some(f) = field_of_own_name(&unique_leaf[h], &t_label_texts, |f| t_matrix[f][h] >= 0.0) {
+                    t_matrix[f][h] += OWN_NAME;
+                }
+            }
         }
         emit_term(&format!(
             "  🧭 [SECTION SCOPE] 섹션 보정 적용 라벨 {}개 / 전체 {}개 (고유 라벨에는 라벨 축만 사용)",
@@ -4678,11 +4677,22 @@ pub async fn process_trading_task(
             }
         }
 
-        // 🌟 [FOREIGN REF PIN] 타 문서 참조 라벨의 열을 전 필드에서 닫습니다.
+        // 🌟 [FOREIGN REF PIN] 타 문서 참조 라벨의 열을 전 필드에서 닫고, 그 번호가 이미 들어간 칸도 닫습니다.
         for h in 0..unique_labels.len() {
-            if !foreign_ref_label[h] { continue; }
             for f in 0..t_field_names.len() {
-                t_matrix[f][h] = -1.0;
+                if foreign_ref_label[h] || assigned_fields.contains_key(&t_field_names[f]) {
+                    t_matrix[f][h] = -1.0;
+                }
+            }
+        }
+        // 제목이 누구의 구역인지 말하면 그 구역의 줄은 다른 당사자의 자리로 가지 않습니다: 운송인의 이름이 보내는 쪽에 들어갔습니다
+        if let Some(evidence) = party_evidence.as_ref() {
+            for h in 0..unique_labels.len() {
+                for f in 0..t_field_names.len() {
+                    if !evidence.may_hold(&unique_section[h], &t_field_names[f]) {
+                        t_matrix[f][h] = -1.0;
+                    }
+                }
             }
         }
 
@@ -5370,12 +5380,10 @@ pub async fn process_trading_task(
         "[TRADING PAGE {}/{}] ✅ 페이지 추출 완료 (doc_type='{}', lang='{}')",
         page_idx + 1, total_pages, doc_type, doc_lang
     ));
-    carry_section = detail_pairs
-        .iter()
-        .rev()
-        .map(|p| p.section.trim().to_string())
-        .find(|s| !s.is_empty())
-        .unwrap_or_default();
+    carry_section = heading_at_the_end(&pug_lines, &detail_pairs);
+    let mut sure: Vec<&String> = assigned_fields.keys().collect();
+    sure.sort_unstable();
+    final_data_map.insert(SURE_KEY.to_string(), json!(sure));
     page_results.push((doc_type.clone(), doc_lang.clone(), final_data_map));
     }
 
@@ -5410,10 +5418,11 @@ pub async fn process_trading_task(
 
     
     for doc_type in merged_order.into_iter() {
-    let (doc_lang, merged_map, merged_page_count) = match merged_docs.remove(&doc_type) {
+    let (doc_lang, mut merged_map, merged_page_count) = match merged_docs.remove(&doc_type) {
         Some(v) => v,
         None => continue,
     };
+    merged_map.remove(SURE_KEY);
 
     if doc_type.eq_ignore_ascii_case("TRACKING") {
         emit_term(
@@ -6638,6 +6647,93 @@ fn hoist_array_identifiers(data: &mut serde_json::Value) -> usize {
 mod continuation_tests {
     //! 🌟 [CONTINUATION PARITY] 연속 페이지 배정 · 앞 페이지 행 채우기 검증.
     use super::*;
+
+    /// The page the app makes of a paper with these lines
+    fn paper(lines: &str) -> String {
+        static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let file = std::env::temp_dir().join(format!("lc_paper_{}_{}.html", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
+        std::fs::write(&file, format!("<html><body>{}</body></html>", lines.lines().map(|line| format!("<p>{line}</p>")).collect::<String>())).unwrap();
+        let pages = crate::parsers::document_pages_html(file.to_str().unwrap());
+        std::fs::remove_file(&file).unwrap();
+        pages.unwrap().remove(0)
+    }
+
+    /// 첫 품목의 제목이 쪽의 마지막 줄에 있고 그 값은 다음 쪽에서 시작했습니다. 다음 쪽의 일곱 줄이 위 구역("Shipping details")의 것이
+    /// 되어 품목이 사라졌고, 첫 쪽에는 칸이 모두 빈 품목이 남았습니다
+    #[test]
+    fn a_heading_on_the_last_line_of_a_page_goes_on_to_the_next() {
+        let shipping = "Shipping details:\nVessel: NORTHBRIDGE TRADER\nPort of loading: Felixstowe\nPort of discharge: Hamburg";
+        for (end, heading) in [("Goods:\n[ Item 1 ]", "[ Item 1 ]"), ("[ 明細 1 ]\nページ 1", "[ 明細 1 ]"), ("[ Item 1 ]\nPage 1 of 2", "[ Item 1 ]"), ("Goods:", "Goods"), ("", "Shipping details"), ("Bramblewood Outfitters", "Shipping details")] {
+            let lines: Vec<String> = parsing::convert_to_clean_pug(&paper(&format!("{shipping}\n{end}")), PugMode::ListMode, None).lines().map(str::to_string).collect();
+            assert_eq!(heading_at_the_end(&lines, &page_pairs(&lines).0), heading, "{end}");
+        }
+        let object = |value: Value| value.as_object().unwrap().clone();
+        let mut paper = serde_json::Map::new();
+        merge_trading_page_map(&mut paper, &object(json!({ "line_items": [{ "description": null, "quantity": null }] })));
+        merge_trading_page_map(&mut paper, &object(json!({ CARRY_ROWS_KEY: { "line_items": { "item_code": "KR20287", "quantity": "480" } }, "line_items": [{ "item_code": "KR20492", "quantity": "240" }] })));
+        let codes: Vec<&str> = paper["line_items"].as_array().unwrap().iter().map(|row| row["item_code"].as_str().unwrap_or("-")).collect();
+        assert_eq!(codes, ["KR20287", "KR20492"]);
+    }
+
+    /// 도착항이 둘째 쪽에 있는 보험증권에서, 첫 쪽을 본 모델이 도착항에 출발항을 넣었고 둘째 쪽의 인쇄된 값은 버려졌습니다
+    #[test]
+    fn what_is_printed_on_a_later_page_beats_a_guess_and_fragments_of_one_row_meet() {
+        let object = |value: Value| value.as_object().unwrap().clone();
+        let mut paper = serde_json::Map::new();
+        merge_trading_page_map(&mut paper, &object(json!({ SURE_KEY: ["pol"], "logistics": { "pol": "Felixstowe", "pod": "Felixstowe" }, "line_items": [{ "description": "Pet carrier (CL20738)", "hs_code": "4201.00" }] })));
+        merge_trading_page_map(&mut paper, &object(json!({ SURE_KEY: ["pod", "pol"], "logistics": { "pol": "Osaka", "pod": "Hamburg" }, "line_items": [{ "hs_code": "4201.00", "quantity": "240" }, { "description": "Blanket", "hs_code": "4201.00", "quantity": "480" }] })));
+        assert_eq!((paper["logistics"]["pod"].as_str(), paper["logistics"]["pol"].as_str()), (Some("Hamburg"), Some("Felixstowe")), "a printed value stays, a guess goes");
+        assert_eq!(paper["line_items"], json!([{ "description": "Pet carrier (CL20738)", "hs_code": "4201.00", "quantity": "240" }, { "description": "Blanket", "hs_code": "4201.00", "quantity": "480" }]));
+    }
+
+    /// 뜻으로만 견주면 "荷送人" 은 주요 당사자이면서 이름 축은 음수라 판정을 미뤘고, 보내는 쪽 자리에 운송인이 들어갔습니다
+    #[test]
+    fn a_heading_that_names_a_party_is_that_party() {
+        let set = |names: &[&str]| names.iter().map(|name| name.to_string()).collect::<std::collections::HashSet<_>>();
+        let (parties, roles) = ([set(&["荷送人", "輸出者", "shipper", "exporter", "buyer"]), set(&["荷受人", "consignee", "buyer"])], set(&["運送人", "carrier", "insurer"]));
+        let named = |heading: &str| party_named(heading, &parties, &roles);
+        assert_eq!((named("荷送人"), named("荷送人・輸出者"), named("Shipper / Exporter"), named("Consignee")), (Some(0), Some(0), Some(0), Some(1)));
+        assert_eq!((named("運送人"), named("Shipper / Carrier"), named("Buyer"), named("Documents"), named("")), (None, None, None, None, None));
+
+        let evidence = PartySectionEvidence {
+            main_roles: vec![("sender", "sender_name", Some("sender_address")), ("recipient", "recipient_name", None)],
+            sections: ["荷送人", "運送人", "備考"].map(String::from).to_vec(),
+            verdicts: vec![PartyRole::Main(0), PartyRole::Other, PartyRole::Undecided],
+            kinds: vec![],
+        };
+        for (section, field, may) in [("荷送人", "sender_name", true), ("荷送人", "recipient_address", false), ("荷送人", "party_name", false), ("荷送人", "party_contact", true), ("運送人", "sender_name", false), ("運送人", "party_name", true), ("備考", "sender_name", true), ("", "sender_name", true)] {
+            assert_eq!(evidence.may_hold(section, field), may, "{section} {field}");
+        }
+        assert!(is_a_date_for_a_number("reference_invoice", "11 Jun 2026") && !is_a_date_for_a_number("reference_invoice", "CI-GB-2606-899") && !is_a_date_for_a_number("issue_date", "11 Jun 2026"));
+    }
+
+    #[test]
+    fn a_label_that_is_a_field_s_own_name_is_that_field_s() {
+        let names = [vec!["積出港".to_string(), "船積港".to_string(), "Port of Loading".to_string()], vec!["陸揚港".to_string(), "Port of Discharge".to_string(), "空港".to_string()], vec!["空港".to_string()]];
+        let any = |_: usize| true;
+        assert_eq!((field_of_own_name("船積港", &names, any), field_of_own_name("陸揚港", &names, any)), (Some(0), Some(1)));
+        assert_eq!(field_of_own_name("PORT OF DISCHARGE", &names, any), Some(1));
+        assert_eq!((field_of_own_name("空港", &names, any), field_of_own_name("船名", &names, any)), (None, None), "a name of two fields, and a name of none");
+        assert_eq!(field_of_own_name("空港", &names, |f| f != 1), Some(2), "only one of the two could take the value");
+    }
+
+    /// 무역 서류는 표가 아니라 `라벨: 값` 줄로 적혀 있습니다. 앱이 만드는 두 꼴의 글 모두에서 줄마다 제 라벨을 지키고, 이름과 주소는
+    /// 보내는 쪽과 받는 쪽 가운데 제 제목 아래에 있어야 합니다
+    #[test]
+    fn the_lines_of_a_paper_keep_their_label_and_their_heading() {
+        let page = paper("貨物海上保険証券\n書類の種類: 貨物海上保険証券\n書類コード: IP\n当事者:\n荷送人:\n名称: 株式会社ひなた工房\n住所: 大阪府東大阪市高井田元町1-3-9\n荷受人:\n名称: Copperleaf Goods Inc.\n住所: 1220 Larkspur Ave, Boise");
+        for mode in [PugMode::ListMode, PugMode::NoAttributesMode] {
+            let pug = parsing::convert_to_clean_pug(&parsing::pre_clean_html(&page), mode, None);
+            let (pairs, _) = page_pairs(&pug.lines().map(str::to_string).collect::<Vec<_>>());
+            let found: Vec<(&str, &str, &str)> = pairs.iter().map(|p| (p.section.as_str(), p.label.as_str(), p.value.as_str())).collect();
+            assert_eq!(found.len(), 6, "{found:?}");
+            for line in [("荷送人", "名称", "株式会社ひなた工房"), ("荷受人", "名称", "Copperleaf Goods Inc."), ("荷受人", "住所", "1220 Larkspur Ave, Boise")] {
+                assert!(found.contains(&line), "{line:?} is not among {found:?}");
+            }
+            let titles: Vec<(String, String)> = collect_title_candidates(&pug, 0.5).into_iter().map(|c| (c.label, c.value)).collect();
+            assert!(titles.contains(&("書類コード".to_string(), "IP".to_string())), "{titles:?}");
+        }
+    }
 
     #[test]
     fn carried_rows_fill_the_previous_last_row_without_overwriting() {

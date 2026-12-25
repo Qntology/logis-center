@@ -84,7 +84,32 @@ pub fn pipeline(lang: &str) -> Result<Arc<Mutex<StanzaLang>>> {
 pub fn analyze_query(query: &str, lang: &str) -> Result<QueryAnalysis> {
     use_app_models_root();
     touch_stanza_used();
-    premium_discount_nlp::stanza::analyze_query(query, lang)
+    let mut analysis = premium_discount_nlp::stanza::analyze_query(query, lang)?;
+    keep_the_period(&mut analysis.units, crate::utils::time_guide::now_local().date_naive());
+    Ok(analysis)
+}
+
+/// 분석기의 단위에서도 기간이 읽히게 합니다. 분석기는 일본어 · 중국어의 `6月` 을 두 단위로 나누고, `in June` 의 `in` 을 지워도 되는
+/// 기능어로 표시합니다. 둘 다 기간을 잃게 하므로, 숫자와 단위는 붙이고 기간에 쓰이는 기능어는 내용어로 둡니다.
+fn keep_the_period(units: &mut Vec<QueryUnit>, today: chrono::NaiveDate) {
+    let mut at = 0;
+    while at + 1 < units.len() {
+        let next = &units[at + 1].surface;
+        let han = next.chars().next().is_some_and(|c| ('\u{4E00}'..='\u{9FFF}').contains(&c));
+        if han && units[at].surface.chars().all(char::is_numeric) && crate::utils::ai_utils::time_unit_exact(next).is_some() {
+            let next = units.remove(at + 1);
+            let unit = &mut units[at];
+            unit.surface.push_str(&next.surface);
+            (unit.stem, unit.functional) = (unit.surface.clone(), false);
+            unit.words.extend(next.words);
+        }
+        at += 1;
+    }
+    let words: Vec<String> = units.iter().map(|u| u.surface.clone()).collect();
+    let functional: Vec<bool> = units.iter().map(|u| u.functional).collect();
+    for i in crate::utils::ai_utils::function_words_of_a_period(&words, &functional, today) {
+        units[i].functional = false;
+    }
 }
 
 /// vocab.json 의 `files` (처리기별 파일 목록)을 펼칩니다. vocab.json 자신은 넣지 않습니다.
@@ -137,6 +162,20 @@ fn read_json(path: &Path) -> Result<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_month_is_read_from_the_units_of_the_analyser_too() {
+        let today = chrono::NaiveDate::from_ymd_opt(2026, 12, 11).unwrap();
+        let read = |units: &[(&str, bool)]| {
+            let mut units: Vec<QueryUnit> =
+                units.iter().map(|(word, functional)| QueryUnit { surface: word.to_string(), stem: word.to_string(), functional: *functional, ..Default::default() }).collect();
+            keep_the_period(&mut units, today);
+            units.into_iter().map(|u| format!("{}{}", u.surface, if u.functional { "-" } else { "" })).collect::<Vec<_>>().join(" ")
+        };
+        assert_eq!(read(&[("envios", false), ("a", true), ("Taylor", false), ("em", true), ("junho", false)]), "envios a- Taylor em junho");
+        assert_eq!(read(&[("2026", false), ("年", false), ("6", false), ("月", false), ("に", true), ("配達", false)]), "2026年 6月 に- 配達");
+        assert_eq!(read(&[("マグ", false), ("3", false), ("個", false), ("と", true)]), "マグ 3 個 と-");
+    }
 
     #[test]
     fn stanza_release_if_idle_respects_timestamp_threshold() {

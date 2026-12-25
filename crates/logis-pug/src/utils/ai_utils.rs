@@ -2626,6 +2626,16 @@ pub fn trade_doc_mentions_exact(query: &str) -> Vec<TradeDocMention> {
     out
 }
 
+/// The form a paper says it is. `said` stands under labels such as "kind of paper" and "code of this paper": names of a form in any
+/// language, or its code. Nothing if they name different forms. Of two codes for one form (INS and IP) the printed one is taken.
+pub fn declared_trade_code(said: &[&str]) -> Option<String> {
+    let named: Vec<Vec<String>> = said.iter().flat_map(|text| trade_doc_mentions_exact(text)).filter(|m| !m.partial).map(|m| m.codes).collect();
+    let mut common = named.first()?.clone();
+    common.retain(|code| named.iter().all(|codes| codes.contains(code)));
+    let printed = common.iter().find(|code| said.iter().any(|text| text.trim() == code.as_str()));
+    printed.or(common.first()).cloned()
+}
+
 pub fn trade_mention_is_hub(m: &TradeDocMention) -> bool {
     m.codes.iter().any(|c| crate::logic::TRADE_HUB_TYPES.contains(&c.as_str()))
 }
@@ -4238,6 +4248,17 @@ pub struct ExactPeriod {
     pub evidence: Vec<String>,
 }
 
+impl ExactPeriod {
+    /// 질문 전체에서 읽은 기간을 그 한 구획의 낱말로 옮깁니다. 기간의 낱말이 구획에 이어서 있지 않으면 None 입니다.
+    /// 구획은 뜻으로 나눠서 달 이름과 그 앞말 사이를 가르기도 합니다('zendingen die in | september aan …').
+    pub fn within(&self, question: &[String], segment: &[String]) -> Option<ExactPeriod> {
+        let (first, last) = (*self.tokens.iter().min()?, *self.tokens.iter().max()?);
+        let words = question.get(first..=last)?;
+        let at = (0..segment.len().checked_sub(words.len())? + 1).find(|&at| segment[at..at + words.len()] == *words)?;
+        Some(ExactPeriod { tokens: self.tokens.iter().map(|token| token - first + at).collect(), ..self.clone() })
+    }
+}
+
 fn exact_numeric_date(core: &str) -> Option<(i32, u32, u32)> {
     let groups: Vec<&str> = core.split(|c: char| c == '-' || c == '/' || c == '.').collect();
     if groups.len() != 3 { return None; }
@@ -4335,10 +4356,10 @@ const LIST_CONJUNCTIONS: [&str; 22] = [
 /// 기간 사이 낱말 (between · zwischen · entre · tra · fra · tussen · mezi · بين): 이 낱말이 있으면 'and' 도 구간을 잇습니다.
 const BETWEEN_WORDS: [&str; 8] = ["between", "zwischen", "entre", "tra", "fra", "tussen", "mezi", "بين"];
 
-/// 숫자 없이 달 이름만 오는 자리의 앞말 ('in September' · 'im Juni' · 'en junio' · 'a giugno' · 'em junho' · 'v červnu' · 'في يونيو').
+/// 숫자 없이 달 이름만 오는 자리의 앞말 ('in September' · 'im Juni' · 'en junio' · 'a giugno' · 'ad aprile' · 'em junho' · 'v červnu' · 'في يونيو').
 /// 이 앞말 뒤의 달 이름은 숫자가 붙지 않아도 그 달입니다 (올해). 앞말 없이 홀로 선 달 이름(영어 may · march)은 보지 않습니다.
-const MONTH_PREPOSITIONS: [&str; 22] = [
-    "in", "im", "en", "a", "em", "v", "ve", "في", "during", "durante", "nel", "nello", "since", "until", "seit", "bis", "desde", "hasta",
+const MONTH_PREPOSITIONS: [&str; 23] = [
+    "in", "im", "en", "a", "ad", "em", "v", "ve", "في", "during", "durante", "nel", "nello", "since", "until", "seit", "bis", "desde", "hasta",
     "dal", "fino", "sinds", "od",
 ];
 
@@ -4353,6 +4374,27 @@ pub fn exact_absolute_period(words: &[String], today: chrono::NaiveDate) -> Opti
     let mut p = exact_absolute_period_core(&sub, today)?;
     p.tokens = p.tokens.iter().filter_map(|&t| kept.get(t).copied()).collect();
     Some(p)
+}
+
+/// 지우면 기간이 달라지는 기능어의 위치. 형태 분석기는 'in June' 의 'in' 을 기능어로 보고 지우게 하는데, 앞말을 잃은 달 이름은
+/// 사람 이름일 수도 있는 낱말이라([`MONTH_PREPOSITIONS`]) 기간이 되지 못합니다. 'from May to June' 의 잇는 말도 같습니다.
+pub fn function_words_of_a_period(words: &[String], functional: &[bool], today: chrono::NaiveDate) -> std::collections::HashSet<usize> {
+    let read = |stays: &dyn Fn(usize) -> bool| {
+        let own: Vec<String> = words.iter().enumerate().filter(|(i, _)| stays(*i)).map(|(_, word)| word.clone()).collect();
+        exact_absolute_period(&own, today).map(|p| (p.start, p.end, p.operator))
+    };
+    let is_function = |i: usize| functional.get(i).copied().unwrap_or(false);
+    let whole = read(&|_| true);
+    if whole.is_none() || read(&|i| !is_function(i)) == whole {
+        return std::collections::HashSet::new();
+    }
+    let mut needed: std::collections::HashSet<usize> = (0..words.len()).filter(|&i| is_function(i)).collect();
+    for i in 0..words.len() {
+        if needed.contains(&i) && read(&|j| !is_function(j) || j != i && needed.contains(&j)) == whole {
+            needed.remove(&i);
+        }
+    }
+    needed
 }
 
 fn exact_absolute_period_core(words: &[String], today: chrono::NaiveDate) -> Option<ExactPeriod> {
@@ -4798,15 +4840,20 @@ pub fn has_date_shape(s: &str) -> bool {
     let mut years = 0usize;
     let mut days = 0usize;
     let mut months = 0usize;
+    let mut year_and_month = true;
     for t in toks.iter() {
         if t.chars().all(|c| c.is_ascii_digit()) {
             let n = t.chars().count();
             let v: u32 = match t.parse() { Ok(v) => v, Err(_) => return false };
-            if n == 4 && (1000..=9999).contains(&v) { years += 1; continue; }
-            if n <= 2 && (1..=31).contains(&v) { days += 1; continue; }
+            if n == 4 && (1000..=9999).contains(&v) { years += 1; year_and_month &= (1900..=2100).contains(&v); continue; }
+            if n <= 2 && (1..=31).contains(&v) { days += 1; year_and_month &= v <= 12; continue; }
             return false;
         }
         if month_from_name(t).is_some() { months += 1; continue; }
+        return false;
+    }
+    // 숫자 둘뿐이면 있을 법한 해와 달이어야 날짜입니다. `6205.20` 은 관세 번호이고 `2251.20` 과 `1249,10` 은 금액입니다
+    if months == 0 && toks.len() == 2 && (!year_and_month || norm.contains(',')) {
         return false;
     }
     years == 1 && months <= 1 && (days + months) >= 1
@@ -7892,7 +7939,7 @@ type PugParts = (usize, String, String, String);
 ///
 /// `<tr><td/><td/></tr>`, `<dl><dt/><dd/></dl>`, `<li><span/><span/></li>`, `<div><div/><div/></div>`, `<p><b>라벨:</b> 값</p>` 은
 /// 모두 '같은 부모 아래 두 칸짜리 행이 되풀이되는' 한 가지 모양입니다. class 나 낱말은 보지 않습니다. 첫 칸이 대부분 짧고, 서로 다르고,
-/// 숫자 · 링크 · 입력칸이 없을 때만 라벨입니다. 목록 판정(`list_census`)은 이런 행을 이미 라벨-값 쌍으로 셉니다.
+/// 숫자 · 링크 · 입력칸이 없을 때만 라벨입니다(`라벨:` 처럼 스스로 밝힌 것은 되풀이되어도 됩니다). 목록 판정(`list_census`)은 이런 행을 이미 라벨-값 쌍으로 셉니다.
 fn bare_label_rows(lines: &[&str], parts: &[PugParts]) -> Vec<(usize, usize, usize)> {
     let blank = |j: usize| lines[j].trim().is_empty();
     let blocks = |first: usize, end: usize| cell_blocks(lines, parts, first, end);
@@ -7932,8 +7979,11 @@ fn bare_label_rows(lines: &[&str], parts: &[PugParts]) -> Vec<(usize, usize, usi
             let pairs: Vec<((usize, usize), (usize, usize))> =
                 rows.iter().filter(|cells| cells.len() == 2 || kind == "tr" && cells.len() == 4).flat_map(|cells| cells.chunks(2).map(|c| (c[0], c[1])).collect::<Vec<_>>()).collect();
             let labels = pairs.iter().filter(|(label, _)| is_label(label)).count();
-            let distinct: std::collections::HashSet<String> = pairs.iter().map(|((start, close), _)| detail_cell_label_text(lines, parts, *start, *close)).collect();
-            if labels * 5 < pairs.len() * 4 || distinct.len() * 10 < pairs.len() * 9 {
+            let texts: Vec<String> = pairs.iter().map(|((start, close), _)| detail_cell_label_text(lines, parts, *start, *close)).collect();
+            let distinct = texts.iter().collect::<std::collections::HashSet<_>>().len();
+            // 쌍점으로 끝나는 글은 스스로 라벨이라고 말합니다. 서류에는 보내는 쪽과 받는 쪽의 이름 · 주소처럼 같은 라벨이 되풀이됩니다
+            let says_so = texts.iter().filter(|text| text.trim_end().ends_with([':', '：'])).count() * 5 >= pairs.len() * 4;
+            if labels * 5 < pairs.len() * 4 || !says_so && distinct * 10 < pairs.len() * 9 {
                 continue;
             }
             out.extend(pairs.into_iter().filter(|(label, _)| is_label(label)).map(|(label, value)| (label.0, value.0, value.1)));
@@ -7958,11 +8008,16 @@ fn cell_blocks(lines: &[&str], parts: &[PugParts], first: usize, end: usize) -> 
     out
 }
 
+/// 라벨에 있으면 값으로 보아야 할 숫자. 단위의 지수(m² · m³)는 숫자가 아닙니다
+pub fn is_count_digit(c: char) -> bool {
+    c.is_numeric() && !matches!(c, '²' | '³')
+}
+
 /// 짧고 숫자가 없는 맨글인가. 링크, 단추, 입력칸, 제목은 라벨이 아닙니다
 fn reads_like_a_label(lines: &[&str], parts: &[PugParts], start: usize, end: usize) -> bool {
     let text = detail_cell_label_text(lines, parts, start, end);
     let plain = (start..=end).all(|j| lines[j].trim().is_empty() || !matches!(parts[j].1.as_str(), "a" | "button" | "input" | "select" | "textarea" | "img" | "table" | "ul" | "ol"));
-    !text.is_empty() && plain && !is_heading_tag(&parts[start].1) && text.chars().count() <= LABEL_MAX_CHARS && !text.chars().any(|c| c.is_numeric())
+    !text.is_empty() && plain && !is_heading_tag(&parts[start].1) && text.chars().count() <= LABEL_MAX_CHARS && !text.chars().any(is_count_digit)
 }
 
 /// 같은 부모 아래 칸이 둘뿐이고 첫 칸이 라벨처럼 생긴 곳 모두. 되풀이는 보지 않습니다: 라벨인지는 여러 건을 견주는 쪽이 정합니다.
@@ -8786,6 +8841,18 @@ mod value_format_tests {
         }
     }
 
+    /// 네 자리 수와 두 자리 수가 점으로 이어지면 모두 날짜였습니다. 관세 번호는 제 칸에 들어가지 못하고 날짜 칸으로 갔고, 센트가
+    /// 31 까지인 금액은 금액이 아니었습니다
+    #[test]
+    fn a_tariff_number_and_an_amount_are_no_dates() {
+        for (format, value) in [(Identifier, "6205.20"), (Identifier, "6110.30"), (Identifier, "6306.22"), (Numeric, "2251.20"), (Numeric, "1068.12"), (Numeric, "1249,10"), (Numeric, "£ 3319.20")] {
+            assert!(!has_date_shape(value) && value_matches_format(format, value), "{format:?} {value}");
+        }
+        for month in ["2026.08", "2026-06", "06/2026", "2026年6月", "June 2026"] {
+            assert!(has_date_shape(month), "{month}");
+        }
+    }
+
     #[test]
     fn other_values_still_do_not_fit() {
         for (format, value) in [(Numeric, "Pack of 3 blue mugs"), (Numeric, "010-1234-5678"), (Identifier, "1,200"), (Identifier, "12.50"), (Identifier, "Steel kettle"),
@@ -8875,6 +8942,98 @@ mod record_pair_tests {
         for (lang, question) in [("de", "Bestellungen von Riley Mercer"), ("cs", "objednávky z května"), ("en", "orders from Riley"), ("it", "recensioni di marzo")] {
             assert!(!known(lang) || trade_doc_mentions_exact(question).is_empty(), "{question}");
         }
+    }
+
+    #[test]
+    fn a_paper_that_names_its_form_is_that_form() {
+        let declared = |said: &[&str]| declared_trade_code(said);
+        assert_eq!(declared(&["貨物海上保険証券", "IP"]).as_deref(), Some("IP"));
+        assert_eq!(declared(&["Cargo Insurance Policy"]).as_deref(), Some("INS"));
+        assert_eq!(declared(&["商業送り状", "CI"]).as_deref(), Some("CI"));
+        assert_eq!(declared(&["Bill of Lading"]).as_deref(), Some("BL"));
+        assert_eq!(declared(&["Commercial Invoice", "PL"]), None, "two forms: the meaning of the whole paper decides");
+        assert_eq!(declared(&["Aurora", "No. 7"]), None);
+        assert_eq!(declared(&[]), None);
+    }
+
+    /// 질의 분석기가 있으면 '6월에' 를 기간으로 읽지 못했습니다. 분석기 없이 공백으로 나눌 때는 앞말이 남아 드러나지 않았습니다
+    #[test]
+    fn the_words_that_make_a_month_a_period_stay() {
+        let today = chrono::NaiveDate::from_ymd_opt(2026, 12, 11).unwrap();
+        for (question, function, needed) in [
+            ("envios entregues a Taylor Marsh em junho", "a em", "em"),
+            ("shipments delivered to Taylor Marsh in June", "to in", "in"),
+            ("الشحنات التي سُلّمت إلى Taylor Marsh في يونيو", "إلى في", "في"),
+            ("orders until June with a mug", "until with a", "until"),
+            ("orders of April Mercer", "of", ""),
+            ("Bestellungen vom 12. Mai 2026", "vom", ""),
+        ] {
+            let words: Vec<String> = question.split_whitespace().map(String::from).collect();
+            let functional: Vec<bool> = words.iter().map(|w| function.split(' ').any(|f| f == w)).collect();
+            let kept = function_words_of_a_period(&words, &functional, today);
+            assert_eq!(words.iter().enumerate().filter(|(i, _)| kept.contains(i)).map(|(_, w)| w.as_str()).collect::<Vec<_>>().join(" "), needed, "{question}");
+        }
+    }
+
+    /// 열두 언어의 열두 달. 체코어는 앞말 뒤에서 꼴이 바뀌고(v červnu), 이탈리아어는 모음 앞에서 앞말이 바뀝니다(ad aprile)
+    #[test]
+    fn every_month_is_read_in_every_language() {
+        let today = chrono::NaiveDate::from_ymd_opt(2026, 12, 11).unwrap();
+        let months = [
+            ("in", "January February March April May June July August September October November December"),
+            ("im", "Januar Februar März April Mai Juni Juli August September Oktober November Dezember"),
+            ("en", "enero febrero marzo abril mayo junio julio agosto septiembre octubre noviembre diciembre"),
+            ("en", "janvier février mars avril mai juin juillet août septembre octobre novembre décembre"),
+            ("a", "gennaio febbraio marzo aprile maggio giugno luglio agosto settembre ottobre novembre dicembre"),
+            ("ad", "- - - aprile - - - agosto - ottobre - -"),
+            ("em", "janeiro fevereiro março abril maio junho julho agosto setembro outubro novembro dezembro"),
+            ("in", "januari februari maart april mei juni juli augustus september oktober november december"),
+            ("v", "lednu únoru březnu dubnu květnu červnu červenci srpnu září říjnu listopadu prosinci"),
+            ("في", "يناير فبراير مارس أبريل مايو يونيو يوليو أغسطس سبتمبر أكتوبر نوفمبر ديسمبر"),
+            ("주문", "1월 2월 3월 4월에 5월 6월에 7월 8월 9월에 10월 11월 12월"),
+            ("注文", "1月 2月 3月 4月 5月 6月 7月 8月 9月 10月 11月 12月"),
+        ];
+        let mut wrong = Vec::new();
+        for (before, names) in months {
+            for (number, name) in names.split(' ').enumerate().filter(|(_, name)| *name != "-") {
+                let words: Vec<String> = ["Taylor", before, name, "Marsh"].map(String::from).into();
+                let read = exact_absolute_period(&words, today).map(|p| (p.start.to_string(), p.granularity));
+                if read != Some((format!("2026-{:02}-01", number + 1), "month")) {
+                    wrong.push(format!("{before} {name}: {read:?}"));
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:?}");
+    }
+
+    #[test]
+    fn a_period_of_the_question_is_found_again_in_a_part_of_it() {
+        let today = chrono::NaiveDate::from_ymd_opt(2026, 12, 11).unwrap();
+        let words = |text: &str| text.split(' ').map(String::from).collect::<Vec<_>>();
+        let question = words("zendingen die in september aan Taylor Marsh zijn bezorgd");
+        let whole = exact_absolute_period(&question, today).unwrap();
+        let part = words("september aan Taylor Marsh zijn bezorgd");
+        assert!(exact_absolute_period(&part, today).is_none(), "앞말을 잃은 달은 이름일 수 있습니다");
+        let found = whole.within(&question, &part).unwrap();
+        assert_eq!((found.start, found.end, found.tokens), (whole.start, whole.end, vec![0]));
+        assert!(whole.within(&question, &words("zendingen die in")).is_none() && whole.within(&question, &[]).is_none());
+    }
+
+    /// 무역 서류에는 두 당사자의 이름과 주소가 있습니다. 같은 라벨이 두 번 나온다고 쌍을 모두 버리면 서류에서 아무것도 읽지 못합니다
+    #[test]
+    fn a_label_with_a_colon_may_come_twice() {
+        let line = |label: &str, value: &str| format!("<p><b>{label}</b> {value}</p>");
+        let paper = |colon: &str| {
+            let rows = [("Volume (m³)", "2.4"), ("Name", "Oak Ltd."), ("Address", "1 Dock Rd"), ("Name", "Elm GmbH"), ("Address", "Hafenstr. 2")];
+            let rows: Vec<String> = rows.iter().map(|(label, value)| line(&format!("{label}{colon}"), value)).collect();
+            let html = format!("<html><body><p>Commercial Invoice</p>{}<p>Shipper:</p>{}<p>Consignee:</p>{}</body></html>", rows[0], rows[1..3].concat(), rows[3..].concat());
+            let pug = convert_to_clean_pug(&pre_clean_html(&html), PugMode::DetailMode, None);
+            collect_record_pairs(&pug.lines().collect::<Vec<_>>()).into_iter().map(|p| (p.label, p.value)).collect::<Vec<_>>()
+        };
+        let read = paper(":");
+        assert_eq!(read.iter().map(|(label, value)| (label.as_str(), value.as_str())).collect::<Vec<_>>(),
+                   [("Volume (m³)", "2.4"), ("Name", "Oak Ltd."), ("Address", "1 Dock Rd"), ("Name", "Elm GmbH"), ("Address", "Hafenstr. 2")]);
+        assert!(paper("").is_empty(), "쌍점이 없으면 이름이 되풀이되는 두 칸은 목록일 수 있습니다");
     }
 
     #[test]

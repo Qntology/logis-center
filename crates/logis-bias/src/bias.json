@@ -4202,7 +4202,7 @@
       },
       "party_name": {
         "semantic": "Name of party, company name",
-        "bias": "company name, name of party, firm name, bank name",
+        "bias": "company name, name of party, firm name, bank name, name",
         "prejudice": "party role, address, phone number, document number, issue date, port, weight, amount"
       },
       "party_address": {

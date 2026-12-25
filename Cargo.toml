@@ -76,16 +76,16 @@ premium-discount-verdict = { git = "https://github.com/Qntology/premium-discount
 premium-discount-filter = { git = "https://github.com/Qntology/premium-discount", rev = "d8b84a52c46fdd3f83db2149125f157bc7d870f8" }
 
 # louis-vision Tier 1 통합 비전 · 도메인 · 에이전트 코어 (LV_LIB_PIN_REV 고정, 무통신/무DB/무SAM).
-lv-kernels = { git = "https://github.com/Qntology/louis-vision", rev = "38929b192f5d57787cecdc5f15b3996c68bf4e5f" }
-lv-sds = { git = "https://github.com/Qntology/louis-vision", rev = "38929b192f5d57787cecdc5f15b3996c68bf4e5f" }
-lv-core = { git = "https://github.com/Qntology/louis-vision", rev = "38929b192f5d57787cecdc5f15b3996c68bf4e5f" }
-lv-doc = { git = "https://github.com/Qntology/louis-vision", rev = "38929b192f5d57787cecdc5f15b3996c68bf4e5f", default-features = false }
-lv-domain = { git = "https://github.com/Qntology/louis-vision", rev = "38929b192f5d57787cecdc5f15b3996c68bf4e5f" }
-lv-agent = { git = "https://github.com/Qntology/louis-vision", rev = "38929b192f5d57787cecdc5f15b3996c68bf4e5f" }
-lv-screen = { git = "https://github.com/Qntology/louis-vision", rev = "38929b192f5d57787cecdc5f15b3996c68bf4e5f" }
-lv-spatial = { git = "https://github.com/Qntology/louis-vision", rev = "38929b192f5d57787cecdc5f15b3996c68bf4e5f" }
-lv-planar = { git = "https://github.com/Qntology/louis-vision", rev = "38929b192f5d57787cecdc5f15b3996c68bf4e5f", default-features = false, features = ["domain", "screen"] }
-lv-router = { git = "https://github.com/Qntology/louis-vision", rev = "38929b192f5d57787cecdc5f15b3996c68bf4e5f" }
+lv-kernels = { git = "https://github.com/Qntology/louis-vision", rev = "0430a05ad9bf200f13f097d3d30ece0a02a8d837" }
+lv-sds = { git = "https://github.com/Qntology/louis-vision", rev = "0430a05ad9bf200f13f097d3d30ece0a02a8d837" }
+lv-core = { git = "https://github.com/Qntology/louis-vision", rev = "0430a05ad9bf200f13f097d3d30ece0a02a8d837" }
+lv-doc = { git = "https://github.com/Qntology/louis-vision", rev = "0430a05ad9bf200f13f097d3d30ece0a02a8d837", default-features = false }
+lv-domain = { git = "https://github.com/Qntology/louis-vision", rev = "0430a05ad9bf200f13f097d3d30ece0a02a8d837" }
+lv-agent = { git = "https://github.com/Qntology/louis-vision", rev = "0430a05ad9bf200f13f097d3d30ece0a02a8d837" }
+lv-screen = { git = "https://github.com/Qntology/louis-vision", rev = "0430a05ad9bf200f13f097d3d30ece0a02a8d837" }
+lv-spatial = { git = "https://github.com/Qntology/louis-vision", rev = "0430a05ad9bf200f13f097d3d30ece0a02a8d837" }
+lv-planar = { git = "https://github.com/Qntology/louis-vision", rev = "0430a05ad9bf200f13f097d3d30ece0a02a8d837", default-features = false, features = ["domain", "screen"] }
+lv-router = { git = "https://github.com/Qntology/louis-vision", rev = "0430a05ad9bf200f13f097d3d30ece0a02a8d837" }
 
 # candle-rocm-vulkan 포크: premium-discount (crates/ · app/) · raon-zena 와 같은 커밋으로 고정한다.
 # 예전에는 branch = "master" 를 따라가고 커밋은 Cargo.lock 이 정했다 (60ec257, ebaf93d 의 조상).

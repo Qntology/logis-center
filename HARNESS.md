@@ -38,10 +38,10 @@
 
 | 단계 | 코드 | 앱이 닿는 길 · 앱이 남기는 말 |
 |---|---|---|
-| 파일 읽기 | `apps/core/src/parsers/mod.rs::document_html` | `process_task`. `louis-vision`의 `parse_docs_bytes`가 읽고, 실패하면 `crates/logis-parsers/src/documents.rs`의 옛 판독기로 물러선다 |
+| 파일 읽기 | `apps/core/src/parsers/mod.rs::document_html` | `process_task`. `louis-vision`의 `parse_docs_bytes`가 읽고, 실패하면 `crates/logis-parsers/src/documents.rs`의 옛 판독기로 물러선다. 무역 서류는 `scheduler/trading.rs::process_trading_task`가 같은 판독기를 쪽마다 부른다(`document_pages_html`). 짝지은 줄의 수를 `라벨-값 행 N개`로 남긴다 |
 | 틀 벗기기 | `crates/logis-pug/src/utils/main_content.rs::without_frame` | `process_task`, 상세 화면만 |
 | 쌍 만들기 | `crates/logis-pug/src/utils/ai_utils.rs::collect_record_pairs` | `process_task` · `[DETAIL PAIR]` |
-| 필드에 배정 | `apps/core/src/scheduler.rs::[EXCLUSIVE ASSIGN]` | `process_task` → `label_table.rs` → `premium-discount`의 `place_by_scores` · `[LABEL TABLE]` |
+| 필드에 배정 | `apps/core/src/scheduler.rs::[EXCLUSIVE ASSIGN]` | `process_task` → `label_table.rs` → `premium-discount`의 `place_by_scores` · `[LABEL TABLE]`. 무역 서류는 `scheduler/trading.rs`가 첫 쪽(`[TRADING PLINKO ASSIGN]`)과 이어지는 쪽(`[CONTINUATION ASSIGN]`)을 따로 배정하고, 첫 쪽의 빈 칸만 모델에 묻는다 |
 | 모델로 채우기 | `apps/core/src/scheduler.rs::[FORMAT REJECT]` | `process_task`, 빈 칸만 |
 | 원문과 대조 | `crates/logis-pug/src/utils/ai_utils.rs::synthesis_fact_gate` | `process_task` · `[SYNTHESIS GROUNDING]`. 모델이 쓴 문장만 본다 |
 | 저장과 색인 | `apps/core/src/scheduler/indexing.rs::save_item` | `process_task` · `[RELAY REF BIND]`, `[RELAY LEDGER]`. 화면의 링크가 가리키는 기록을 연결로 함께 남긴다. 어느 유형의 링크인지는 `link_kind.rs`가 주소로 가린다 |
@@ -52,8 +52,8 @@
 
 | 단계 | 코드 | 앱이 닿는 길 · 앱이 남기는 말 |
 |---|---|---|
-| 어디서 찾기 | `apps/core/src/query.rs::probe_trade_query` | `ai_search_complex` · `[TRADE QUERY PROBE]` |
-| 질의 나누기 | `apps/core/src/stanza.rs::analyze_query` | `ai_search_complex`. 지금 세는 것은 이 함수가 아니라 `crates/logis-search/src/fusion.rs`의 `query_domains`다 |
+| 어디서 찾기 | `apps/core/src/query.rs::probe_trade_query` | `ai_search_complex` · `[TRADE QUERY PROBE]`. 항구나 수출자처럼 서류에만 있는 이름을 말하면 서류에서 찾는다 |
+| 질의 나누기 | `apps/core/src/stanza.rs::analyze_query` | `ai_search_complex`. 어떤 기록을 묻는지(`query_domains`)와 질문이 말한 달을 읽었는지(`[EXACT PERIOD]`)를 센다. 달 이름은 앞말('in', '에')이 있어야 달이라, 분석기가 지우려는 그 앞말을 지킨다(`keep_the_period`) |
 | 후보 모으기 | `crates/logis-search/src/fusion.rs::literal_ranking_top_k` | `ai_search_complex` · `[WHOLE QUERY FUSION/` |
 | 순위 합치기 | `crates/logis-search/src/fusion.rs::fuse_query_tracks` | 위와 같다 |
 | 건너가기 | `apps/core/src/search_relation.rs::relation_join` | `ai_search_complex` · `[RELATION]` |
@@ -66,7 +66,7 @@
 |---|---|---|---|
 | 쇼핑몰의 세계: `SyntheticData/commerce` 384장 가운데 목록 96, 상세 32 | pages, fields | 여섯 가지 기록 × 열두 언어 × 여섯 모양, 상태 탭과 추천 상품 같은 함정 | `scripts/count_lists.py`, `scripts/count_shop_pages.py`, `scripts/count_lines.py` |
 | 이름을 지운 세계: 같은 화면 150장 | pages, fields | 메뉴와 본체가 모두 `div`이고 이름은 기계가 지었다 | `scripts/unsaid_pages.py`로 만들고 위와 같이 센다 |
-| **이어진 가게의 세계**: `SyntheticData/relational`, 가게 넷 | search, pages, fields | 주문 → 운송장 → 상품 → 리뷰 → 무역 서류가 같은 번호로 이어진 기록 461건, 화면 44장, 서류 28건, 질문 324개 | `scripts/count_search.py`, `scripts/count_shop_pages.py`. 화면이 이어 준 두 기록을 앱도 이었는지는 `scripts/one_world.py links` |
+| **이어진 가게의 세계**: `SyntheticData/relational`, 가게 넷 | search, pages, fields | 주문 → 운송장 → 상품 → 리뷰 → 무역 서류가 같은 번호로 이어진 기록 461건, 화면 44장, 서류 28건, 질문 324개 | `scripts/count_search.py`, `scripts/count_shop_pages.py`. 화면이 이어 준 두 기록을 앱도 이었는지는 `scripts/one_world.py links`, 서류 14장의 값 260개와 서류끼리 가리키는 20쌍은 `scripts/one_world.py papers` |
 | 문서의 세계: `louis-vision`에서 빌린 200건과 인쇄한 PDF 40건 | fields | 여덟 형식, 두 단으로 놓인 쌍 | `scripts/count_documents.py`. 배턴이 건너간 뒤의 쌍도 센다 |
 | 서류의 세계: `SyntheticData/nn` SD-NN 12가지 | 아직 없다 | 숨은 시트, 덧방, 못 읽는 도장, 번호가 비슷한 미끼 | 앱에 먹인 적이 없다. 만든 파일을 되읽는 `selfcheck.py`만 있다 |
 

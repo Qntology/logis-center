@@ -4202,7 +4202,7 @@
       },
       "party_name": {
         "semantic": "Name of party, company name",
-        "bias": "company name, name of party, firm name, bank name",
+        "bias": "company name, name of party, firm name, bank name, name",
         "prejudice": "party role, address, phone number, document number, issue date, port, weight, amount"
       },
       "party_address": {
@@ -5370,7 +5370,7 @@
       },
       "party_name": {
         "semantic": "Name des Beteiligten, Firmenname",
-        "bias": "Firmenname, Name des Beteiligten, Firmenbezeichnung, Bankname",
+        "bias": "Firmenname, Name des Beteiligten, Firmenbezeichnung, Bankname, Name",
         "prejudice": "Rolle des Beteiligten, Adresse, Telefonnummer, Dokumentnummer, Ausstellungsdatum, Hafen, Gewicht, Betrag"
       },
       "party_address": {
@@ -6538,7 +6538,7 @@
       },
       "party_name": {
         "semantic": "Nombre de la parte, nombre de la empresa, razón social",
-        "bias": "nombre de la empresa, razón social, nombre de la parte, firma comercial, nombre del banco",
+        "bias": "nombre de la empresa, razón social, nombre de la parte, firma comercial, nombre del banco, nombre",
         "prejudice": "rol de la parte, dirección, número de teléfono, número de documento, fecha de emisión, puerto, peso, importe"
       },
       "party_address": {
@@ -7706,7 +7706,7 @@
       },
       "party_name": {
         "semantic": "Nom de la partie, raison sociale",
-        "bias": "nom de la société, raison sociale, nom de la partie, nom de l'entreprise, nom de la banque",
+        "bias": "nom de la société, raison sociale, nom de la partie, nom de l'entreprise, nom de la banque, nom",
         "prejudice": "rôle de la partie, adresse, numéro de téléphone, numéro de document, date d'émission, port, poids, montant"
       },
       "party_address": {
@@ -8874,7 +8874,7 @@
       },
       "party_name": {
         "semantic": "当事者名、会社名、法人名",
-        "bias": "会社名, 当事者名, 企業名, 銀行名, 日本通運, 郵船ロジスティクス, 近鉄エクスプレス, 東京海上日動火災保険",
+        "bias": "会社名, 当事者名, 企業名, 銀行名, 日本通運, 郵船ロジスティクス, 近鉄エクスプレス, 東京海上日動火災保険, 名称, 社名, 商号, 氏名",
         "prejudice": "当事者役割, 住所, 電話番号, 書類番号, 発行日, 港, 重量, 金額"
       },
       "party_address": {
@@ -10042,7 +10042,7 @@
       },
       "party_name": {
         "semantic": "Nome da parte, razão social, nome da empresa",
-        "bias": "nome da empresa, razão social, nome da parte, firma, nome do banco",
+        "bias": "nome da empresa, razão social, nome da parte, firma, nome do banco, nome",
         "prejudice": "função da parte, endereço, número de telefone, número do documento, data de emissão, porto, peso, valor"
       },
       "party_address": {
@@ -11210,7 +11210,7 @@
       },
       "party_name": {
         "semantic": "اسم الطرف، اسم الشركة",
-        "bias": "اسم الشركة، اسم الطرف، اسم المؤسسة، اسم البنك",
+        "bias": "اسم الشركة، اسم الطرف، اسم المؤسسة، اسم البنك، الاسم",
         "prejudice": "دور الطرف، العنوان، رقم الهاتف، رقم المستند، تاريخ الإصدار، الميناء، الوزن، المبلغ"
       },
       "party_address": {
@@ -12378,7 +12378,7 @@
       },
       "party_name": {
         "semantic": "Jméno strany, název společnosti, obchodní firma",
-        "bias": "název společnosti, jméno strany, obchodní firma, název banky",
+        "bias": "název společnosti, jméno strany, obchodní firma, název banky, jméno, název",
         "prejudice": "role strany, adresa, telefonní číslo, číslo dokumentu, datum vystavení, přístav, hmotnost, částka"
       },
       "party_address": {
@@ -13546,7 +13546,7 @@
       },
       "party_name": {
         "semantic": "Nome della parte, ragione sociale",
-        "bias": "ragione sociale, nome della parte, denominazione ditta, nome della banca",
+        "bias": "ragione sociale, nome della parte, denominazione ditta, nome della banca, nome, denominazione",
         "prejudice": "ruolo della parte, indirizzo, numero di telefono, numero documento, data di emissione, porto, peso, importo"
       },
       "party_address": {
@@ -14714,7 +14714,7 @@
       },
       "party_name": {
         "semantic": "Naam van partij, bedrijfsnaam",
-        "bias": "bedrijfsnaam, naam van partij, firmanaam, naam bank",
+        "bias": "bedrijfsnaam, naam van partij, firmanaam, naam bank, naam",
         "prejudice": "rol van partij, adres, telefoonnummer, documentnummer, uitgiftedatum, haven, gewicht, bedrag"
       },
       "party_address": {
@@ -15882,7 +15882,7 @@
       },
       "party_name": {
         "semantic": "当事方名称, 公司名称",
-        "bias": "公司名称, 当事方名称, 企业名称, 银行名称",
+        "bias": "公司名称, 当事方名称, 企业名称, 银行名称, 名称, 姓名, 全称",
         "prejudice": "当事方角色, 地址, 电话号码, 单证编号, 签发日期, 港口, 重量, 金额"
       },
       "party_address": {

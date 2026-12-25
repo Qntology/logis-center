@@ -354,6 +354,11 @@ impl crate::model::LogisModel {
                 emit_term(&format!("  📦 [TRACKING DETECTED] Query contains potential tracking number: '{}'", digits_only));
             }
         }
+        // 구획은 뜻으로 나눠서 달 이름과 그 앞말 사이를 가르기도 합니다. 기간은 나누기 전에 질문 전체에서 한 번 읽어 둡니다
+        let question_period = crate::utils::ai_utils::exact_absolute_period(
+            &ext_words_string,
+            crate::utils::time_guide::today_in(&crate::utils::time_guide::lang_clock(language).0),
+        );
         let words: Vec<&str> = ext_words_string.iter().map(|s| s.as_str()).collect();
         let mut context_arr = Vec::new();
         // 🌟 [1차 패스] 최소 2단어 이상(2-gram)의 교차 윈도우 스팬 및 카테고리별 기본 점수 수집
@@ -1373,7 +1378,8 @@ impl crate::model::LogisModel {
                     fields.iter().any(|n| n == "started_at") && fields.iter().any(|n| n == "expired_at")
                 };
                 let period_words_owned: Vec<String> = words.iter().map(|w| w.to_string()).collect();
-                let raw_exact_period = crate::utils::ai_utils::exact_absolute_period(&period_words_owned, period_today);
+                let raw_exact_period = crate::utils::ai_utils::exact_absolute_period(&period_words_owned, period_today)
+                    .or_else(|| question_period.as_ref().and_then(|p| p.within(&ext_words_string, &period_words_owned)));
                 let exact_period = raw_exact_period
                     .clone()
                     .filter(|p| validity_axes || crate::utils::ai_utils::exact_period_tail_closed(&period_words_owned, p));

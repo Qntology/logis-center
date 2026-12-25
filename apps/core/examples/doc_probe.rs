@@ -18,7 +18,9 @@ fn main() -> std::io::Result<()> {
         let pug = convert_to_clean_pug(&pre_clean_html(&html), PugMode::DetailMode, None);
         let lines: Vec<&str> = pug.lines().collect();
         let pairs: Vec<_> = collect_record_pairs(&lines).into_iter().map(|p| serde_json::json!({"label": p.label, "value": p.value, "all": p.value_all})).collect();
-        println!("{}", serde_json::json!({"path": path, "text": pug, "error": error, "pairs": pairs}));
+        // 옛 판독기는 다른 프로그램이라, 어느 글이 어느 쪽에 있는지를 말해 줄 둘째 증인이 됩니다
+        let pages = logis_app::parsers::extract_document_pages(path).unwrap_or_default();
+        println!("{}", serde_json::json!({"path": path, "text": pug, "error": error, "pairs": pairs, "pages": pages}));
     }
     Ok(())
 }

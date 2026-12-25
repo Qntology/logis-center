@@ -12,16 +12,83 @@ const NAME_MAX_CHARS: usize = 40;
 /// 문서 파일을 제목과 표의 구조가 살아 있는 HTML 로 읽습니다. 구조를 얻지 못하면 예전 리더의 글을 줄마다 담습니다.
 /// 눈에 안 보이게 숨긴 글(모델에게 하는 지시 등)과 지갑 문구는 `sanitize_doc_ir` 이 걸러 냅니다.
 pub fn document_html(path: &str) -> anyhow::Result<String> {
-    let file = std::path::Path::new(path);
-    let ext = file.extension().and_then(|e| e.to_str()).unwrap_or_default();
-    let read = std::fs::read(file).map_err(anyhow::Error::from).and_then(|bytes| parse_docs_bytes(ext, &bytes));
-    match read {
-        Ok(ir) if !ir.plain_text.trim().is_empty() => Ok(ir_html(&sanitize_doc_ir(ir, Vec::new()).doc)),
-        _ => {
-            let text = extract_document_text(path)?;
-            Ok(page(&text.lines().map(|line| format!("<div>{}</div>", escape(line))).collect::<String>()))
+    match read(path) {
+        Some(ir) => Ok(ir_html(&ir)),
+        None => Ok(lines_html(&extract_document_text(path)?)),
+    }
+}
+
+/// 무역 서류를 쪽마다 한 장의 HTML 로 읽습니다. 한 파일에 서식 여러 장이 쪽마다 들어 있습니다(송장 1쪽, 포장명세서 2쪽 …).
+/// 쪽이 없는 형식은 한 장입니다. 글이 없는 쪽은 빈 글로 자리를 지킵니다.
+///
+/// 글 한 줄은 표의 한 줄이 됩니다: `라벨: 값` 은 두 칸, 다른 글은 한 칸. 무역의 길은 화면의 글을 짧게 줄인 꼴로 보는데, 그 꼴은 한 문단에
+/// 든 라벨과 값을 합쳐 버리지만 표의 칸은 합치지 않습니다.
+pub fn document_pages_html(path: &str) -> anyhow::Result<Vec<String>> {
+    match read(path) {
+        Some(ir) if ir.format == "xml" => Ok(vec![page(&xml_records(&ir.plain_text))]),
+        Some(ir) => Ok(ir.pages().into_iter().map(rows_html).collect()),
+        None => Ok(extract_document_pages(path)?.iter().map(|text| if text.trim().is_empty() { String::new() } else { page(&format!("<table>{}</table>", text.lines().map(row).collect::<String>())) }).collect()),
+    }
+}
+
+fn rows_html(blocks: &[DocBlock]) -> String {
+    let (mut out, mut rows) = (String::new(), String::new());
+    let close = |rows: &mut String, out: &mut String| {
+        if !rows.is_empty() {
+            out.push_str(&format!("<table>{}</table>", std::mem::take(rows)));
+        }
+    };
+    for block in blocks {
+        match block {
+            DocBlock::Heading { text, .. } | DocBlock::Paragraph { text, .. } => text.lines().for_each(|line| rows.push_str(&row(line))),
+            DocBlock::Table(table) => {
+                close(&mut rows, &mut out);
+                table_html(table, &mut out, |line| format!("<table>{}</table>", row(line)));
+            }
         }
     }
+    close(&mut rows, &mut out);
+    if out.is_empty() { out } else { page(&out) }
+}
+
+/// 서류의 한 줄: 쌍점이나 넓은 빈칸으로 라벨과 값을 나눈 줄은 두 칸입니다. 시각(`14:30`)과 주소(`https:`)의 쌍점은 나누는 것이 아닙니다.
+fn row(line: &str) -> String {
+    fn is_label(text: &str) -> bool {
+        let text = text.trim();
+        let (digits, letters) = (text.chars().filter(char::is_ascii_digit).count(), text.chars().filter(|c| c.is_alphanumeric()).count());
+        !text.is_empty() && text.chars().count() <= NAME_MAX_CHARS && text.chars().any(char::is_alphabetic) && digits * 2 < letters.max(1)
+    }
+    let line = line.trim();
+    if line.is_empty() {
+        return String::new();
+    }
+    let digit = |c: Option<char>| c.is_some_and(|c| c.is_ascii_digit());
+    let at_a_colon = line.match_indices([':', '：']).find_map(|(at, colon)| {
+        let (label, value) = (&line[..at], &line[at + colon.len()..]);
+        let part_of_a_value = value.starts_with("//") || digit(label.chars().last()) && digit(value.chars().next());
+        (!part_of_a_value && is_label(label)).then_some((label, value))
+    });
+    let at_a_gap = || {
+        let gap = regex::Regex::new(r"\t| {2,}").expect("정해진 식");
+        let found = gap.find_iter(line).find(|gap| is_label(&line[..gap.start()]) && !line[gap.end()..].trim().is_empty());
+        found.map(|gap| (&line[..gap.start()], &line[gap.end()..]))
+    };
+    match at_a_colon.or_else(at_a_gap).filter(|(_, value)| !value.trim().is_empty()) {
+        Some((label, value)) => format!("<tr><th scope=\"row\">{}</th><td>{}</td></tr>", escape(label.trim()), escape(value.trim())),
+        None => format!("<tr><td colspan=\"2\">{}</td></tr>", escape(line)),
+    }
+}
+
+/// louis-vision 이 읽은 문서. 구조도 글도 얻지 못하면 None
+fn read(path: &str) -> Option<DocIr> {
+    let file = std::path::Path::new(path);
+    let ext = file.extension().and_then(|e| e.to_str()).unwrap_or_default();
+    let ir = std::fs::read(file).ok().and_then(|bytes| parse_docs_bytes(ext, &bytes).ok())?;
+    (!ir.plain_text.trim().is_empty()).then(|| sanitize_doc_ir(ir, Vec::new()).doc)
+}
+
+fn lines_html(text: &str) -> String {
+    page(&text.lines().map(|line| format!("<div>{}</div>", escape(line))).collect::<String>())
 }
 
 fn page(body: &str) -> String {
@@ -35,7 +102,7 @@ fn escape(text: &str) -> String {
 /// 이름일 수 있는 글: 짧고 숫자가 없다
 fn is_name(text: &str) -> bool {
     let text = text.trim();
-    !text.is_empty() && text.chars().count() <= NAME_MAX_CHARS && !text.chars().any(char::is_numeric)
+    !text.is_empty() && text.chars().count() <= NAME_MAX_CHARS && !text.chars().any(crate::utils::ai_utils::is_count_digit)
 }
 
 fn ir_html(ir: &DocIr) -> String {
@@ -47,7 +114,7 @@ fn ir_html(ir: &DocIr) -> String {
         match block {
             DocBlock::Heading { level, text, .. } => out.push_str(&format!("<h{0}>{1}</h{0}>", (*level).clamp(1, 6), escape(text))),
             DocBlock::Paragraph { text, .. } => text.lines().for_each(|line| out.push_str(&paragraph(line))),
-            DocBlock::Table(table) => table_html(table, &mut out),
+            DocBlock::Table(table) => table_html(table, &mut out, paragraph),
         }
     }
     page(&out)
@@ -67,9 +134,9 @@ fn paragraph(line: &str) -> String {
     }
 }
 
-/// 한 시트에는 제목, 기록, 품목표가 함께 있습니다. 칸 수가 바뀌는 곳에서 표를 나누고, 칸이 하나인 줄은 문단으로 내보냅니다.
+/// 한 시트에는 제목, 기록, 품목표가 함께 있습니다. 칸 수가 바뀌는 곳에서 표를 나누고, 칸이 하나인 줄은 `line` 이 글 한 줄로 옮깁니다.
 /// 첫 줄이 모두 이름이고 다음 줄에 숫자가 있으면 첫 줄은 열 이름입니다.
-fn table_html(table: &TableIr, out: &mut String) {
+fn table_html(table: &TableIr, out: &mut String, line: impl Fn(&str) -> String) {
     let mut rows: Vec<Vec<(usize, usize, String)>> = vec![Vec::new(); table.rows];
     let mut cells: Vec<_> = table.cells.iter().filter(|c| c.row < table.rows).collect();
     cells.sort_by_key(|c| (c.row, c.col));
@@ -81,7 +148,7 @@ fn table_html(table: &TableIr, out: &mut String) {
     while at < rows.len() {
         let filled = rows[at].iter().filter(|c| !c.2.is_empty()).count();
         if filled <= 1 {
-            rows[at].iter().for_each(|c| out.push_str(&paragraph(&c.2)));
+            rows[at].iter().for_each(|c| out.push_str(&line(&c.2)));
             at += 1;
             continue;
         }
@@ -150,7 +217,7 @@ mod tests {
     #[test]
     fn a_sheet_falls_apart_into_its_title_its_record_and_its_items() {
         let mut out = String::new();
-        table_html(&sheet(&[&["Progress claim"], &["No.", "PC-26-1"], &["Contract", "CT-26-031"], &[], &["Item", "Qty", "Amount"], &["Beam", "4", "1,200"], &["Bolt", "90", "45"]]), &mut out);
+        table_html(&sheet(&[&["Progress claim"], &["No.", "PC-26-1"], &["Contract", "CT-26-031"], &[], &["Item", "Qty", "Amount"], &["Beam", "4", "1,200"], &["Bolt", "90", "45"]]), &mut out, paragraph);
         assert!(out.starts_with("<p>Progress claim</p><table><tr><td>No.</td><td>PC-26-1</td></tr>"), "{out}");
         assert!(out.contains("<tr><td>Contract</td><td>CT-26-031</td></tr></table><table><tr><th>Item</th><th>Qty</th><th>Amount</th></tr><tr><td>Beam</td>"), "{out}");
     }
@@ -162,6 +229,17 @@ mod tests {
             assert_eq!(paragraph(plain), format!("<p>{plain}</p>"));
         }
         assert_eq!(paragraph("a < b"), "<p>a &lt; b</p>");
+    }
+
+    #[test]
+    fn a_line_of_a_paper_is_a_row_with_the_label_in_a_cell_of_its_own() {
+        assert_eq!(row("荷送人・輸出者： 株式会社ひなた工房"), "<tr><th scope=\"row\">荷送人・輸出者</th><td>株式会社ひなた工房</td></tr>");
+        assert_eq!(row("Port of loading    Felixstowe"), "<tr><th scope=\"row\">Port of loading</th><td>Felixstowe</td></tr>");
+        assert_eq!(row("Pickup: 14:30"), "<tr><th scope=\"row\">Pickup</th><td>14:30</td></tr>");
+        for whole in ["Consignee:", "[ Item 1 ]", "Start 14:30", "https://a.test/x", "2026-06-07: 12"] {
+            assert_eq!(row(whole), format!("<tr><td colspan=\"2\">{whole}</td></tr>"));
+        }
+        assert_eq!(row("  "), "");
     }
 
     #[test]
