@@ -354,6 +354,11 @@ impl crate::model::LogisModel {
                 emit_term(&format!("  📦 [TRACKING DETECTED] Query contains potential tracking number: '{}'", digits_only));
             }
         }
+        // 구획은 뜻으로 나눠서 달 이름과 그 앞말 사이를 가르기도 합니다. 기간은 나누기 전에 질문 전체에서 한 번 읽어 둡니다
+        let question_period = crate::utils::ai_utils::exact_absolute_period(
+            &ext_words_string,
+            crate::utils::time_guide::today_in(&crate::utils::time_guide::lang_clock(language).0),
+        );
         let words: Vec<&str> = ext_words_string.iter().map(|s| s.as_str()).collect();
         let mut context_arr = Vec::new();
         // 🌟 [1차 패스] 최소 2단어 이상(2-gram)의 교차 윈도우 스팬 및 카테고리별 기본 점수 수집
@@ -371,7 +376,7 @@ impl crate::model::LogisModel {
         //    기존에는 n-gram 마다 get_embedding 을 1건씩(spawn_blocking + NVML + 배치 1 순전파)
         //    불렀습니다(10단어 질의 = 42회). 한 번의 배치로 전부 임베딩합니다.
         //    get_embedding_batch 는 get_embedding 과 같은 순전파·같은 캐시를 쓰므로 벡터가 같습니다.
-        let span_list = crate::utils::ai_utils::raw_chunk_spans(&words);
+        let span_list = crate::utils::ai_utils::spans_that_say_the_kind(&words, question_period.as_ref().map_or(&[], |p| p.tokens.as_slice()));
         if cancel_token.load(std::sync::atomic::Ordering::Relaxed) {
             emit_term("[ENGINE] 🛑 Task cancelled by user. Terminating safely.");
             return Ok(json!({ "context": [], "cancelled": true }));
@@ -1373,7 +1378,8 @@ impl crate::model::LogisModel {
                     fields.iter().any(|n| n == "started_at") && fields.iter().any(|n| n == "expired_at")
                 };
                 let period_words_owned: Vec<String> = words.iter().map(|w| w.to_string()).collect();
-                let raw_exact_period = crate::utils::ai_utils::exact_absolute_period(&period_words_owned, period_today);
+                let raw_exact_period = crate::utils::ai_utils::exact_absolute_period(&period_words_owned, period_today)
+                    .or_else(|| question_period.as_ref().and_then(|p| p.within(&ext_words_string, &period_words_owned)));
                 let exact_period = raw_exact_period
                     .clone()
                     .filter(|p| validity_axes || crate::utils::ai_utils::exact_period_tail_closed(&period_words_owned, p));
@@ -3296,7 +3302,8 @@ impl crate::model::LogisModel {
 
                 let resolved: Option<(chrono::NaiveDate, chrono::NaiveDate, &'static str, String)> = match exact_period.as_ref() {
                     Some(p) => {
-                        let (start, end) = crate::utils::time_guide::anchor_exact_period(p.start, p.end, p.year_explicit, &exact_time_key, period_today, false);
+                        // Orders of a month to come are last year's. "By 31 December" is a day ahead, and what there is lies before it
+                        let (start, end) = crate::utils::time_guide::anchor_exact_period(p.start, p.end, p.year_explicit, &exact_time_key, period_today, !validity_axes && p.operator != "lte");
                         let (cond_start, cond_end, _) = crate::utils::time_guide::exact_with_season(start, end, p.granularity, &verified_season, period_southern);
                         llm_temporal_guide = if validity_axes {
                             format!(

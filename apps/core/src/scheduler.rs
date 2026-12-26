@@ -572,7 +572,24 @@ async fn prejudice_pair(model: &LogisModel, en_text: &str, doc_lang: &str) -> Ve
     out
 }
 
+/// 작업 한 건을 처리합니다. 끝난 작업의 중간 계산은 지우고, 실패한 작업의 것은 다시 시도할 때 이어 쓰게 둡니다.
 pub async fn process_task(
+    task: Task,
+    store_mutex: &Arc<Mutex<Option<VectorStore>>>,
+    model_mutex: &Arc<Mutex<Option<LogisModel>>>,
+    cancellation_token: &Arc<AtomicBool>,
+    app_handle: &crate::sink::Sink,
+    device_preference: Option<String>,
+) -> Result<()> {
+    let id = task.id.clone();
+    let done = run_task(task, store_mutex, model_mutex, cancellation_token, app_handle, device_preference).await;
+    if done.is_ok() {
+        utils::paths::remove_task_kv(&id);
+    }
+    done
+}
+
+async fn run_task(
     task: Task,
     store_mutex: &Arc<Mutex<Option<VectorStore>>>,
     model_mutex: &Arc<Mutex<Option<LogisModel>>>,

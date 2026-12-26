@@ -150,18 +150,18 @@ pub fn normalize_digits_ascii(s: &str) -> String {
 }
 
 pub const MONTH_NAMES_ML: [&str; 12] = [
-    "january, jan, januar, jänner, enero, ene, janvier, janv, gennaio, gen, janeiro, januari, leden, ledna, يناير, 一月",
-    "february, feb, februar, febrero, février, févr, fév, febbraio, fevereiro, fev, februari, únor, února, فبراير, شباط, 二月",
-    "march, mar, märz, marzo, mars, março, maart, březen, března, مارس, آذار, 三月",
-    "april, apr, abril, abr, avril, avr, aprile, duben, dubna, أبريل, إبريل, نيسان, 四月",
-    "may, mai, mayo, maggio, mag, maio, mei, květen, května, مايو, أيار, 五月",
-    "june, jun, juni, junio, juin, giugno, giu, junho, červen, června, يونيو, حزيران, 六月",
-    "july, jul, juli, julio, juillet, juil, luglio, lug, julho, červenec, července, يوليو, تموز, 七月",
-    "august, aug, agosto, ago, août, aout, augustus, srpen, srpna, أغسطس, آب, 八月",
+    "january, jan, januar, jänner, enero, ene, janvier, janv, gennaio, gen, janeiro, januari, leden, ledna, lednu, يناير, 一月",
+    "february, feb, februar, febrero, février, févr, fév, febbraio, fevereiro, fev, februari, únor, února, únoru, فبراير, شباط, 二月",
+    "march, mar, märz, marzo, mars, março, maart, březen, března, březnu, مارس, آذار, 三月",
+    "april, apr, abril, abr, avril, avr, aprile, duben, dubna, dubnu, أبريل, إبريل, نيسان, 四月",
+    "may, mai, mayo, maggio, mag, maio, mei, květen, května, květnu, مايو, أيار, 五月",
+    "june, jun, juni, junio, juin, giugno, giu, junho, červen, června, červnu, يونيو, حزيران, 六月",
+    "july, jul, juli, julio, juillet, juil, luglio, lug, julho, červenec, července, červenci, يوليو, تموز, 七月",
+    "august, aug, agosto, ago, août, aout, augustus, srpen, srpna, srpnu, أغسطس, آب, 八月",
     "september, sep, sept, septiembre, septembre, settembre, set, setembro, září, سبتمبر, أيلول, 九月",
-    "october, oct, oktober, okt, octubre, octobre, ottobre, ott, outubro, out, říjen, října, أكتوبر, 十月",
+    "october, oct, oktober, okt, octubre, octobre, ottobre, ott, outubro, out, říjen, října, říjnu, أكتوبر, 十月",
     "november, nov, noviembre, novembre, novembro, listopad, listopadu, نوفمبر, 十一月",
-    "december, dec, dezember, dez, diciembre, dic, décembre, déc, dicembre, dezembro, prosinec, prosince, ديسمبر, 十二月",
+    "december, dec, dezember, dez, diciembre, dic, décembre, déc, dicembre, dezembro, prosinec, prosince, prosinci, ديسمبر, 十二月",
 ];
 
 pub fn lower_alnum(s: &str) -> String {

@@ -204,9 +204,21 @@ pub fn literal_ranking_top_k(terms: &[String], docs: &[(String, String)], top_k:
     scored.into_iter().map(|(_, _, i)| docs[i].0.clone()).collect()
 }
 
-/// Matches an ASCII domain token against an alphanumeric-trimmed query word using closed
-/// grammatical stem/plural suffixes (`""`, `"s"`, `"es"`, `"ed"`, `"ing"`) so `"order"` matches
-/// `"orders"`/`"ordered"` without falsely matching `"orderly"`, and `"event"` never matches `"eventually"`.
+/// The endings by which a noun is one or several in the languages of the dictionary, and the English ones of a verb. Closed, so that "order"
+/// is in "orders" and "ordered" but not in "orderly", and "event" in "eventi" but not in "eventually". The dictionary holds stems ("ordin",
+/// "spedizion", "zending"); with the English endings alone "ordini", "spedizioni", "zendingen" and "Bestellungen" named nothing, and a
+/// question that names nothing is taken to be about goods. "a" is not among them: "ordina per prezzo" asks to sort.
+const ENDINGS: [&str; 21] =
+    ["s", "es", "ed", "ing", "d", "er", "ers", "e", "en", "n", "i", "o", "os", "y", "on", "ón", "ones", "io", "í", "ý", "é"];
+
+/// These English words are another thing with the ending of another language, and take the first seven endings only: "supporto" is the holder an
+/// Italian buys. Most are borrowed as they are: "commissioni", "vouchery", "Ordern".
+const ENGLISH_ONLY: [&str; 2] = ["support", "document"];
+
+/// French words that never take an ending: "avis" is a review, the Spanish "aviso" a notice.
+const WHOLE: [&str; 2] = ["avis", "colis"];
+
+/// Matches an ASCII domain token against an alphanumeric-trimmed query word, with the [`ENDINGS`]. A short token ("cs") has to be the word.
 fn ascii_stem_word_matches(word: &str, term: &str) -> bool {
     let w = word.trim_matches(|c: char| !c.is_alphanumeric());
     if w.is_empty() || term.is_empty() {
@@ -215,10 +227,37 @@ fn ascii_stem_word_matches(word: &str, term: &str) -> bool {
     if w == term {
         return true;
     }
-    if let Some(suffix) = w.strip_prefix(term) {
-        return matches!(suffix, "s" | "es" | "ed" | "ing" | "d" | "er" | "ers");
+    let endings = if ENGLISH_ONLY.contains(&term) { &ENDINGS[..7] } else { &ENDINGS[..] };
+    term.len() > 3 && !WHOLE.contains(&term) && w.strip_prefix(term).is_some_and(|ending| endings.contains(&ending))
+}
+
+/// Goods stay beside a kind that only the endings of other languages found, if one of these words stands before it: "Kopfhörer haben die besten Bewertungen",
+/// "Kartons für Pakete", "Artikel mit den meisten Bestellungen". Without the ending the question would have been about goods alone.
+const BESIDE_GOODS: [&str; 26] = [
+    "mit", "met", "con", "com", "with", "avec", "für", "per", "voor", "para", "pour", "for", "na", "haben", "hat", "hanno", "ha", "heeft", "hebben", "tienen", "tiene", "ohne", "senza", "zonder", "sin", "sans",
+];
+
+/// The question calls something goods, by the words of the dictionary: "Artikel aus zurückgesendeten Bestellungen", "productos vendidos durante la promoción"
+fn names_goods(words: &[String]) -> bool {
+    static GOODS: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+    let goods = GOODS.get_or_init(|| {
+        let listed = logis_pug::parsing::BIAS_DICT.get("search_bridge").and_then(|b| b.get("domain_words")).and_then(|d| d.get("goods")).and_then(|v| v.as_array());
+        listed.into_iter().flatten().filter_map(|term| term.as_str()).map(str::to_lowercase).collect()
+    });
+    words.iter().any(|word| goods.iter().any(|term| if term.is_ascii() { ascii_stem_word_matches(word, term) } else { word.contains(term) }))
+}
+
+/// Whether a kind so many words behind this one only says how the goods are, or how to sort them: "Schuhe mit den besten Bewertungen", "scarpe con spedizione
+/// gratuita", "zapatillas en promoción", "vestido para evento", "in ordine di prezzo". Nobody describes goods by their orders ("customers with orders over
+/// 100 euro"), and in Dutch "en" joins two things ("klanten en bestellingen").
+fn describes_goods(kind: &str, before: &str, back: usize) -> bool {
+    match before {
+        "con" | "com" | "mit" | "met" | "with" | "avec" => matches!(kind, "event" | "coupon" | "review" | "tracking"),
+        "in" if back == 1 && kind == "order" => true,
+        "in" | "en" => matches!(kind, "event" | "coupon"),
+        "para" | "per" | "für" | "voor" | "pour" | "for" | "na" => kind == "event",
+        _ => false,
     }
-    false
 }
 
 /// 🌟 [QUERY DOMAIN] 질의가 가리키는 문서 유형. 클레임·정산 어휘가 있으면 우선 잡고, 가리키는 낱말이 없으면 상품입니다.
@@ -238,9 +277,13 @@ pub fn query_domains(query: &str, vocabulary: &[(String, Vec<String>)]) -> Vec<S
         })
         .filter(|w| !w.is_empty())
         .collect();
+    let goods_named = names_goods(&words);
     let mut out: Vec<String> = Vec::new();
+    let mut asked_for = false; // some kind is what the question is about, and not only how the goods are
     for (domain, terms) in vocabulary {
-        let named = words.iter().any(|w| {
+        let names = |at: usize, w: &String| {
+            // The Italian campaign is the countryside too: "stivali da campagna"
+            if w == "campagna" && at > 0 && words[at - 1] == "da" { return false; }
             terms.iter().any(|t| {
                 let t = t.trim().to_lowercase();
                 if t.is_empty() {
@@ -252,8 +295,16 @@ pub fn query_domains(query: &str, vocabulary: &[(String, Vec<String>)]) -> Vec<S
                     w.contains(&t)
                 }
             })
-        });
-        if named && !out.contains(domain) {
+        };
+        let naming: Vec<usize> = words.iter().enumerate().filter(|(at, w)| names(*at, w)).map(|(at, _)| at).collect();
+        // Found without the ending of another language: as it stands in the dictionary, with an English ending, or in a script of its own
+        let as_it_is = |w: &String| terms.iter().map(|t| t.trim().to_lowercase()).filter(|t| !t.is_empty()).any(|t| if t.is_ascii() { *w == t || w.strip_prefix(&t).is_some_and(|ending| ENDINGS[..7].contains(&ending)) } else { w.contains(&t) });
+        let beside_goods = |at: usize| {
+            let by_its_ending = !as_it_is(&words[at]);
+            by_its_ending && goods_named || (1..=4).any(|back| at >= back && (describes_goods(domain, &words[at - back], back) || by_its_ending && BESIDE_GOODS.contains(&words[at - back].as_str())))
+        };
+        asked_for |= naming.iter().any(|&at| !beside_goods(at));
+        if !naming.is_empty() && !out.contains(domain) {
             out.push(domain.clone());
         }
     }
@@ -288,7 +339,7 @@ pub fn query_domains(query: &str, vocabulary: &[(String, Vec<String>)]) -> Vec<S
     if has_claim && !out.iter().any(|d| d == "claim") {
         out.push("claim".to_string());
     }
-    if out.is_empty() {
+    if out.is_empty() || !asked_for && !has_claim && !has_settlement {
         out.push("goods".to_string());
     }
     out
@@ -675,6 +726,31 @@ mod tests {
         assert_eq!(boosted[0].0, "strong-in");
         assert_eq!(boosted[1].0, "out-strong");
         assert_eq!(boosted[2].0, "weak-in");
+    }
+
+    #[test]
+    fn a_kind_is_named_by_its_plural_in_every_language() {
+        let vocabulary = [("order", "order bestellung ordin bestelling pedido"), ("tracking", "sendung spedizion zending"), ("event", "event promoci campagn campagna"), ("cs_memo", "cs support"), ("review", "avis")]
+            .map(|(kind, terms)| (kind.to_string(), terms.split(' ').map(String::from).collect::<Vec<_>>()));
+        for (question, kind) in [
+            ("Bestellungen im April", "order"), ("ordini ad aprile", "order"), ("bestellingen in april", "order"), ("pedidos de abril", "order"), ("ordered in May", "order"),
+            ("Sendungen an Taylor", "tracking"), ("spedizioni consegnate a Taylor", "tracking"), ("zendingen die in juli zijn bezorgd", "tracking"),
+            ("eventi di maggio", "event"), ("promociones de verano", "event"), ("promoción de verano", "event"),
+            ("supporto per telefono", "goods"), ("supported in Italy", "cs_memo"), ("campagna di primavera", "event"), ("stivali da campagna", "goods"), ("les avis de mai", "review"), ("un aviso", "goods"), ("Ordern im April", "order"), ("an orderly shelf", "goods"), ("eventually", "goods"), ("ordina per prezzo", "goods"), ("cso", "goods"),
+        ] {
+            assert_eq!(query_domains(question, &vocabulary), [kind], "{question}");
+        }
+        // 상품을 꾸밀 뿐인 말입니다. 상품이 빠지면 '50유로 아래' 라는 조건도 함께 사라졌습니다
+        let vocabulary = [("order", "bestellung bestelling ordin"), ("event", "promozion promoci event"), ("review", "bewertung recension"), ("tracking", "spedizion paket")].map(|(kind, terms)| (kind.to_string(), terms.split(' ').map(String::from).collect::<Vec<_>>()));
+        for (question, kinds) in [
+            ("scarpe in promozione sotto i 50 euro", vec!["event", "goods"]), ("Schuhe mit guten Bewertungen unter 50 Euro", vec!["review", "goods"]), ("scarpe con spedizione gratuita", vec!["tracking", "goods"]),
+            ("zapatillas en promoción", vec!["event", "goods"]), ("Bestellungen mit guten Bewertungen", vec!["order", "review"]), ("promozioni di primavera", vec!["event"]),
+            ("Kunden mit Bestellungen über 100 Euro", vec!["order", "goods"]), ("klanten en bestellingen van juni", vec!["order"]),
+            ("Welche Kopfhörer haben die besten Bewertungen?", vec!["review", "goods"]), ("Kartons für Pakete unter 20 Euro", vec!["tracking", "goods"]), ("Artikel mit den meisten Bestellungen", vec!["order", "goods"]),
+            ("Schuhe mit den besten Bewertungen unter 50 Euro", vec!["review", "goods"]), ("scarpe sotto i 50 euro in ordine di prezzo", vec!["order", "goods"]), ("vestido para evento formal", vec!["event", "goods"]),
+        ] {
+            assert_eq!(query_domains(question, &vocabulary), kinds, "{question}");
+        }
     }
 
     #[test]

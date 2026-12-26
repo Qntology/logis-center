@@ -14,7 +14,7 @@
         "toucher", "touché", "balayage",
         "tocar", "tocado", "deslizar",
         "لمس", "ملموس", "تمرير",
-        "dotyk", "dotknutí", "přejetí",
+        "dotyk", "dotknutí",
         "tocco", "toccato", "scorrere",
         "aanraken", "aangeraakt", "vegen",
         "tap", "taps", "tapped", "tapping", "タップ", "点按", "轻触", "tippen", "getippt",
@@ -1436,7 +1436,7 @@
       "tracking": ["shipment", "shipping", "delivery", "parcel", "배송", "택배", "송장", "운송", "sendung", "lieferung", "paket", "envío", "envio", "paquete", "colis", "expédition", "livraison", "spedizion", "pacco", "pacchi", "remessa", "seguimento", "zending", "pakket", "zásil", "balík", "شحن", "تتبع", "荷物", "配送", "追跡", "発送", "包裹", "快递", "运单", "物流", "suivi", "seguimiento", "tracciament", "rastre", "verzend", "sledován"],
       "review": ["리뷰", "후기", "bewertung", "rezension", "reseña", "opinión", "avis", "recension", "avaliaç", "beoordeling", "recensie", "recenz", "مراجع", "レビュー", "口コミ", "评价", "评论"],
       "coupon": ["voucher", "쿠폰", "gutschein", "rabattcode", "cupón", "cupon", "cupão", "cupom", "kortingscode", "waardebon", "kupón", "slevov", "قسيمة", "كوبون", "クーポン", "优惠券"],
-      "event": ["campaign", "promotion", "이벤트", "기획전", "프로모션", "캠페인", "kampagne", "aktion", "campaña", "promoci", "campagne", "campagn", "promozion", "campanha", "promoç", "kampaň", "akce", "حملة", "حملات", "キャンペーン", "イベント", "活动"],
+      "event": ["campaign", "promotion", "이벤트", "기획전", "프로모션", "캠페인", "kampagne", "aktion", "campaña", "promoci", "campagne", "campagn", "campagna", "promozion", "campanha", "promoç", "kampaň", "akce", "حملة", "حملات", "キャンペーン", "イベント", "活动"],
       "goods": ["product", "item", "goods", "merchandise", "상품", "제품", "품목", "물건", "商品", "製品", "品物", "产品", "货品", "artikel", "produkt", "producto", "artículo", "articulo", "produit", "prodott", "articol", "produto", "artigo", "zboží", "výrob", "منتج", "سلع", "بضائع"],
       "claim": ["return", "refund", "exchange", "claim", "chargeback", "cancel", "반품", "교환", "취소", "환불", "클레임", "회수", "부분취소", "부분환불", "返品", "交換", "返金", "退货", "退款", "storno", "retour", "devolución", "reembolso", "vrácen", "مرتجع"],
       "settlement": ["settlement", "payout", "commission", "reconciliation", "정산", "수수료", "미지급", "미정산", "대사", "精算", "決済", "结算", "abrechnung", "règlement", "liquidación"],
@@ -1818,7 +1818,7 @@
       "prejudice": "summer, autumn, winter, fall, heat, hot, scorcher, cold, freezing, snow, ice, frost, harvest, falling leaves",
       "exact_match": [
         "spring", "봄", "春", "春天", "primavera", "printemps", "frühling", "весна", "الربيع", "वसंत", 
-        "pranverë", "yaz", "বসন্ত", "пролет", "proljeće", "jaro", "forår", "lente", "voorjaar", "kevad", 
+        "pranverë", "বসন্ত", "пролет", "proljeće", "jaro", "forår", "lente", "voorjaar", "kevad", 
         "kevät", "გაზაფხული", "άνοιξη", "אביב", "tavasz", "vor", "musim semi", "kөктем", "រដូវផ្ការីក", 
         "pavasaris", "musim bunga", "vår", "بهار", "wiosna", "primăvară", "пролеће", "jar", "pomlad", 
         "majira ya kuchipua", "tagsibol", "వసంత", "ฤดูใบไม้ผลิ", "ilkbahar", "bahar", "mùa xuân", "bahor", "بہار"
@@ -2705,7 +2705,7 @@
       },
       "vessel": {
         "semantic": "선박명, 항공편명, 운송수단명",
-        "bias": "선박명, 모선명, 항공편명, 편명, vessel, vessel name, ocean vessel, flight number, carrier name, MV, MSC, MAERSK, HMM, EVERGREEN",
+        "bias": "선박명, 선명, 모선명, 항공편명, 편명, vessel, vessel name, ocean vessel, flight number, MV, MSC, MAERSK, HMM, EVERGREEN",
         "prejudice": "항차, 항구, 선적항, 양륙항, 서류번호, 발행일, 발송인, 수하인, 중량, 금액, 컨테이너번호, HS코드"
       },
       "pol": {
@@ -2730,7 +2730,7 @@
       },
       "incoterms": {
         "semantic": "인코텀즈, 무역조건, 가격조건",
-        "bias": "인코텀즈, 무역조건, 가격조건, 정형거래조건, incoterms, trade terms, price terms, delivery terms, EXW, FCA, FAS, FOB, CFR, CIF, CPT, CIP, DAP, DPU, DDP",
+        "bias": "인코텀즈, 무역조건, 가격조건, 정형거래조건, incoterms, trade terms, price terms, delivery terms, 인도조건, EXW, FCA, FAS, FOB, CFR, CIF, CPT, CIP, DAP, DPU, DDP",
         "prejudice": "결제조건, 운임조건, 통화, 금액, 중량, 서류번호, 발행일, 항구, 선박명, 컨테이너번호"
       },
       "currency": {
@@ -3029,7 +3029,7 @@
 
       "party_role": {
         "semantic": "당사자 역할, 관계자 구분",
-        "bias": "역할, 구분, 당사자, 관계자, 운송인, 선사, 보험자, 피보험자, 발행은행, 통지은행, 관세사, 세관, 창고업자, 검사기관, 계량기관, 손해사정인, 청구인, 신청인, 발행인, 지급인, 수취인, 선적대리점, 운송주선인, carrier, insurer, insured, issuing bank, advising bank, customs broker, customs authority, warehouse operator, inspection agency, surveying agency, claimant, applicant, drawer, drawee, payee, shipping agent, freight forwarder",
+        "bias": "역할, 구분, 당사자, 관계자, 운송인, 선사, 보험자, 피보험자, 보험계약자, 발행은행, 통지은행, 관세사, 세관, 창고업자, 검사기관, 계량기관, 손해사정인, 청구인, 신청인, 발행인, 지급인, 수취인, 선적대리점, 운송주선인, carrier, insurer, insured, issuing bank, advising bank, customs broker, customs authority, warehouse operator, inspection agency, surveying agency, claimant, applicant, drawer, drawee, payee, shipping agent, freight forwarder, 발급기관, 발급 기관, 해운사",
         "prejudice": "회사명, 상호, 주소, 전화번호, 서류번호, 발행일, 항구, 중량, 금액"
       },
       "party_name": {
@@ -3882,7 +3882,7 @@
       },
       "vessel": {
         "semantic": "Vessel name, flight number, transport mode name",
-        "bias": "vessel, vessel name, ocean vessel, flight number, carrier name, MV, MSC, MAERSK, HMM, EVERGREEN",
+        "bias": "vessel, vessel name, ocean vessel, flight number, MV, MSC, MAERSK, HMM, EVERGREEN",
         "prejudice": "voyage number, port, port of loading, port of discharge, document number, issue date, sender, consignee, weight, amount, container number, HS code"
       },
       "pol": {
@@ -3907,7 +3907,7 @@
       },
       "incoterms": {
         "semantic": "Incoterms, trade terms, price terms",
-        "bias": "incoterms, trade terms, price terms, delivery terms, EXW, FCA, FAS, FOB, CFR, CIF, CPT, CIP, DAP, DPU, DDP",
+        "bias": "incoterms, trade terms, price terms, delivery terms, terms of delivery, EXW, FCA, FAS, FOB, CFR, CIF, CPT, CIP, DAP, DPU, DDP",
         "prejudice": "payment terms, freight terms, currency, amount, weight, document number, issue date, port, vessel, container number"
       },
       "currency": {
@@ -4197,12 +4197,12 @@
       },
       "party_role": {
         "semantic": "Party role",
-        "bias": "carrier, insurer, insured, issuing bank, advising bank, customs broker, customs authority, warehouse operator, inspection agency, surveying agency, claimant, applicant, drawer, drawee, payee, shipping agent, freight forwarder",
+        "bias": "carrier, insurer, insured, assured, policyholder, issuing bank, advising bank, customs broker, customs authority, warehouse operator, inspection agency, surveying agency, claimant, applicant, drawer, drawee, payee, shipping agent, freight forwarder, issuing authority, issuing body, shipping line",
         "prejudice": "company name, address, phone number, document number, issue date, port, weight, amount"
       },
       "party_name": {
         "semantic": "Name of party, company name",
-        "bias": "company name, name of party, firm name, bank name",
+        "bias": "company name, name of party, firm name, bank name, name",
         "prejudice": "party role, address, phone number, document number, issue date, port, weight, amount"
       },
       "party_address": {
@@ -5075,7 +5075,7 @@
       },
       "incoterms": {
         "semantic": "Incoterms, Handelsklauseln, Preisstellung",
-        "bias": "Incoterms, Handelsklauseln, Preisstellung, Lieferbedingungen, EXW, FCA, FAS, FOB, CFR, CIF, CPT, CIP, DAP, DPU, DDP",
+        "bias": "Incoterms, Handelsklauseln, Preisstellung, Lieferbedingungen, Lieferbedingung, EXW, FCA, FAS, FOB, CFR, CIF, CPT, CIP, DAP, DPU, DDP",
         "prejudice": "Zahlungsbedingungen, Frachtbedingungen, Währung, Betrag, Gewicht, Dokumentnummer, Ausstellungsdatum, Hafen, Schiff, Containernummer"
       },
       "currency": {
@@ -5365,17 +5365,17 @@
       },
       "party_role": {
         "semantic": "Rolle des Beteiligten",
-        "bias": "Versanddienstleister/Frachtführer, Versicherer, Versicherter, eröffnende Bank, avisierende Bank, Zollagent, Zollbehörde, Lagerhalter, Inspektionsstelle, Sachverständigenbüro, Anspruchsteller, Auftraggeber, Aussteller, Bezogener, Zahlungsempfänger, Schiffsagent, Spedition",
+        "bias": "Versanddienstleister/Frachtführer, Versicherer, Versicherter, Versicherungsnehmer, eröffnende Bank, avisierende Bank, Zollagent, Zollbehörde, Lagerhalter, Inspektionsstelle, Sachverständigenbüro, Anspruchsteller, Auftraggeber, Aussteller, Bezogener, Zahlungsempfänger, Schiffsagent, Spedition, Verfrachter, Reederei, ausstellende Stelle, ausstellende Behörde",
         "prejudice": "Firmenname, Adresse, Telefonnummer, Dokumentnummer, Ausstellungsdatum, Hafen, Gewicht, Betrag"
       },
       "party_name": {
         "semantic": "Name des Beteiligten, Firmenname",
-        "bias": "Firmenname, Name des Beteiligten, Firmenbezeichnung, Bankname",
+        "bias": "Firmenname, Name des Beteiligten, Firmenbezeichnung, Bankname, Name",
         "prejudice": "Rolle des Beteiligten, Adresse, Telefonnummer, Dokumentnummer, Ausstellungsdatum, Hafen, Gewicht, Betrag"
       },
       "party_address": {
         "semantic": "Adresse des Beteiligten",
-        "bias": "Adresse, Adresse des Beteiligten, Standort",
+        "bias": "Adresse, Anschrift, Adresse des Beteiligten, Standort",
         "prejudice": "Rolle des Beteiligten, Firmenname, Telefonnummer, Dokumentnummer, Ausstellungsdatum, Hafen, Gewicht, Betrag"
       },
       "party_contact": {
@@ -6243,7 +6243,7 @@
       },
       "incoterms": {
         "semantic": "Incoterms, términos comerciales, condiciones de entrega",
-        "bias": "incoterms, términos de comercio internacional, condiciones de precio, condiciones de entrega, EXW, FCA, FAS, FOB, CFR, CIF, CPT, CIP, DAP, DPU, DDP",
+        "bias": "incoterms, términos de comercio internacional, condiciones de precio, condiciones de entrega, condición de entrega, EXW, FCA, FAS, FOB, CFR, CIF, CPT, CIP, DAP, DPU, DDP",
         "prejudice": "condiciones de pago, condiciones de flete, moneda, importe, peso, número de documento, fecha de emisión, puerto, buque, número de contenedor"
       },
       "currency": {
@@ -6533,12 +6533,12 @@
       },
       "party_role": {
         "semantic": "Rol de la parte, función de la entidad",
-        "bias": "transportista, aseguradora, asegurado, banco emisor, banco avisador, agente aduanal, despachante de aduanas, autoridad aduanera, operador de almacén, agencia de inspección, agencia pericial, reclamante, solicitante, ordenante, librador, librado, beneficiario, agente marítimo, transitario, agente de carga",
+        "bias": "transportista, aseguradora, asegurado, tomador del seguro, banco emisor, banco avisador, agente aduanal, despachante de aduanas, autoridad aduanera, operador de almacén, agencia de inspección, agencia pericial, reclamante, solicitante, ordenante, librador, librado, beneficiario, agente marítimo, transitario, agente de carga, entidad emisora, autoridad emisora, porteador, naviera",
         "prejudice": "nombre de la empresa, dirección, número de teléfono, número de documento, fecha de emisión, puerto, peso, importe"
       },
       "party_name": {
         "semantic": "Nombre de la parte, nombre de la empresa, razón social",
-        "bias": "nombre de la empresa, razón social, nombre de la parte, firma comercial, nombre del banco",
+        "bias": "nombre de la empresa, razón social, nombre de la parte, firma comercial, nombre del banco, nombre",
         "prejudice": "rol de la parte, dirección, número de teléfono, número de documento, fecha de emisión, puerto, peso, importe"
       },
       "party_address": {
@@ -7411,7 +7411,7 @@
       },
       "incoterms": {
         "semantic": "Incoterms, conditions commerciales, conditions de livraison",
-        "bias": "incoterms, conditions commerciales, conditions de prix, conditions de livraison, EXW, FCA, FAS, FOB, CFR, CIF, CPT, CIP, DAP, DPU, DDP",
+        "bias": "incoterms, conditions commerciales, conditions de prix, conditions de livraison, condition de livraison, EXW, FCA, FAS, FOB, CFR, CIF, CPT, CIP, DAP, DPU, DDP",
         "prejudice": "conditions de paiement, conditions de fret, devise, montant, poids, numéro de document, date d'émission, port, navire, numéro de conteneur"
       },
       "currency": {
@@ -7701,12 +7701,12 @@
       },
       "party_role": {
         "semantic": "Rôle de la partie",
-        "bias": "transporteur, assureur, assuré, banque émettrice, banque notificatrice, représentant en douane (commissionnaire en douane), autorités douanières, entreposeur, organisme d'inspection, cabinet d'expertise maritime, demandeur, donneur d'ordre, tireur, tiré, bénéficiaire, agent maritime, transitaire",
+        "bias": "transporteur, assureur, assuré, souscripteur, preneur d'assurance, banque émettrice, banque notificatrice, représentant en douane (commissionnaire en douane), autorités douanières, entreposeur, organisme d'inspection, cabinet d'expertise maritime, demandeur, donneur d'ordre, tireur, tiré, bénéficiaire, agent maritime, transitaire, organisme émetteur, autorité émettrice, compagnie maritime",
         "prejudice": "nom de la société, adresse, numéro de téléphone, numéro de document, date d'émission, port, poids, montant"
       },
       "party_name": {
         "semantic": "Nom de la partie, raison sociale",
-        "bias": "nom de la société, raison sociale, nom de la partie, nom de l'entreprise, nom de la banque",
+        "bias": "nom de la société, raison sociale, nom de la partie, nom de l'entreprise, nom de la banque, nom",
         "prejudice": "rôle de la partie, adresse, numéro de téléphone, numéro de document, date d'émission, port, poids, montant"
       },
       "party_address": {
@@ -8579,7 +8579,7 @@
       },
       "incoterms": {
         "semantic": "インコタームズ、貿易条件、建値",
-        "bias": "インコタームズ, 貿易条件, 建値, 引渡条件, Incoterms, EXW, FCA, FAS, FOB, CFR, CIF, CPT, CIP, DAP, DPU, DDP",
+        "bias": "インコタームズ, 貿易条件, 建値, 引渡条件, Incoterms, 受渡条件, EXW, FCA, FAS, FOB, CFR, CIF, CPT, CIP, DAP, DPU, DDP",
         "prejudice": "決済条件, 運賃支払条件, 通貨, 金額, 重量, 書類番号, 発行日, 港, 船名, コンテナ番号"
       },
       "currency": {
@@ -8869,12 +8869,12 @@
       },
       "party_role": {
         "semantic": "当事者役割、関係者区分",
-        "bias": "運送人, 保険会社, 被保険者, 発行銀行, 通知銀行, 通関業者, 税関, 倉庫業者, 検査機関, 検定機関, 請求人, 開設依頼人, 振出人, 名宛人, 受取人, 船舶代理店, フォワーダー",
+        "bias": "運送人, 保険会社, 被保険者, 保険契約者, 発行銀行, 通知銀行, 通関業者, 税関, 倉庫業者, 検査機関, 検定機関, 請求人, 開設依頼人, 振出人, 名宛人, 受取人, 船舶代理店, フォワーダー, 発給機関, 発行機関, 保険者, 船会社",
         "prejudice": "会社名, 住所, 電話番号, 書類番号, 発行日, 港, 重量, 金額"
       },
       "party_name": {
         "semantic": "当事者名、会社名、法人名",
-        "bias": "会社名, 当事者名, 企業名, 銀行名, 日本通運, 郵船ロジスティクス, 近鉄エクスプレス, 東京海上日動火災保険",
+        "bias": "会社名, 当事者名, 企業名, 銀行名, 日本通運, 郵船ロジスティクス, 近鉄エクスプレス, 東京海上日動火災保険, 名称, 社名, 商号, 氏名",
         "prejudice": "当事者役割, 住所, 電話番号, 書類番号, 発行日, 港, 重量, 金額"
       },
       "party_address": {
@@ -9747,7 +9747,7 @@
       },
       "incoterms": {
         "semantic": "Incoterms, termos comerciais, condições de preço",
-        "bias": "incoterms, termos comerciais, condições de preço, termos de entrega, EXW, FCA, FAS, FOB, CFR, CIF, CPT, CIP, DAP, DPU, DDP",
+        "bias": "incoterms, termos comerciais, condições de preço, termos de entrega, condições de entrega, condição de entrega, EXW, FCA, FAS, FOB, CFR, CIF, CPT, CIP, DAP, DPU, DDP",
         "prejudice": "condições de pagamento, termos de frete, moeda, valor, peso, número do documento, data de emissão, porto, navio, número do contêiner"
       },
       "currency": {
@@ -9922,7 +9922,7 @@
       },
       "due_date": {
         "semantic": "Data de vencimento, vencimento do pagamento",
-        "bias": "data de vencimento, vencimento do pagamento, pagável até, vence em",
+        "bias": "data de vencimento, vencimento, vencimento do pagamento, pagável até, vence em",
         "prejudice": "data de emissão, data de validade, válido até, data de partida, data de chegada, número do documento, peso, valor"
       },
       "valid_until": {
@@ -10037,17 +10037,17 @@
       },
       "party_role": {
         "semantic": "Função da parte, papel da entidade",
-        "bias": "transportadora, seguradora, segurado, banco emissor, banco avisador, despachante aduaneiro, autoridade aduaneira, Receita Federal, operador de armazém, agência de inspeção, vistoriador, requerente, sacador, sacado, beneficiário, agente marítimo, agente de cargas",
+        "bias": "transportadora, seguradora, segurado, tomador do seguro, banco emissor, banco avisador, despachante aduaneiro, autoridade aduaneira, Receita Federal, operador de armazém, agência de inspeção, vistoriador, requerente, sacador, sacado, beneficiário, agente marítimo, agente de cargas, entidade emissora, autoridade emissora, transportador, segurador, armador",
         "prejudice": "nome da empresa, razão social, endereço, número de telefone, número do documento, data de emissão, porto, peso, valor"
       },
       "party_name": {
         "semantic": "Nome da parte, razão social, nome da empresa",
-        "bias": "nome da empresa, razão social, nome da parte, firma, nome do banco",
+        "bias": "nome da empresa, razão social, nome da parte, firma, nome do banco, nome",
         "prejudice": "função da parte, endereço, número de telefone, número do documento, data de emissão, porto, peso, valor"
       },
       "party_address": {
         "semantic": "Endereço da parte",
-        "bias": "endereço, endereço da parte, localização, sede",
+        "bias": "endereço, morada, endereço da parte, localização, sede",
         "prejudice": "função da parte, nome da empresa, razão social, número de telefone, número do documento, data de emissão, porto, peso, valor"
       },
       "party_contact": {
@@ -10915,7 +10915,7 @@
       },
       "incoterms": {
         "semantic": "شروط التجارة الدولية (Incoterms)، الشروط التجارية، شروط التسعير",
-        "bias": "إنكوترمز، الشروط التجارية، شروط السعر، شروط التسليم، EXW، FCA، FAS، FOB، CFR، CIF، CPT، CIP، DAP، DPU، DDP",
+        "bias": "إنكوترمز، الشروط التجارية، شروط السعر، شروط التسليم، شرط التسليم، EXW، FCA، FAS، FOB، CFR، CIF، CPT، CIP، DAP، DPU، DDP",
         "prejudice": "شروط الدفع، شروط النولون، العملة، المبلغ، الوزن، رقم المستند، تاريخ الإصدار، الميناء، السفينة، رقم الحاوية"
       },
       "currency": {
@@ -11205,12 +11205,12 @@
       },
       "party_role": {
         "semantic": "دور الطرف، صفة الجهة",
-        "bias": "الناقل، شركة التأمين، المؤمَّن له، البنك الفاتح للاعتماد، البنك المبلغ، المخلص الجمركي، هيئة الزكاة والضريبة والجمارك (ZATCA)، جمارك دبي، مشغل المستودع، وكالة التفتيش والفحص (سابر / ساسو)، المعاين، المطالب، مقدم الطلب، الساحب، المسحوب عليه، المستفيد، الوكيل الملاحي، وكيل الشحن",
+        "bias": "الناقل، شركة التأمين، المؤمَّن له، المؤمن له، حامل الوثيقة، البنك الفاتح للاعتماد، البنك المبلغ، المخلص الجمركي، هيئة الزكاة والضريبة والجمارك (ZATCA)، جمارك دبي، مشغل المستودع، وكالة التفتيش والفحص (سابر / ساسو)، المعاين، المطالب، مقدم الطلب، الساحب، المسحوب عليه، المستفيد، الوكيل الملاحي، وكيل الشحن، الجهة المصدرة، جهة الإصدار، شركة الشحن البحري",
         "prejudice": "اسم الشركة، العنوان، رقم الهاتف، رقم المستند، تاريخ الإصدار، الميناء، الوزن، المبلغ"
       },
       "party_name": {
         "semantic": "اسم الطرف، اسم الشركة",
-        "bias": "اسم الشركة، اسم الطرف، اسم المؤسسة، اسم البنك",
+        "bias": "اسم الشركة، اسم الطرف، اسم المؤسسة، اسم البنك، الاسم",
         "prejudice": "دور الطرف، العنوان، رقم الهاتف، رقم المستند، تاريخ الإصدار، الميناء، الوزن، المبلغ"
       },
       "party_address": {
@@ -12083,7 +12083,7 @@
       },
       "incoterms": {
         "semantic": "Incoterms, dodací podmínky, cenové podmínky",
-        "bias": "incoterms, obchodní podmínky, cenové podmínky, dodací podmínky, EXW, FCA, FAS, FOB, CFR, CIF, CPT, CIP, DAP, DPU, DDP",
+        "bias": "incoterms, obchodní podmínky, cenové podmínky, dodací podmínky, dodací podmínka, EXW, FCA, FAS, FOB, CFR, CIF, CPT, CIP, DAP, DPU, DDP",
         "prejudice": "platební podmínky, podmínky přepravného, měna, částka, hmotnost, číslo dokumentu, datum vystavení, přístav, plavidlo, číslo kontejneru"
       },
       "currency": {
@@ -12108,12 +12108,12 @@
       },
       "weight_gross": {
         "semantic": "Hrubá hmotnost, brutto hmotnost",
-        "bias": "hrubá hmotnost, brutto, G.W., celková hrubá hmotnost, KG, KGS, T, MT",
+        "bias": "hrubá hmotnost, hmotnost brutto, brutto, G.W., celková hrubá hmotnost, KG, KGS, T, MT",
         "prejudice": "čistá hmotnost, objem, rozměry, množství, počet balení, částka, měna, číslo dokumentu, datum vystavení, přístav, číslo kontejneru"
       },
       "weight_net": {
         "semantic": "Čistá hmotnost, netto hmotnost",
-        "bias": "čistá hmotnost, netto, N.W., celková čistá hmotnost, KG, KGS",
+        "bias": "čistá hmotnost, hmotnost netto, netto, N.W., celková čistá hmotnost, KG, KGS",
         "prejudice": "hrubá hmotnost, objem, rozměry, množství, počet balení, částka, měna, číslo dokumentu, datum vystavení, přístav, číslo kontejneru"
       },
       "volume": {
@@ -12333,12 +12333,12 @@
       },
       "item_net_weight": {
         "semantic": "Čistá hmotnost položky",
-        "bias": "čistá hmotnost, netto, N.W., čistá hmotnost za položku",
+        "bias": "čistá hmotnost, hmotnost netto, netto, N.W., čistá hmotnost za položku",
         "prejudice": "celková hrubá hmotnost, hrubá hmotnost za položku, objem, množství, jednotková cena, částka"
       },
       "item_gross_weight": {
         "semantic": "Hrubá hmotnost položky",
-        "bias": "hrubá hmotnost, brutto, G.W., hrubá hmotnost za položku",
+        "bias": "hrubá hmotnost, hmotnost brutto, brutto, G.W., hrubá hmotnost za položku",
         "prejudice": "celková čistá hmotnost, čistá hmotnost za položku, objem, množství, jednotková cena, částka"
       },
       "item_package_count": {
@@ -12373,12 +12373,12 @@
       },
       "party_role": {
         "semantic": "Role strany",
-        "bias": "dopravce, pojistitel, pojištěný, vystavující banka, avizující banka, celní deklarant, celní úřad, provozovatel skladu, inspekční agentura, znalec, žadatel, příkazce, výstavce, směnečný dlužník, remitent, přepravní agent, speditér",
+        "bias": "dopravce, pojistitel, pojištěný, pojistník, vystavující banka, avizující banka, celní deklarant, celní úřad, provozovatel skladu, inspekční agentura, znalec, žadatel, příkazce, výstavce, směnečný dlužník, remitent, přepravní agent, speditér, vydávající orgán, vydávající úřad, rejdař",
         "prejudice": "název společnosti, adresa, telefonní číslo, číslo dokumentu, datum vystavení, přístav, hmotnost, částka"
       },
       "party_name": {
         "semantic": "Jméno strany, název společnosti, obchodní firma",
-        "bias": "název společnosti, jméno strany, obchodní firma, název banky",
+        "bias": "název společnosti, jméno strany, obchodní firma, název banky, jméno, název",
         "prejudice": "role strany, adresa, telefonní číslo, číslo dokumentu, datum vystavení, přístav, hmotnost, částka"
       },
       "party_address": {
@@ -13251,7 +13251,7 @@
       },
       "incoterms": {
         "semantic": "Incoterms, condizioni di resa, termini commerciali",
-        "bias": "incoterms, termini commerciali, condizioni di prezzo, condizioni di consegna, franco fabbrica, EXW, FCA, FAS, FOB, CFR, CIF, CPT, CIP, DAP, DPU, DDP",
+        "bias": "incoterms, termini commerciali, condizioni di prezzo, condizioni di consegna, franco fabbrica, condizione di resa, condizione di consegna, EXW, FCA, FAS, FOB, CFR, CIF, CPT, CIP, DAP, DPU, DDP",
         "prejudice": "condizioni di pagamento, condizioni di nolo, valuta, importo, peso, numero documento, data di emissione, porto, nave, numero di container"
       },
       "currency": {
@@ -13426,7 +13426,7 @@
       },
       "due_date": {
         "semantic": "Data di scadenza pagamento, scadenza fattura",
-        "bias": "data di scadenza, scadenza pagamento, pagabile entro il, in scadenza il",
+        "bias": "data di scadenza, scadenza, scadenza pagamento, pagabile entro il, in scadenza il",
         "prejudice": "data di emissione, valido fino al, data di partenza, data di arrivo, numero documento, peso, importo"
       },
       "valid_until": {
@@ -13541,12 +13541,12 @@
       },
       "party_role": {
         "semantic": "Ruolo della parte",
-        "bias": "vettore, assicuratore, assicurato, banca emittente, banca avvisante, spedizioniere doganale, doganalista, autorità doganale, Agenzia delle Dogane, gestore di magazzino, ente di ispezione, società di perizia, richiedente, ordinante, traente, trattario, beneficiario, agente marittimo, casa di spedizioni",
+        "bias": "vettore, assicuratore, assicurato, contraente, banca emittente, banca avvisante, spedizioniere doganale, doganalista, autorità doganale, Agenzia delle Dogane, gestore di magazzino, ente di ispezione, società di perizia, richiedente, ordinante, traente, trattario, beneficiario, agente marittimo, casa di spedizioni, ente emittente, autorità emittente, compagnia di navigazione",
         "prejudice": "ragione sociale, indirizzo, numero di telefono, numero documento, data di emissione, porto, peso, importo"
       },
       "party_name": {
         "semantic": "Nome della parte, ragione sociale",
-        "bias": "ragione sociale, nome della parte, denominazione ditta, nome della banca",
+        "bias": "ragione sociale, nome della parte, denominazione ditta, nome della banca, nome, denominazione",
         "prejudice": "ruolo della parte, indirizzo, numero di telefono, numero documento, data di emissione, porto, peso, importo"
       },
       "party_address": {
@@ -14419,7 +14419,7 @@
       },
       "incoterms": {
         "semantic": "Incoterms, handelsvoorwaarden, prijsvoorwaarden",
-        "bias": "incoterms, handelsvoorwaarden, prijsvoorwaarden, leveringsvoorwaarden, EXW, FCA, FAS, FOB, CFR, CIF, CPT, CIP, DAP, DPU, DDP",
+        "bias": "incoterms, handelsvoorwaarden, prijsvoorwaarden, leveringsvoorwaarden, leveringsvoorwaarde, EXW, FCA, FAS, FOB, CFR, CIF, CPT, CIP, DAP, DPU, DDP",
         "prejudice": "betalingsvoorwaarden, vrachtvoorwaarden, valuta, bedrag, gewicht, documentnummer, uitgiftedatum, haven, schip, containernummer"
       },
       "currency": {
@@ -14709,12 +14709,12 @@
       },
       "party_role": {
         "semantic": "Rol van partij",
-        "bias": "vervoerder, verzekeraar, verzekerde, openende bank, adviserende bank, douane-expediteur, douaneautoriteit, entrepothouder, inspectiebureau, expertisebureau, eiser, aanvrager, trekker, betrokkene, begunstigde, cargadoor, expediteur",
+        "bias": "vervoerder, verzekeraar, verzekerde, verzekeringnemer, openende bank, adviserende bank, douane-expediteur, douaneautoriteit, entrepothouder, inspectiebureau, expertisebureau, eiser, aanvrager, trekker, betrokkene, begunstigde, cargadoor, expediteur, afgevende instantie, instantie van afgifte, rederij",
         "prejudice": "bedrijfsnaam, adres, telefoonnummer, documentnummer, uitgiftedatum, haven, gewicht, bedrag"
       },
       "party_name": {
         "semantic": "Naam van partij, bedrijfsnaam",
-        "bias": "bedrijfsnaam, naam van partij, firmanaam, naam bank",
+        "bias": "bedrijfsnaam, naam van partij, firmanaam, naam bank, naam",
         "prejudice": "rol van partij, adres, telefoonnummer, documentnummer, uitgiftedatum, haven, gewicht, bedrag"
       },
       "party_address": {
@@ -15587,7 +15587,7 @@
       },
       "incoterms": {
         "semantic": "国际贸易术语, 贸易条款, 价格条款",
-        "bias": "国际贸易术语, 贸易条款, 价格条款, 交货条款, EXW, FCA, FAS, FOB, CFR, CIF, CPT, CIP, DAP, DPU, DDP",
+        "bias": "国际贸易术语, 贸易条款, 价格条款, 交货条款, 交货条件, 成交方式, EXW, FCA, FAS, FOB, CFR, CIF, CPT, CIP, DAP, DPU, DDP",
         "prejudice": "付款条款, 运费条款, 币种, 金额, 重量, 单证编号, 签发日期, 港口, 船名, 集装箱号"
       },
       "currency": {
@@ -15877,12 +15877,12 @@
       },
       "party_role": {
         "semantic": "当事方角色",
-        "bias": "承运人, 保险人, 被保险人, 开证行, 通知行, 报关行, 海关当局, 仓储运营商, 检验机构, 公估行, 索赔人, 申请人, 出票人, 受票人, 收款人, 船务代理, 货运代理",
+        "bias": "承运人, 保险人, 被保险人, 投保人, 开证行, 通知行, 报关行, 海关当局, 仓储运营商, 检验机构, 公估行, 索赔人, 申请人, 出票人, 受票人, 收款人, 船务代理, 货运代理, 签证机构, 签发机构, 船公司",
         "prejudice": "公司名称, 地址, 电话号码, 单证编号, 签发日期, 港口, 重量, 金额"
       },
       "party_name": {
         "semantic": "当事方名称, 公司名称",
-        "bias": "公司名称, 当事方名称, 企业名称, 银行名称",
+        "bias": "公司名称, 当事方名称, 企业名称, 银行名称, 名称, 姓名, 全称",
         "prejudice": "当事方角色, 地址, 电话号码, 单证编号, 签发日期, 港口, 重量, 金额"
       },
       "party_address": {

@@ -1046,6 +1046,73 @@ fn asks_for_document(mentions: &[crate::utils::ai_utils::TradeDocMention], trade
     trade > shop && !mentions.is_empty()
 }
 
+/// 무역 서류에서 이름으로 불리는 칸. 상품 이름은 가게와 서류에 다른 언어로 적혀 있을 수 있어, 서류에만 있다고 해서 서류를 묻는 것은 아닙니다
+const PAPER_NAMES: [&str; 6] = ["sender_name", "recipient_name", "pol", "pod", "vessel", "carrier"];
+
+/// 질문에서 이름일 수 있는 낱말: 문장 가운데의 대문자 낱말과, 질문과 다른 문자로 적힌 낱말(아랍어 질문 속의 '株式会社ひなた工房').
+/// 달 이름(im Juni)은 이름이 아닙니다
+fn names_in(query: &str) -> Vec<String> {
+    let own = dominant_script(query);
+    let words = query.split_whitespace().map(|word| word.trim_matches(|c: char| !c.is_alphanumeric()));
+    words
+        .enumerate()
+        .filter(|(at, word)| {
+            let script = dominant_script(word);
+            let long = word.chars().count() >= if matches!(script, "han" | "kana" | "hangul") { 2 } else { 4 };
+            let plain = !word.chars().any(|c| c.is_ascii_digit()) && crate::utils::ai_utils::month_from_name(word).is_none();
+            long && plain && (script != own || *at > 0 && word.starts_with(char::is_uppercase))
+        })
+        .map(|(_, word)| word.to_string())
+        .collect()
+}
+
+/// 서류를 뭉뚱그려 부르는 말이나 서식의 이름이 있는가. 독일어와 네덜란드어는 낱말을 붙여 씁니다('Versandunterlagen' · 'verzenddocumenten')
+fn speaks_of_papers(query: &str) -> bool {
+    // 'papier' 와 'papeles' 는 가게가 파는 종이이고, 'Schreibtischunterlage' 하나는 책상 깔개입니다
+    const WHOLE: [&str; 2] = ["docs", "papers"];
+    const INSIDE: [&str; 20] = ["document", "dokument", "unterlagen", "paperwork", "doklad", "서류", "문서", "書類", "文書", "单证", "单据", "文件", "مستند", "وثائق", "وثيقة", "بوالص", "بوليصة", "سندات", "سند ", "أوراق"];
+    let lower = query.to_lowercase();
+    // 'Bestellungen' 은 발주서이면서 가게의 주문입니다. 활용한 꼴로는 어느 쪽인지 알 수 없습니다
+    let names_a_form = || crate::utils::ai_utils::trade_doc_mentions_exact(query).iter().any(|form| !form.partial || !form.codes.iter().any(|code| code == "PO"));
+    INSIDE.iter().any(|word| lower.contains(word)) || lower.split(|c: char| !c.is_alphanumeric()).any(|word| WHOLE.contains(&word)) || names_a_form()
+}
+
+/// 낱말이 통째로 들어 있는가. 'Hand' 는 'Handel' 에 들어 있지 않습니다
+fn stands_in(text: &str, word: &str) -> bool {
+    let edge = |c: Option<char>| c.is_none_or(|c| !c.is_alphanumeric());
+    text.match_indices(word).any(|(at, _)| edge(text[..at].chars().next_back()) && edge(text[at + word.len()..].chars().next()))
+}
+
+/// 칸에 적힌 것 가운데 이름인 곳. 항구 뒤의 쉼표나 괄호 다음은 나라이고, 나라는 이름이 아닙니다: 'Dokumentenmappe aus Deutschland' 는 상품을 묻습니다
+fn name_in<'a>(field: &str, text: &'a str) -> &'a str {
+    if matches!(field, "pol" | "pod") { text.split([',', '，', '、', '(', '（', '/']).next().unwrap_or(text) } else { text }
+}
+
+/// 가게의 기록에는 없고 무역 서류의 당사자 · 항구 · 배로만 있는 이름과 그 칸. 서식의 이름을 대지 않아도 이런 이름을 부르는 질문은
+/// 서류를 묻습니다('6월에 Felixstowe 에서 떠난 화물의 서류'). 가게도 아는 이름이 하나라도 있으면 가게에서 찾습니다. 서류라는 말이 없는 질문은
+/// 가게의 것입니다: 'mugs made in Germany' 의 나라와 독일어의 모든 명사는 서류의 항구나 회사 이름 속 낱말과 같을 수 있습니다. 주문 · 리뷰 · 쿠폰 ·
+/// 이벤트를 말하는 질문도 가게의 것입니다('reviews of the document wallet from Nordlicht').
+pub async fn name_only_papers_know(query: &str, store: &crate::store::VectorStore) -> Option<(String, &'static str)> {
+    let kinds = crate::search_fusion::query_domains(query, &domain_vocabulary("en"));
+    if !speaks_of_papers(query) || kinds.iter().any(|kind| matches!(kind.as_str(), "order" | "review" | "coupon" | "event")) {
+        return None;
+    }
+    let mut found = None;
+    for name in names_in(query) {
+        if !store.rows_mentioning("mode = 'commerce'", &name, 1).await.ok()?.is_empty() {
+            return None;
+        }
+        for row in store.rows_mentioning("mode = 'shipping'", &name, 8).await.ok()? {
+            let paper: serde_json::Value = serde_json::from_str(&row).unwrap_or_default();
+            if let Some(field) = PAPER_NAMES.into_iter().find(|field| paper[*field].as_str().is_some_and(|text| stands_in(name_in(field, text), &name))) {
+                found = Some((name, field));
+                break;
+            }
+        }
+    }
+    found
+}
+
 pub async fn probe_trade_query<E: Fn(&str)>(
     model: &LogisModel,
     query: &str,
@@ -1417,7 +1484,8 @@ pub fn domain_vocabulary(language: &str) -> Vec<(String, Vec<String>)> {
     .map(|cat| {
         let mut terms = vec![cat.to_string()];
         let loc = crate::parsing::get_localized_page_type(cat, language);
-        if !loc.trim().is_empty() && loc != *cat {
+        // 이름이 없는 유형에는 '문서' 라는 말이 옵니다. 그것은 유형의 이름이 아닙니다: 'Mappe für Dokumente' 가 클레임이자 정산이자 출고가 되었습니다
+        if !loc.trim().is_empty() && loc != *cat && loc != crate::parsing::get_localized_page_type("", language) {
             terms.push(loc);
         }
         let extra: &[&str] = match *cat {
@@ -1858,6 +1926,16 @@ pub async fn ai_search_complex(
             // 🌟 [REROUTE DATA GUARD] 무역 문서가 하나도 없으면 전환해도 0건입니다. 코사인 초과분 +0.1 로 전환된
             //    'gadgets for listening to music' 이 빈 결과가 되었습니다.
             let verdict = match (verdict, store_opt.as_ref()) {
+                (None, Some(store)) => match name_only_papers_know(&query, store).await {
+                    Some((name, field)) => {
+                        emit_term(&format!(
+                            "[TRADE QUERY PROBE] ⚓ '{}' 은 가게의 기록에는 없고 무역 서류의 {} 에만 있는 이름입니다. 서식을 말하지 않았어도 서류에서 찾습니다.",
+                            name, field
+                        ));
+                        Some("서류".to_string())
+                    }
+                    None => None,
+                },
                 (Some(code), Some(store)) if !store.has_rows("mode = 'shipping'").await => {
                     emit_term(&format!(
                         "[MODE REROUTE / QUERY] ⚪ 서식 '{}' 로 전환할 수 있지만 저장된 무역 문서가 없어 커머스 범위를 유지합니다.",
@@ -3170,8 +3248,43 @@ pub async fn ai_search_complex(
 
 #[cfg(test)]
 mod tests {
-    use super::asks_for_document;
+    use super::{asks_for_document, domain_vocabulary, name_in, names_in, speaks_of_papers, stands_in};
     use crate::utils::ai_utils::trade_doc_mentions_exact;
+
+    #[test]
+    fn a_name_stands_inside_a_question_or_in_another_script() {
+        for (question, names) in [
+            ("documentos del envío que salió de Felixstowe en junio", vec!["Felixstowe"]),
+            ("بوالص الشحن الصادرة عن 株式会社ひなた工房", vec!["株式会社ひなた工房"]),
+            ("Products ordered by Finley Marsh", vec!["Finley", "Marsh"]),
+            ("6월에 이예준 고객에게 배송된 운송장", vec![]),
+            ("Order 20260601-300142", vec![]),
+            ("Unterlagen zur Verschiffung ab Felixstowe im Juni", vec!["Verschiffung", "Felixstowe"]),
+        ] {
+            assert_eq!(names_in(question), names, "{question}");
+        }
+        for (question, papers) in [
+            ("documentos del envío que salió de Felixstowe en junio", true), ("Unterlagen zur Sendung ab Felixstowe", true), ("dokumenty k zásilce odeslané z Felixstowe", true), ("بوالص الشحن الصادرة عن 株式会社ひなた工房", true),
+            ("6월에 Felixstowe 에서 떠난 화물의 서류", true), ("mugs made in Germany", false), ("Produkte aus Deutschland", false), ("colis livrés en France", false), ("Welche Bestellungen kamen über den Handel?", false),
+            ("Versandunterlagen zur Verschiffung ab Felixstowe im Juni", true), ("verzenddocumenten van de zending uit Felixstowe", true), ("docs for the shipment that left Felixstowe", true),
+            ("Konnossemente der Nordlicht Handel GmbH", true), ("bills of lading shipped by Nordlicht Handel GmbH", true), ("Schreibtischunterlage aus Filz", false),
+        ] {
+            assert_eq!(speaks_of_papers(question), papers, "{question}");
+        }
+        for (language, question) in [("de", "Mappe für Dokumente unter 20 Euro"), ("nl", "map voor documenten A4"), ("cs", "složka na dokumenty"), ("it", "Supporto rialzato per monitor"), ("ko", "문서 보관함")] {
+            assert_eq!(crate::search_fusion::query_domains(question, &domain_vocabulary(language)), ["goods"], "{question}");
+        }
+        // The vocabulary of the app has words in every script. A rule for the endings held in the small vocabulary of its own test and was off here
+        for (language, question, kinds) in [
+            ("de", "Welche Kopfhörer haben die besten Bewertungen?", vec!["review", "goods"]), ("de", "Kartons für Pakete unter 20 Euro", vec!["tracking", "goods"]), ("de", "Artikel aus zurückgesendeten Bestellungen", vec!["order", "goods"]),
+            ("es", "productos vendidos durante la promoción de verano", vec!["event", "goods"]), ("nl", "producten uit geretourneerde bestellingen", vec!["order", "goods"]), ("cs", "zboží s recenzí od zákazníka", vec!["review", "goods"]),
+            ("de", "Bestellungen im April", vec!["order"]), ("de", "Status für Sendung 123", vec!["tracking"]), ("en", "looking for parcels from DHL", vec!["tracking"]), ("en", "which headphones have the best reviews?", vec!["review"]),
+        ] {
+            assert_eq!(crate::search_fusion::query_domains(question, &domain_vocabulary(language)), kinds, "{question}");
+        }
+        assert!(stands_in("Felixstowe, United Kingdom", "Felixstowe") && stands_in("(주)새벽공방", "새벽공방") && !stands_in("Nordlicht Handel GmbH", "Hand"));
+        assert_eq!([name_in("pol", "Hamburg, Deutschland"), name_in("pod", "釜山（韓国）"), name_in("sender_name", "Ohm, Nagel & Co."), name_in("pol", "Busan")], ["Hamburg", "釜山", "Ohm, Nagel & Co.", "Busan"]);
+    }
 
     #[test]
     fn a_question_leaves_the_shop_only_for_a_document_it_names() {

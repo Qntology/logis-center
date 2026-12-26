@@ -963,6 +963,9 @@ pub fn same_printed_token(a: &str, b: &str) -> bool {
     if x.is_empty() || y.is_empty() { return false; }
     if x == y { return true; }
     let (short, long) = if x.chars().count() <= y.chars().count() { (&x, &y) } else { (&y, &x) };
+    // 번호의 끝 글자는 복수형이 아닙니다: INV2024 와 INV2024S, PO-1234A 와 PO-1234E 는 다른 서류입니다. "20 CARTONS" 의 낱말은 그대로 봅니다
+    let word_at_the_end = long.chars().rev().take_while(|c| c.is_alphabetic()).count();
+    if word_at_the_end < 3 && long.chars().any(char::is_numeric) { return false; }
     plural_equivalent(short, long)
 }
 

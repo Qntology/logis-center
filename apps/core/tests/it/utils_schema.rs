@@ -94,7 +94,6 @@ fn lang_code_of_normalizes_tags_and_language_names() {
 }
 
 #[test]
-#[ignore = "BUG(B24): 'Traditional Chinese' falls through to the 2-letter prefix and becomes 'tr' (Turkish)"]
 fn lang_code_of_handles_traditional_chinese_word_order() {
     assert_eq!(bias::lang_code_of("Traditional Chinese"), "zh-tw");
 }
@@ -137,12 +136,11 @@ fn trade_schema_triples_load_base_plus_overlay() {
 }
 
 #[test]
-#[ignore = "BUG(B6): trade_schema_triples/get_detail_schema_fields are case-sensitive, so server-synced lowercase 'bl' loses its overlay and doc_number"]
 fn lowercase_trade_codes_load_the_same_schema() {
-    assert_eq!(bias::trade_schema_triples("bl").len(), 82);
+    assert_eq!(bias::trade_schema_triples("bl"), bias::trade_schema_triples("BL"));
     let fields = bias::get_detail_schema_fields("bl", "", "en");
     assert!(fields.iter().any(|f| f.0 == "doc_number"));
-    assert_eq!(fields.len(), 84);
+    assert_eq!(fields.len(), bias::get_detail_schema_fields("BL", "", "en").len());
 }
 
 #[test]
@@ -232,7 +230,6 @@ fn field_names_localized_types_and_layout_bias() {
 }
 
 #[test]
-#[ignore = "BUG(B25): the Kannada label for 'order' contains a Telugu letter (U+0C21) instead of Kannada U+0CA1"]
 fn localized_page_type_kannada_uses_kannada_script() {
     let s = bias::get_localized_page_type("order", "kn");
     assert!(s.chars().all(|c| ('\u{0C80}'..='\u{0CFF}').contains(&c)), "{s:?}");
@@ -485,7 +482,6 @@ fn trade_relay_keys_and_document_identity() {
 }
 
 #[test]
-#[ignore = "BUG(B7): resolve_trade_doc_identity ignores 'document_number' (accepted by extract_trade_relay_keys_for) and falls back to a content fingerprint"]
 fn resolve_trade_doc_identity_accepts_document_number_alias() {
     let (key, index, fingerprint) =
         parsing::resolve_trade_doc_identity("CI", &json!({"document_number": "INV-2024-001"}), "en");
@@ -578,7 +574,6 @@ fn json_to_natural_language_and_chunk_split() {
 }
 
 #[test]
-#[ignore = "BUG(B16): json_to_natural_language drops relay-key arrays of objects ({\"goods\":[{\"title\":..}]}) so item titles never reach the index"]
 fn json_to_natural_language_keeps_relay_object_arrays() {
     assert!(nl::json_to_natural_language(&json!({"goods": [{"title": "Shirt"}]})).contains("Shirt"));
 }
@@ -719,7 +714,6 @@ fn detect_field_format_families() {
 }
 
 #[test]
-#[ignore = "BUG(B20): detect_field_format('exchange_rate') is Text although canonical::kind_of stores it as Numeric, so numeric rates fail the format gate"]
 fn detect_field_format_treats_rates_as_numeric() {
     assert_eq!(ai::detect_field_format("exchange_rate"), FieldFormat::Numeric);
 }
@@ -765,13 +759,11 @@ fn date_shape_detectors_and_month_names() {
 }
 
 #[test]
-#[ignore = "BUG(B4): extract_date_literal only knows year-first shapes and cuts '15.03.2026' to '15.03.20'"]
 fn extract_date_literal_keeps_day_first_dates_whole() {
     assert_eq!(ai::extract_date_literal("15.03.2026").as_deref(), Some("15.03.2026"));
 }
 
 #[test]
-#[ignore = "BUG(B5): has_date_literal rejects day-first dates like '15.03.2026' (g3 must be <= 2 digits)"]
 fn has_date_literal_accepts_day_first_dates() {
     assert!(ai::has_date_literal("15.03.2026"));
 }
@@ -826,9 +818,10 @@ fn currency_code_of_recognises_yen_sign() {
 }
 
 #[test]
-#[ignore = "BUG(B28): country_code_of('US') is None because only 'usa' / 'u.s.' spellings are listed"]
 fn country_code_of_recognises_us_abbreviation() {
     assert_eq!(ai::country_code_of("US"), Some("US"));
+    assert_eq!(ai::country_code_of("UK"), Some("GB"), "두 글자라도 표에 이름으로 있으면 그 나라입니다");
+    assert_eq!(ai::country_code_of("contact us"), None);
 }
 
 #[test]
@@ -961,7 +954,6 @@ fn pug_line_parsing_helpers() {
 }
 
 #[test]
-#[ignore = "BUG(B11): pug_attr_string matches 'id=\"' inside 'data-id=\"' and returns the wrong attribute"]
 fn pug_attr_string_matches_whole_attribute_names() {
     assert_eq!(ai::pug_attr_string("[data-id=\"5\" id=\"7\"]", "id").as_deref(), Some("7"));
 }
@@ -1076,7 +1068,6 @@ fn filter_dictionaries_and_phrase_statistics() {
 }
 
 #[test]
-#[ignore = "BUG(B26): bias.json lists the same exact_match literal under two keys ('yaz' spring/summer, 'přejetí' hover/touch), so the lookup is ambiguous"]
 fn exact_match_literals_are_unambiguous() {
     assert_eq!(ai::exact_match_filter_keys("season_filters", "yaz").len(), 1);
     assert_eq!(ai::exact_match_filter_keys("analytic_event_filters", "přejetí").len(), 1);
@@ -1162,7 +1153,6 @@ fn openai_types_serde_shapes() -> anyhow::Result<()> {
 }
 
 #[test]
-#[ignore = "BUG(B14): rename_all = lowercase turns the ImageURL variant tag into 'imageurl', so OpenAI 'image_url' parts fail to deserialize"]
 fn openai_image_url_part_deserializes() {
     let part = serde_json::from_value::<ChatCompletionRequestMessageContentPart>(json!({
         "type": "image_url",
@@ -1249,7 +1239,6 @@ fn chat_template_errors_and_python_method_rewrites() -> anyhow::Result<()> {
 }
 
 #[test]
-#[ignore = "BUG(B15): get_template unwraps the tokenizer_config.json parse result and panics instead of returning Err"]
 fn get_template_returns_err_on_malformed_config() -> anyhow::Result<()> {
     let dir = TempDir::new("it_chat_tpl_malformed");
     std::fs::write(dir.path().join("tokenizer_config.json"), b"{not json")?;

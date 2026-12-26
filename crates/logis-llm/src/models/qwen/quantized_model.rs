@@ -384,10 +384,9 @@ impl KVRegistry {
                     }));
                 }
             }
-            if let Ok(json) = serde_json::to_string_pretty(&layer_data.iter().map(logis_schema::json_order::Sorted).collect::<Vec<_>>()) {
-                // [DIRECT-IO] Use OS-accelerated write for metadata
-                let _ = crate::utils::direct_loader::save_kv_block(&path.join(format!("layer{}_meta.json", l_idx)), json.as_bytes());
-            }
+            let json = serde_json::to_string_pretty(&layer_data.iter().map(logis_schema::json_order::Sorted).collect::<Vec<_>>())?;
+            // [DIRECT-IO] Use OS-accelerated write for metadata
+            crate::utils::direct_loader::save_kv_block(&path.join(format!("layer{}_meta.json", l_idx)), json.as_bytes())?;
         }
         Ok(())
     }
@@ -408,6 +407,7 @@ impl KVRegistry {
                                 let idx = start / 1024;
                                 if idx < entries.len() {
                                     entries[idx].location[l_idx] = KVLocation::SSD;
+                                    entries[idx].token_len = item["token_len"].as_u64().unwrap_or(0) as usize;
                                     if let Some(p) = item["ssd_path"].as_str() {
                                         entries[idx].ssd_path = Some(std::path::PathBuf::from(p));
                                     }

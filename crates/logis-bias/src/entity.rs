@@ -13,21 +13,9 @@
 ///   ① 구분자(-, _, ., ,, 공백, /)만 제거
 ///   ② 대문자로 통일 (BL-55432219 ↔ bl-55432219 를 같은 문서로 봅니다)
 ///   ③ 호모글리프 치환은 '알파벳이 하나도 없는 순수 숫자열' 일 때만 적용
+///   ④ 전각 문자(ＣＩ－４３７２６)는 반각과 같은 글자입니다
 pub fn normalize_entity_key(raw: &str) -> String {
-    let stripped: String = raw
-        .chars()
-        .filter(|c| c.is_alphanumeric())
-        .collect::<String>()
-        .to_uppercase();
-    if stripped.is_empty() {
-        return stripped;
-    }
-    let has_alpha = stripped.chars().any(|c| c.is_alphabetic());
-    if has_alpha {
-        stripped
-    } else {
-        logis_schema::hash::normalize_numeric_homoglyphs(&stripped)
-    }
+    logis_schema::hash::normalize_identifier(raw)
 }
 
 /// 🌟 [ENTITY KEY v5] 문서 index. 이 식 외의 index 계산은 존재해서는 안 됩니다.

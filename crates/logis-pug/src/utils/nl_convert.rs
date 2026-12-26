@@ -66,7 +66,9 @@ pub fn json_to_natural_language(json_val: &serde_json::Value) -> String {
                     if key.starts_with("rel_") { continue; }
                     if logis_schema::envelope::ENVELOPE_COLUMNS.contains(&key.as_str()) { continue; }
                     if v.is_null() || (v.is_string() && v.as_str().unwrap_or("").trim().is_empty()) { continue; }
+                    let holds_records = v.as_array().is_some_and(|rows| rows.iter().any(|row| row.is_object()));
                     if crate::utils::canonical::is_relay_index_key(key)
+                        && !holds_records
                         && (!crate::utils::canonical::relay_value_is_content(v)
                             || logis_schema::json_order::sorted_iter(map).any(|(k2, v2)| v2 == v && k2.starts_with(&format!("{}_", key))))
                     {

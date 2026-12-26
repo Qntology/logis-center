@@ -158,12 +158,12 @@ pub fn is_valid_relay_key(raw: &str) -> bool {
     }).collect();
     
     let n: String = folded.chars().filter(|c| c.is_alphanumeric()).collect();
-    if n.len() < 4 { return false; }
+    if n.chars().count() < 4 { return false; }
     
     // 순수 숫자 키는 최소 6자리 이상만 인정합니다.
     if n.chars().all(|c| c.is_ascii_digit()) && n.len() < 6 { return false; }
     // 순수 알파벳 키는 문서번호가 아닙니다.
-    if n.chars().all(|c| c.is_ascii_alphabetic()) { return false; }
+    if n.chars().all(char::is_alphabetic) { return false; }
     
     true
 }

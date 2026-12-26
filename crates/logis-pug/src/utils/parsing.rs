@@ -2198,6 +2198,7 @@ pub fn resolve_trade_doc_identity(doc_type: &str, data: &Value, doc_lang: &str) 
     //    2자 이상이면 문서번호로 인정합니다.
     let direct_doc_number = data
         .get("doc_number")
+        .or_else(|| data.get("document_number"))
         .and_then(|v| v.as_str())
         .map(|s| s.trim().to_string())
         .filter(|s| s.chars().count() >= 2 && !crate::merge_rules::is_schema_echo(s));

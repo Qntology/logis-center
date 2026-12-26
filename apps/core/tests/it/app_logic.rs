@@ -54,7 +54,6 @@ fn status_codes_roundtrip() -> anyhow::Result<()> {
 }
 
 #[test]
-#[ignore = "BUG(B16): parse_status is case-sensitive ('Complete' → 0, 'CANCEL' → 0)"]
 fn status_parse_is_case_insensitive() -> anyhow::Result<()> {
     assert_eq!(parse_status("Complete"), 9);
     assert_eq!(parse_status("CANCEL"), 3);
@@ -155,7 +154,6 @@ fn doc_type_to_code_maps_titles_and_codes() -> anyhow::Result<()> {
 }
 
 #[test]
-#[ignore = "BUG(B11): 'certificate_of_analysis' resolves to COA while 'Certificate of Analysis' resolves to CA"]
 fn doc_type_to_code_is_separator_invariant() -> anyhow::Result<()> {
     assert_eq!(doc_type_to_code("certificate_of_analysis"), doc_type_to_code("Certificate of Analysis"));
     assert_eq!(doc_type_to_code("certificate-of-analysis"), doc_type_to_code("CERTIFICATE OF ANALYSIS"));
@@ -191,7 +189,6 @@ fn trade_field_category_known_fields() -> anyhow::Result<()> {
 }
 
 #[test]
-#[ignore = "BUG(B10): substring rules send importer_/exporter_ (\"port\") to logistics and corporate_ (\"rate\") to financials"]
 fn trade_field_category_party_names() -> anyhow::Result<()> {
     assert_eq!(trade_field_category("importer_name"), "parties");
     assert_eq!(trade_field_category("exporter_address"), "parties");
@@ -385,7 +382,6 @@ fn relay_goods_to_tracking_primary() -> anyhow::Result<()> {
 }
 
 #[test]
-#[ignore = "BUG(B22): relay() folds a foreign 'shipping'/'receiving' into tracking but not a primary one"]
 fn relay_accepts_shipping_as_primary_tracking() -> anyhow::Result<()> {
     assert!(relay("goods", &json!({"type": "shipping", "goods": 1, "index": 2})).is_some());
     assert!(relay("goods", &json!({"type": "receiving", "goods": 1, "index": 2})).is_some());

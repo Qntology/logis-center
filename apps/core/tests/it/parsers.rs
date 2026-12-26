@@ -4,7 +4,7 @@
 //! PDF 추출 텍스트에 값이 보존되는지 확인합니다.
 
 use crate::common::{norm, synthetic_pdfs, synthetic_trading_root};
-use logis_app::parsers::{extract_document_pages, extract_document_text};
+use logis_app::parsers::{document_pages_html, extract_document_pages, extract_document_text};
 
 /// PDF 생성기(batch_yaml_to_pdf.py)는 YAML 을 파이썬 값으로 읽은 뒤 str() 로 출력하므로
 /// 따옴표 없는 실수 리터럴은 파이썬 표기로 바뀝니다 ("31.40" → "31.4", "0.00" → "0.0").
@@ -54,6 +54,24 @@ fn every_synthetic_pdf_extracts_pages_and_text() {
     }
 }
 
+/// 무역 서류의 길은 이 쪽들을 읽습니다(예전에는 `extract_document_pages`). 쪽의 수와 값을 옛 리더만큼 지켜야 합니다.
+#[test]
+fn the_pages_of_the_trade_way_hold_every_value_too() {
+    let mut lost = Vec::new();
+    for p in synthetic_pdfs() {
+        let ps = p.to_str().unwrap();
+        let (new, old) = (document_pages_html(ps).unwrap_or_else(|e| panic!("{p:?}: {e}")), extract_document_pages(ps).unwrap());
+        assert_eq!(new.len(), old.len(), "{p:?}: pages");
+        let stem = p.file_stem().unwrap().to_str().unwrap().to_string();
+        let Ok(yaml) = std::fs::read_to_string(synthetic_trading_root().join("input_yamls").join(format!("{stem}.yaml"))) else { continue };
+        let text = |html: &str| html.split('<').map(|part| part.split_once('>').map_or(part, |(_, text)| text)).collect::<Vec<_>>().join(" ");
+        let plain = |html: &str| norm(&text(html).replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&"));
+        let (new, old) = (plain(&new.join(" ")), norm(&old.join(" ")));
+        lost.extend(yaml_scalars(&yaml).iter().map(|v| norm(v)).filter(|v| old.contains(v) && !new.contains(v)).map(|v| format!("{stem}: {v}")));
+    }
+    assert!(lost.is_empty(), "{} values the old reader had: {:?}", lost.len(), &lost[..lost.len().min(12)]);
+}
+
 #[test]
 fn yaml_ground_truth_values_survive_pdf_extraction() {
     let mut worst = (1.0f64, String::new());
@@ -88,4 +106,5 @@ fn yaml_ground_truth_values_survive_pdf_extraction() {
 #[test]
 fn missing_or_unknown_files_error() {
     assert!(extract_document_pages("/nonexistent/x.pdf").is_err());
+    assert!(document_pages_html("/nonexistent/x.pdf").is_err());
 }

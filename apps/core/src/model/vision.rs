@@ -4052,6 +4052,9 @@ impl crate::model::LogisModel {
                 if let Some(map) = extracted_data.as_object_mut() {
                     apply_grounding_verdicts(map, &verdicts, &emit_term);
                     if is_trade_doc {
+                        // 여기서는 아직 서류의 언어를 정하지 않았습니다. 숫자를 적는 법이 언어에 달려 있으므로("1.800" 은 독일어로 1800) 먼저 알아봅니다
+                        let written_in = crate::utils::lang_utils::detect_document_language(&Value::Object(map.clone()).to_string());
+                        crate::scheduler::trading::numbers_in_one_form(map, if written_in.is_empty() { &language } else { &written_in });
                         crate::model::merge::drop_row_echo_columns(map, &emit_term);
                         crate::model::merge::reconcile_monetary_axes(map, &emit_term);
                         crate::model::merge::reconcile_package_axes(map, &emit_term);

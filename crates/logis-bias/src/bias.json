@@ -14,7 +14,7 @@
         "toucher", "touché", "balayage",
         "tocar", "tocado", "deslizar",
         "لمس", "ملموس", "تمرير",
-        "dotyk", "dotknutí", "přejetí",
+        "dotyk", "dotknutí",
         "tocco", "toccato", "scorrere",
         "aanraken", "aangeraakt", "vegen",
         "tap", "taps", "tapped", "tapping", "タップ", "点按", "轻触", "tippen", "getippt",
@@ -1436,7 +1436,7 @@
       "tracking": ["shipment", "shipping", "delivery", "parcel", "배송", "택배", "송장", "운송", "sendung", "lieferung", "paket", "envío", "envio", "paquete", "colis", "expédition", "livraison", "spedizion", "pacco", "pacchi", "remessa", "seguimento", "zending", "pakket", "zásil", "balík", "شحن", "تتبع", "荷物", "配送", "追跡", "発送", "包裹", "快递", "运单", "物流", "suivi", "seguimiento", "tracciament", "rastre", "verzend", "sledován"],
       "review": ["리뷰", "후기", "bewertung", "rezension", "reseña", "opinión", "avis", "recension", "avaliaç", "beoordeling", "recensie", "recenz", "مراجع", "レビュー", "口コミ", "评价", "评论"],
       "coupon": ["voucher", "쿠폰", "gutschein", "rabattcode", "cupón", "cupon", "cupão", "cupom", "kortingscode", "waardebon", "kupón", "slevov", "قسيمة", "كوبون", "クーポン", "优惠券"],
-      "event": ["campaign", "promotion", "이벤트", "기획전", "프로모션", "캠페인", "kampagne", "aktion", "campaña", "promoci", "campagne", "campagn", "promozion", "campanha", "promoç", "kampaň", "akce", "حملة", "حملات", "キャンペーン", "イベント", "活动"],
+      "event": ["campaign", "promotion", "이벤트", "기획전", "프로모션", "캠페인", "kampagne", "aktion", "campaña", "promoci", "campagne", "campagn", "campagna", "promozion", "campanha", "promoç", "kampaň", "akce", "حملة", "حملات", "キャンペーン", "イベント", "活动"],
       "goods": ["product", "item", "goods", "merchandise", "상품", "제품", "품목", "물건", "商品", "製品", "品物", "产品", "货品", "artikel", "produkt", "producto", "artículo", "articulo", "produit", "prodott", "articol", "produto", "artigo", "zboží", "výrob", "منتج", "سلع", "بضائع"],
       "claim": ["return", "refund", "exchange", "claim", "chargeback", "cancel", "반품", "교환", "취소", "환불", "클레임", "회수", "부분취소", "부분환불", "返品", "交換", "返金", "退货", "退款", "storno", "retour", "devolución", "reembolso", "vrácen", "مرتجع"],
       "settlement": ["settlement", "payout", "commission", "reconciliation", "정산", "수수료", "미지급", "미정산", "대사", "精算", "決済", "结算", "abrechnung", "règlement", "liquidación"],
@@ -1818,7 +1818,7 @@
       "prejudice": "summer, autumn, winter, fall, heat, hot, scorcher, cold, freezing, snow, ice, frost, harvest, falling leaves",
       "exact_match": [
         "spring", "봄", "春", "春天", "primavera", "printemps", "frühling", "весна", "الربيع", "वसंत", 
-        "pranverë", "yaz", "বসন্ত", "пролет", "proljeće", "jaro", "forår", "lente", "voorjaar", "kevad", 
+        "pranverë", "বসন্ত", "пролет", "proljeće", "jaro", "forår", "lente", "voorjaar", "kevad", 
         "kevät", "გაზაფხული", "άνοιξη", "אביב", "tavasz", "vor", "musim semi", "kөктем", "រដូវផ្ការីក", 
         "pavasaris", "musim bunga", "vår", "بهار", "wiosna", "primăvară", "пролеће", "jar", "pomlad", 
         "majira ya kuchipua", "tagsibol", "వసంత", "ฤดูใบไม้ผลิ", "ilkbahar", "bahar", "mùa xuân", "bahor", "بہار"
@@ -2705,7 +2705,7 @@
       },
       "vessel": {
         "semantic": "선박명, 항공편명, 운송수단명",
-        "bias": "선박명, 모선명, 항공편명, 편명, vessel, vessel name, ocean vessel, flight number, carrier name, MV, MSC, MAERSK, HMM, EVERGREEN",
+        "bias": "선박명, 선명, 모선명, 항공편명, 편명, vessel, vessel name, ocean vessel, flight number, MV, MSC, MAERSK, HMM, EVERGREEN",
         "prejudice": "항차, 항구, 선적항, 양륙항, 서류번호, 발행일, 발송인, 수하인, 중량, 금액, 컨테이너번호, HS코드"
       },
       "pol": {
@@ -2730,7 +2730,7 @@
       },
       "incoterms": {
         "semantic": "인코텀즈, 무역조건, 가격조건",
-        "bias": "인코텀즈, 무역조건, 가격조건, 정형거래조건, incoterms, trade terms, price terms, delivery terms, EXW, FCA, FAS, FOB, CFR, CIF, CPT, CIP, DAP, DPU, DDP",
+        "bias": "인코텀즈, 무역조건, 가격조건, 정형거래조건, incoterms, trade terms, price terms, delivery terms, 인도조건, EXW, FCA, FAS, FOB, CFR, CIF, CPT, CIP, DAP, DPU, DDP",
         "prejudice": "결제조건, 운임조건, 통화, 금액, 중량, 서류번호, 발행일, 항구, 선박명, 컨테이너번호"
       },
       "currency": {
@@ -3029,7 +3029,7 @@
 
       "party_role": {
         "semantic": "당사자 역할, 관계자 구분",
-        "bias": "역할, 구분, 당사자, 관계자, 운송인, 선사, 보험자, 피보험자, 발행은행, 통지은행, 관세사, 세관, 창고업자, 검사기관, 계량기관, 손해사정인, 청구인, 신청인, 발행인, 지급인, 수취인, 선적대리점, 운송주선인, carrier, insurer, insured, issuing bank, advising bank, customs broker, customs authority, warehouse operator, inspection agency, surveying agency, claimant, applicant, drawer, drawee, payee, shipping agent, freight forwarder",
+        "bias": "역할, 구분, 당사자, 관계자, 운송인, 선사, 보험자, 피보험자, 보험계약자, 발행은행, 통지은행, 관세사, 세관, 창고업자, 검사기관, 계량기관, 손해사정인, 청구인, 신청인, 발행인, 지급인, 수취인, 선적대리점, 운송주선인, carrier, insurer, insured, issuing bank, advising bank, customs broker, customs authority, warehouse operator, inspection agency, surveying agency, claimant, applicant, drawer, drawee, payee, shipping agent, freight forwarder, 발급기관, 발급 기관, 해운사",
         "prejudice": "회사명, 상호, 주소, 전화번호, 서류번호, 발행일, 항구, 중량, 금액"
       },
       "party_name": {
@@ -3882,7 +3882,7 @@
       },
       "vessel": {
         "semantic": "Vessel name, flight number, transport mode name",
-        "bias": "vessel, vessel name, ocean vessel, flight number, carrier name, MV, MSC, MAERSK, HMM, EVERGREEN",
+        "bias": "vessel, vessel name, ocean vessel, flight number, MV, MSC, MAERSK, HMM, EVERGREEN",
         "prejudice": "voyage number, port, port of loading, port of discharge, document number, issue date, sender, consignee, weight, amount, container number, HS code"
       },
       "pol": {
@@ -3907,7 +3907,7 @@
       },
       "incoterms": {
         "semantic": "Incoterms, trade terms, price terms",
-        "bias": "incoterms, trade terms, price terms, delivery terms, EXW, FCA, FAS, FOB, CFR, CIF, CPT, CIP, DAP, DPU, DDP",
+        "bias": "incoterms, trade terms, price terms, delivery terms, terms of delivery, EXW, FCA, FAS, FOB, CFR, CIF, CPT, CIP, DAP, DPU, DDP",
         "prejudice": "payment terms, freight terms, currency, amount, weight, document number, issue date, port, vessel, container number"
       },
       "currency": {
@@ -4197,12 +4197,12 @@
       },
       "party_role": {
         "semantic": "Party role",
-        "bias": "carrier, insurer, insured, issuing bank, advising bank, customs broker, customs authority, warehouse operator, inspection agency, surveying agency, claimant, applicant, drawer, drawee, payee, shipping agent, freight forwarder",
+        "bias": "carrier, insurer, insured, assured, policyholder, issuing bank, advising bank, customs broker, customs authority, warehouse operator, inspection agency, surveying agency, claimant, applicant, drawer, drawee, payee, shipping agent, freight forwarder, issuing authority, issuing body, shipping line",
         "prejudice": "company name, address, phone number, document number, issue date, port, weight, amount"
       },
       "party_name": {
         "semantic": "Name of party, company name",
-        "bias": "company name, name of party, firm name, bank name",
+        "bias": "company name, name of party, firm name, bank name, name",
         "prejudice": "party role, address, phone number, document number, issue date, port, weight, amount"
       },
       "party_address": {

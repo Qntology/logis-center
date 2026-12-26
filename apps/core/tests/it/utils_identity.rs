@@ -152,7 +152,6 @@ fn is_valid_relay_key_rejects_placeholders_and_noise() {
 }
 
 #[test]
-#[ignore = "BUG(B10): is_valid_relay_key counts UTF-8 bytes and only rejects ASCII-alphabetic keys, so 2-char Hangul/Latin-1 words pass"]
 fn is_valid_relay_key_rejects_short_non_ascii_words() {
     // "가나" 는 2글자 순수 문자 → 문서번호가 아님 (n.len() 이 바이트 수 6 이라 통과됨)
     assert!(!is_valid_relay_key("가나"));

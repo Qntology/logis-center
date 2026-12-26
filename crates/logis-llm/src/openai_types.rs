@@ -61,6 +61,7 @@ pub enum ChatCompletionRequestUserMessageContent {
 #[serde(rename_all = "lowercase")]
 pub enum ChatCompletionRequestMessageContentPart {
     Text(ChatCompletionRequestMessageContentPartText),
+    #[serde(rename = "image_url", alias = "imageurl")]
     ImageURL(ChatCompletionRequestMessageContentPartImage),
     #[serde(rename = "video_url")]
     VideoURL(ChatCompletionRequestMessageContentPartVideo),

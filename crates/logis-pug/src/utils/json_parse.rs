@@ -324,6 +324,11 @@ fn salvage_partial_json(src: &str) -> Option<serde_json::Value> {
     Some(serde_json::Value::Array(arr))
 }
 
+/// 가장 흔한 흠 하나만 고칩니다. 아래의 큰 복구는 값 안의 따옴표(\")까지 지워 "He said \"hi\"" 같은 값을 잃습니다
+fn without_trailing_commas(text: &str) -> String {
+    Regex::new(r",\s*([\]}])").map(|re| re.replace_all(text, "$1").to_string()).unwrap_or_else(|_| text.to_string())
+}
+
 pub fn parse_json_from_llm(text: &str) -> serde_json::Value {
     // [CLEANUP] Remove <think>...</think> tags (and orphan </think> when <think> was suppressed)
     let mut clean_text = text.to_string();
@@ -358,6 +363,7 @@ pub fn parse_json_from_llm(text: &str) -> serde_json::Value {
             if start < end {
                 let attempt = clean_text[start..=end].to_string();
                 if let Ok(v) = serde_json::from_str(&attempt) { return v; }
+                if let Ok(v) = serde_json::from_str(&without_trailing_commas(&attempt)) { return v; }
             }
         }
         extracted = clean_text[start..].to_string();
@@ -367,6 +373,7 @@ pub fn parse_json_from_llm(text: &str) -> serde_json::Value {
             if start < end {
                 let attempt = clean_text[start..=end].to_string();
                 if let Ok(v) = serde_json::from_str(&attempt) { return v; }
+                if let Ok(v) = serde_json::from_str(&without_trailing_commas(&attempt)) { return v; }
             }
         }
         extracted = clean_text[start..].to_string();
