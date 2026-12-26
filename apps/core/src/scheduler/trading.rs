@@ -2031,11 +2031,13 @@ fn drop_a_copy(paper: &mut serde_json::Map<String, Value>, by_label: &std::colle
         let Some(fields) = fields.as_object_mut() else { continue };
         let copied: Vec<String> = fields.iter().filter_map(|(field, value)| {
             let text = value.as_str().filter(|text| lower_alnum(text).chars().count() >= 4)?;
-            let is_a_paper = |field: &str| field == "doc_number" || field.starts_with("reference_") || matches!(field, "vessel" | "voyage_number" | "flight_number" | "means_of_conveyance");
+            let is_a_paper = |field: &str| field == "doc_number" || field.starts_with("reference_");
             let a_paper_s_number = !is_a_paper(field) && by_label.iter().any(|(given, value)| is_a_paper(given) && same_print(value, text));
-            let asked = a_paper_s_number || detect_field_format(field) == FieldFormat::Date || field == "valid_until" || matches!(part.as_str(), "origin" | "insurance") && detect_field_format(field) != FieldFormat::Numeric;
+            let is_a_ship = |field: &str| matches!(field, "vessel" | "voyage_number" | "flight_number" | "means_of_conveyance");
+            let a_ship_s_name = !is_a_ship(field) && by_label.iter().any(|(given, value)| is_a_ship(given) && same_print(value, text)); // "Vessel/Flight" has two names, and no port among them
+            let asked = a_paper_s_number || a_ship_s_name || detect_field_format(field) == FieldFormat::Date || field == "valid_until" || matches!(part.as_str(), "origin" | "insurance") && detect_field_format(field) != FieldFormat::Numeric;
             let claims = by_label.values().filter(|given| same_print(given, text)).count();
-            let of_two = pairs.iter().any(|p| same_print(&p.value, text) && first_name(&p.label) != p.label.trim());
+            let of_two = !a_ship_s_name && pairs.iter().any(|p| same_print(&p.value, text) && first_name(&p.label) != p.label.trim());
             (asked && !by_label.contains_key(field) && !of_two && claims > 0 && page.lines().filter(|line| stands_in(line, text)).count() <= claims).then(|| field.clone())
         }).collect();
         for field in copied {
@@ -2092,7 +2094,13 @@ fn check_the_lines_of_goods(paper: &mut serde_json::Map<String, Value>, pug_line
     let same = |a: f64, b: f64| (a - b).abs() < 0.005;
     for row in paper.get_mut("line_items").and_then(|v| v.as_array_mut()).into_iter().flatten().filter_map(|row| row.as_object_mut()) {
         row.retain(|field, value| !value.as_str().is_some_and(|text| is_money_for_another(field, text)));
-        let (Some(count), Some(price)) = (read(row, "quantity"), read(row, "unit_price")) else { continue };
+        let (Some(count), price) = (read(row, "quantity").filter(|count| *count > 0.0), read(row, "unit_price")) else { continue };
+        // The other way round, where the model lost the price of a piece: 500.00 for two is 250.00, and the table prints that
+        let of_a_piece = read(row, "total_price").map(|said| said / count).filter(|piece| *piece > 0.0 && !same(count, 1.0) && printed.iter().any(|&cell| same(cell, *piece)));
+        let Some(price) = price.or(of_a_piece) else { continue };
+        if of_a_piece.is_some_and(|piece| same(piece, price)) && read(row, "unit_price").is_none() {
+            row.insert("unit_price".to_string(), json!(price));
+        }
         let (product, said) = (count * price, read(row, "total_price"));
         let wrong = said.is_none_or(|said| !same(said, product) && (same(said, price) || !printed.iter().any(|&cell| same(cell, said))));
         if product > 0.0 && wrong && printed.iter().any(|&cell| same(cell, product)) {
@@ -7597,7 +7605,8 @@ mod continuation_tests {
         assert_eq!(left("Date of issue"), ["description", "doc_number", "expiry_date", "issue_date", "place_receipt", "pol"]);
         assert_eq!(left("Issued / shipped on"), ["departure_date", "description", "doc_number", "due_date", "expiry_date", "issue_date", "place_receipt", "pol"], "one line for two dates");
         let mut trip = json!({ "logistics": { "vessel": "CI5061", "flight_number": "CI5061", "pol": "CI5061", "pod": "Hamburg" } }).as_object().unwrap().clone();
-        drop_a_copy(&mut trip, &[("vessel".to_string(), "CI5061".to_string())].into_iter().collect(), &[], "td: Vessel/Flight\ntd: CI5061\ntd: Hamburg", &|_: &str| {});
+        let lines: Vec<String> = parsing::convert_to_clean_pug(&paper("Vessel/Flight: CI5061\nPort of discharge: Hamburg"), PugMode::ListMode, None).lines().map(str::to_string).collect();
+        drop_a_copy(&mut trip, &[("vessel".to_string(), "CI5061".to_string())].into_iter().collect(), &page_pairs(&lines).0, &lines.join("\n"), &|_: &str| {});
         assert_eq!(trip["logistics"], json!({ "vessel": "CI5061", "flight_number": "CI5061", "pod": "Hamburg" }), "a flight is no port");
     }
 
@@ -7801,9 +7810,10 @@ mod continuation_tests {
         assert!(of_money("insured_amount") && of_money("total_price") && !of_money("sender_tax_number") && !of_money("exchange_rate"));
         let table = drawn("<table><tr><th>Item</th><th>Quantity</th><th>Unit price</th><th>Amount</th></tr><tr><td>Pump</td><td>2</td><td>2.500,00</td><td>5.000,00</td></tr><tr><td>Seal kit</td><td>10</td><td>750,00</td><td>7.500,00</td></tr><tr><td>Valve</td><td>4</td><td>10,00</td><td>36,00</td></tr></table>");
         let table: Vec<String> = parsing::convert_to_clean_pug(&table, PugMode::ListMode, None).lines().map(str::to_string).collect();
-        let mut goods = json!({ "line_items": [{ "quantity": 2, "unit_price": 2500.0 }, { "quantity": 10, "unit_price": "750,00", "total_price": 750.0, "item_code": "750,00 EUR" }, { "quantity": 4, "unit_price": 10.0, "total_price": 36.0 }] }).as_object().unwrap().clone();
+        let mut goods = json!({ "line_items": [{ "quantity": 2, "unit_price": 2500.0 }, { "quantity": 10, "unit_price": "750,00", "total_price": 750.0, "item_code": "750,00 EUR" }, { "quantity": 4, "unit_price": 10.0, "total_price": 36.0 }, { "quantity": 10, "total_price": 7500.0 }, { "quantity": 3, "total_price": 36.0 }] }).as_object().unwrap().clone();
         check_the_lines_of_goods(&mut goods, &table, "de", &|_: &str| {});
-        assert_eq!(goods["line_items"], json!([{ "quantity": 2, "unit_price": 2500.0, "total_price": 5000.0 }, { "quantity": 10, "unit_price": "750,00", "total_price": 7500.0 }, { "quantity": 4, "unit_price": 10.0, "total_price": 36.0 }]), "a line with a discount stays");
+        assert_eq!(goods["line_items"], json!([{ "quantity": 2, "unit_price": 2500.0, "total_price": 5000.0 }, { "quantity": 10, "unit_price": "750,00", "total_price": 7500.0 }, { "quantity": 4, "unit_price": 10.0, "total_price": 36.0 },
+            { "quantity": 10, "unit_price": 750.0, "total_price": 7500.0 }, { "quantity": 3, "total_price": 36.0 }]), "a line with a discount stays, and 12.00 is printed nowhere");
         assert!(currencies("40 cartons").is_empty() && currencies("Euro Pallets Ltd.").is_empty() && is_money("2.500,00") && is_money("USD 30") && !is_money("40") && !is_money("12.06.2026") && !is_money("920 kg"));
         let page: Vec<String> = ["h1 | INVOICE", "td | 5,000.00", "p | Total: EUR 12,500.00"].map(String::from).to_vec();
         for (read, printed) in [(json!({ "financials": {} }), "EUR"), (json!({ "financials": { "currency": "USD" } }), "EUR"), (json!({ "financials": { "currency": "EUR" } }), "EUR")] {
