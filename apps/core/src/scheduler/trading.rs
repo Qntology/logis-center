@@ -2120,6 +2120,11 @@ fn currency_of(word: &str) -> Option<&'static str> {
     OTHER_CURRENCIES.into_iter().find(|code| *code == word).or_else(|| crate::utils::ai_utils::currency_code_of(word))
 }
 
+/// "Total USD" is the total, and "Freight (EUR)" the freight
+fn without_currency(label: &str) -> String {
+    label.split_whitespace().filter(|word| currency_of(word.trim_matches(|c: char| !c.is_alphanumeric())).is_none()).collect::<Vec<_>>().join(" ")
+}
+
 /// The currencies that stand beside a number: "EUR 12,500.00", "12.500,00 €", "1,200원"
 fn currencies_beside_numbers(text: &str) -> std::collections::BTreeSet<&'static str> {
     let words: Vec<&str> = text.split_whitespace().map(|word| word.trim_matches(|c: char| matches!(c, '(' | ')' | ',' | ';' | ':' | '.'))).collect();
@@ -2174,13 +2179,17 @@ fn take_the_printed_currency(paper: &mut serde_json::Map<String, Value>, pug_lin
         as_it_is || currency_of(&said).is_some_and(|code| text.split(|c: char| c.is_whitespace() || c.is_ascii_digit() || matches!(c, '(' | ')' | ':' | '/' | '.' | ',')).any(|word| !word.is_empty() && currency_of(word) == Some(code)))
     });
     if on_the_page { return true }
-    if let [one] = printed.iter().collect::<Vec<_>>()[..] {
+    // The names of the amounts come before what stands beside a number: "Montant USD", and "40 000 €" in the foot of the page
+    let lines: Vec<&str> = pug_lines.iter().map(String::as_str).collect();
+    let of_an_amount = |value: &str| value.chars().any(|c| c.is_ascii_digit()) && !value.chars().any(char::is_alphabetic);
+    let named: std::collections::BTreeSet<&str> = crate::utils::ai_utils::collect_record_pairs(&lines).iter().filter(|pair| of_an_amount(&pair.value)).flat_map(|pair| pair.label.split(|c: char| !c.is_alphanumeric()).filter(|word| word.len() == 3).filter_map(currency_of).collect::<Vec<_>>()).collect();
+    if let [one] = (if named.is_empty() { &printed } else { &named }).iter().collect::<Vec<_>>()[..] {
         if currency_of(&said) != Some(*one) {
             emit_term(&format!("    💱 [PRINTED CURRENCY] 금액 옆에 인쇄된 통화는 {one} 하나입니다. (읽은 값 {said:?})"));
             money.insert("currency".to_string(), json!(one));
         }
     }
-    money.get("currency").and_then(|v| v.as_str()).and_then(currency_of).is_some_and(|code| printed.contains(code))
+    money.get("currency").and_then(|v| v.as_str()).and_then(currency_of).is_some_and(|code| printed.contains(code) || named.contains(code))
 }
 
 /// A ship and its voyage are printed. Asked for them on an invoice without any, the model gave the word "Voyage" and the number of the invoice.
@@ -2298,12 +2307,14 @@ fn take_the_printed_point(value: &mut Value, page: &str, doc_lang: &str) {
     walk(value, &printed, &numbers);
 }
 
-/// The number of another paper is no date: "Cover commences 11 Jun 2026" had become the invoice an insurance policy refers to
+/// The number of another paper is no date, and neither is a place: "Cover commences 11 Jun 2026" had become the invoice an insurance policy refers to, and
+/// "Deliver by: 30 June 2026" the place of delivery
 /// ("PO-2026-08" is a number: its letters are no month)
 fn is_a_date_for_a_number(field: &str, value: &str) -> bool {
     let is_time = |word: &str| crate::utils::ai_utils::month_from_name(word).is_some() || crate::utils::ai_utils::time_unit_exact(word).is_some() || word.chars().all(|c| "年月日年월일号號".contains(c));
     let of_letters = value.split(|c: char| !c.is_alphabetic()).filter(|word| !word.is_empty());
-    field.starts_with("reference_") && crate::utils::ai_utils::has_date_shape(value) && of_letters.into_iter().all(is_time)
+    let is_none = field.starts_with("reference_") || matches!(field, "pol" | "pod" | "place_receipt" | "place_delivery");
+    is_none && crate::utils::ai_utils::has_date_shape(value) && of_letters.into_iter().all(is_time)
 }
 
 /// A name as it is compared: without case and signs, and with one sign for every way to write "number". The dictionary says "Artikel-Nr."
@@ -2428,7 +2439,8 @@ fn own_field(label: &str, value: &str, fields: &[String], names: &[std::collecti
     if !of_weight && (is_net_or_gross(bare) || without_total(bare).iter().any(|rest| is_net_or_gross(rest))) { return None }
     // Below the goods "Gesamtpreis" and "Total price" are the sum of the paper, though the dictionary has them for a line of the goods
     let of_the_paper = !in_a_row && crate::model::merge::label_has_aggregate_marker(label);
-    let plain = [label, bare, first_name(label)].into_iter().find_map(|name| {
+    let bare_of_money = without_currency(bare);
+    let plain = [label, bare, first_name(label), bare_of_money.as_str()].into_iter().find_map(|name| {
         let own = field_of_own_name(name, names, |f| could(f) && is_of_a_row(&fields[f]) == in_a_row);
         own.or_else(|| if of_the_paper { None } else { field_of_own_name(name, names, &could) })
     });
@@ -5490,10 +5502,11 @@ pub async fn process_trading_task(
             let at = |field: &str| t_field_names.iter().position(|name| name == field);
             for h in (0..unique_labels.len()).filter(|&h| !row_index_section[h] && crate::model::merge::label_has_aggregate_marker(&unique_leaf[h])) {
                 let of_a_line = at("total_price").map(|f| std::mem::replace(&mut t_matrix[f][h], -1.0)).unwrap_or(-1.0);
-                // "Total" alone and the words for the price of a line are the sum then, if money stands behind them
-                let says_no_more = crate::model::merge::AGGREGATE_LABEL_MARKERS.split(',').any(|word| name_key(word) == name_key(&unique_leaf[h]));
+                // "Total" alone and the names for the price of a line ("Gesamtpreis") are the sum then, if money stands behind them
+                let says_no_more = crate::model::merge::AGGREGATE_LABEL_MARKERS.split(',').any(|word| name_key(word) == name_key(&without_currency(&unique_leaf[h])));
+                let names_a_line = at("total_price").is_some_and(|f| is_own_name(&unique_leaf[h], &t_own_names[f]));
                 if let Some(f) = at("amount").filter(|&f| t_matrix[f][h] >= 0.0 && is_money(&phrase_single[h])) {
-                    t_matrix[f][h] = t_matrix[f][h].max(of_a_line) + if says_no_more { OWN_NAME } else { 0.0 };
+                    t_matrix[f][h] = t_matrix[f][h].max(of_a_line) + if says_no_more || names_a_line { OWN_NAME } else { 0.0 };
                 }
             }
         }
@@ -5928,7 +5941,9 @@ pub async fn process_trading_task(
 
             for k in assigned_fields.keys() { present.insert(k.clone()); }
             // A sum of money outside the goods says that the paper has an amount, whatever "Totale" alone lies close to. The model had not even been asked for it
-            if detail_pairs.iter().any(|p| !is_row_index_section(&p.section) && crate::model::merge::label_has_aggregate_marker(&p.label) && is_money(&p.value)) {
+            // So does money that no label gave to a field of money: "CIF value: USD 13,000.00". The table of goods does not speak for the sum any more
+            let given = |value: &str| assigned_fields.iter().any(|(field, said)| of_money(field) && same_print(said, value));
+            if detail_pairs.iter().any(|p| !is_row_index_section(&p.section) && is_money(&p.value) && (crate::model::merge::label_has_aggregate_marker(&p.label) || !given(&p.value))) {
                 present.extend(["amount".to_string(), "currency".to_string()]);
             }
             present.insert("doc_number".to_string());
@@ -7939,6 +7954,11 @@ mod continuation_tests {
             assert!(take_the_printed_currency(&mut paper, &page, &|_: &str| {}));
             assert_eq!(paper["financials"]["currency"], printed);
         }
+        let table: Vec<String> = parsing::convert_to_clean_pug(&drawn("<h1>FACTURE</h1><table><tr><th>Chaise</th><th>Montant USD</th></tr><tr><td>10</td><td>7 500,00</td></tr></table><p>Total USD : 12 500,00</p><p>SAS au capital de 40 000 €</p>"), PugMode::ListMode, None).lines().map(str::to_string).collect();
+        let mut french = json!({ "financials": {} }).as_object().unwrap().clone();
+        assert!(take_the_printed_currency(&mut french, &table, &|_: &str| {}) && french["financials"]["currency"] == "USD", "{french:?}");
+        assert_eq!((without_currency("Total USD").as_str(), without_currency("Freight (EUR)").as_str(), without_currency("Total")), ("Total", "Freight", "Total".to_string()));
+        assert!(is_a_date_for_a_number("place_delivery", "30 June 2026") && !is_a_date_for_a_number("place_delivery", "Hamburg, 30 June 2026") && !is_a_date_for_a_number("pod", "Busan"));
         for (said, lines, stays) in [("USD", ["th | Montant USD", "td | 12 500,00", "p | SAS au capital de 40 000 €"], "USD"), ("CAD", ["h1 | INVOICE", "p | Total: $1,250.00 CAD", "p | Oak"], "CAD"), ("USD", ["h1 | FACTURE", "p | Total : 12 500,00 €", "p | Oak"], "EUR")] {
             let mut paper = json!({ "financials": { "currency": said } }).as_object().unwrap().clone();
             assert!(take_the_printed_currency(&mut paper, &lines.map(String::from), &|_: &str| {}));
