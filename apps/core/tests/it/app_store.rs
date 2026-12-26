@@ -65,6 +65,10 @@ async fn a_name_only_the_papers_know_is_looked_up_there() -> anyhow::Result<()> 
     assert_eq!(asked("shipments from Felixstowe to Finley Marsh").await, None, "가게도 아는 이름이 있으면 가게에서 찾는다");
     assert_eq!(asked("orders shipped to Rotterdam").await, None, "아무도 모르는 이름");
     assert_eq!(asked("Welche Bestellungen kamen über den Handel?").await, None, "주문을 묻는 질문의 명사는 서류의 회사 이름이 아니다");
+    assert_eq!(asked("mugs made in United Kingdom").await, None, "서류의 항구에 나라 이름이 있어도 상품을 묻는 질문은 가게의 것이다");
+    assert_eq!(asked("Versandunterlagen zur Verschiffung ab Felixstowe im Juni").await, Some(("Felixstowe".into(), "pol")));
+    assert_eq!(asked("reviews of the document wallet from Nordlicht").await, None, "리뷰를 묻는 질문은 가게의 것이다");
+    assert_eq!(asked("a document wallet from the United Kingdom").await, None, "'document' 로 시작하는 상품의 원산지도 항구의 이름이 아니다");
     Ok(())
 }
 
@@ -350,6 +354,10 @@ async fn update_message_status_keeps_user_query_row() -> anyhow::Result<()> {
     let tasks: Vec<&Value> = rows.iter().filter(|m| m["role"] == "system_task").collect();
     assert_eq!(tasks.len(), 1, "{rows:?}");
     assert_eq!(tasks[0]["text"], "Processing...");
+    // 화면은 질문을 그 질문의 id 로 지웁니다
+    s.delete_message_by_task_id("q-1").await?;
+    let left = s.get_all_messages(10, 0, None).await?;
+    assert_eq!(left.iter().map(|m| m["text"].as_str().unwrap_or("")).collect::<Vec<_>>(), ["Processing..."]);
     Ok(())
 }
 
@@ -566,5 +574,13 @@ async fn envelope_rewrite_keeps_created_at() -> anyhow::Result<()> {
     let moved = s.get_item_by_id("items", "k-1").await?.expect("stored");
     assert_eq!(moved.cc, "c2");
     assert_eq!(moved.created_at_ts, first.created_at_ts, "an envelope-only resync must not re-date the row");
+    // 다른 서류가 번호만 남겨 둔 자리를 진짜 서류가 채우거나 서류를 다시 읽으면, 화면은 가장 새로운 열 건 가운데서 찾습니다
+    put(&s, "k-1", "goods", json!({"text": "blue sock"}), "c2", "d2").await?;
+    let read_anew = s.get_item_by_id("items", "k-1").await?.expect("stored");
+    assert!(read_anew.created_at_ts > first.created_at_ts, "new content is new");
+    // 요약값 없이 다시 적는 기록(주문을 따라 적는 운송장)은 새것이라고 말한 적이 없습니다
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    put(&s, "k-1", "goods", json!({"text": "blue sock"}), "c2", "").await?;
+    assert_eq!(s.get_item_by_id("items", "k-1").await?.expect("stored").created_at_ts, read_anew.created_at_ts);
     Ok(())
 }

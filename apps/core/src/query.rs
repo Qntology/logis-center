@@ -1066,18 +1066,35 @@ fn names_in(query: &str) -> Vec<String> {
         .collect()
 }
 
+/// 서류를 뭉뚱그려 부르는 말이나 서식의 이름이 있는가. 독일어와 네덜란드어는 낱말을 붙여 씁니다('Versandunterlagen' · 'verzenddocumenten')
+fn speaks_of_papers(query: &str) -> bool {
+    // 'papier' 와 'papeles' 는 가게가 파는 종이이고, 'Schreibtischunterlage' 하나는 책상 깔개입니다
+    const WHOLE: [&str; 2] = ["docs", "papers"];
+    const INSIDE: [&str; 20] = ["document", "dokument", "unterlagen", "paperwork", "doklad", "서류", "문서", "書類", "文書", "单证", "单据", "文件", "مستند", "وثائق", "وثيقة", "بوالص", "بوليصة", "سندات", "سند ", "أوراق"];
+    let lower = query.to_lowercase();
+    // 'Bestellungen' 은 발주서이면서 가게의 주문입니다. 활용한 꼴로는 어느 쪽인지 알 수 없습니다
+    let names_a_form = || crate::utils::ai_utils::trade_doc_mentions_exact(query).iter().any(|form| !form.partial || !form.codes.iter().any(|code| code == "PO"));
+    INSIDE.iter().any(|word| lower.contains(word)) || lower.split(|c: char| !c.is_alphanumeric()).any(|word| WHOLE.contains(&word)) || names_a_form()
+}
+
 /// 낱말이 통째로 들어 있는가. 'Hand' 는 'Handel' 에 들어 있지 않습니다
 fn stands_in(text: &str, word: &str) -> bool {
     let edge = |c: Option<char>| c.is_none_or(|c| !c.is_alphanumeric());
     text.match_indices(word).any(|(at, _)| edge(text[..at].chars().next_back()) && edge(text[at + word.len()..].chars().next()))
 }
 
+/// 칸에 적힌 것 가운데 이름인 곳. 항구 뒤의 쉼표나 괄호 다음은 나라이고, 나라는 이름이 아닙니다: 'Dokumentenmappe aus Deutschland' 는 상품을 묻습니다
+fn name_in<'a>(field: &str, text: &'a str) -> &'a str {
+    if matches!(field, "pol" | "pod") { text.split([',', '，', '、', '(', '（', '/']).next().unwrap_or(text) } else { text }
+}
+
 /// 가게의 기록에는 없고 무역 서류의 당사자 · 항구 · 배로만 있는 이름과 그 칸. 서식의 이름을 대지 않아도 이런 이름을 부르는 질문은
-/// 서류를 묻습니다('6월에 Felixstowe 에서 떠난 화물의 서류'). 가게도 아는 이름이 하나라도 있으면 가게에서 찾습니다. 주문 · 리뷰 · 쿠폰 · 이벤트를
-/// 말하는 질문도 가게의 것입니다: 독일어는 모든 명사를 대문자로 적어, 'Handel' 하나가 서류의 회사 이름 속 낱말과 같을 수 있습니다.
+/// 서류를 묻습니다('6월에 Felixstowe 에서 떠난 화물의 서류'). 가게도 아는 이름이 하나라도 있으면 가게에서 찾습니다. 서류라는 말이 없는 질문은
+/// 가게의 것입니다: 'mugs made in Germany' 의 나라와 독일어의 모든 명사는 서류의 항구나 회사 이름 속 낱말과 같을 수 있습니다. 주문 · 리뷰 · 쿠폰 ·
+/// 이벤트를 말하는 질문도 가게의 것입니다('reviews of the document wallet from Nordlicht').
 pub async fn name_only_papers_know(query: &str, store: &crate::store::VectorStore) -> Option<(String, &'static str)> {
     let kinds = crate::search_fusion::query_domains(query, &domain_vocabulary("en"));
-    if kinds.iter().any(|kind| matches!(kind.as_str(), "order" | "review" | "coupon" | "event")) {
+    if !speaks_of_papers(query) || kinds.iter().any(|kind| matches!(kind.as_str(), "order" | "review" | "coupon" | "event")) {
         return None;
     }
     let mut found = None;
@@ -1087,7 +1104,7 @@ pub async fn name_only_papers_know(query: &str, store: &crate::store::VectorStor
         }
         for row in store.rows_mentioning("mode = 'shipping'", &name, 8).await.ok()? {
             let paper: serde_json::Value = serde_json::from_str(&row).unwrap_or_default();
-            if let Some(field) = PAPER_NAMES.into_iter().find(|field| paper[*field].as_str().is_some_and(|text| stands_in(text, &name))) {
+            if let Some(field) = PAPER_NAMES.into_iter().find(|field| paper[*field].as_str().is_some_and(|text| stands_in(name_in(field, text), &name))) {
                 found = Some((name, field));
                 break;
             }
@@ -1467,7 +1484,8 @@ pub fn domain_vocabulary(language: &str) -> Vec<(String, Vec<String>)> {
     .map(|cat| {
         let mut terms = vec![cat.to_string()];
         let loc = crate::parsing::get_localized_page_type(cat, language);
-        if !loc.trim().is_empty() && loc != *cat {
+        // 이름이 없는 유형에는 '문서' 라는 말이 옵니다. 그것은 유형의 이름이 아닙니다: 'Mappe für Dokumente' 가 클레임이자 정산이자 출고가 되었습니다
+        if !loc.trim().is_empty() && loc != *cat && loc != crate::parsing::get_localized_page_type("", language) {
             terms.push(loc);
         }
         let extra: &[&str] = match *cat {
@@ -3230,7 +3248,7 @@ pub async fn ai_search_complex(
 
 #[cfg(test)]
 mod tests {
-    use super::{asks_for_document, names_in, stands_in};
+    use super::{asks_for_document, domain_vocabulary, name_in, names_in, speaks_of_papers, stands_in};
     use crate::utils::ai_utils::trade_doc_mentions_exact;
 
     #[test]
@@ -3245,7 +3263,19 @@ mod tests {
         ] {
             assert_eq!(names_in(question), names, "{question}");
         }
+        for (question, papers) in [
+            ("documentos del envío que salió de Felixstowe en junio", true), ("Unterlagen zur Sendung ab Felixstowe", true), ("dokumenty k zásilce odeslané z Felixstowe", true), ("بوالص الشحن الصادرة عن 株式会社ひなた工房", true),
+            ("6월에 Felixstowe 에서 떠난 화물의 서류", true), ("mugs made in Germany", false), ("Produkte aus Deutschland", false), ("colis livrés en France", false), ("Welche Bestellungen kamen über den Handel?", false),
+            ("Versandunterlagen zur Verschiffung ab Felixstowe im Juni", true), ("verzenddocumenten van de zending uit Felixstowe", true), ("docs for the shipment that left Felixstowe", true),
+            ("Konnossemente der Nordlicht Handel GmbH", true), ("bills of lading shipped by Nordlicht Handel GmbH", true), ("Schreibtischunterlage aus Filz", false),
+        ] {
+            assert_eq!(speaks_of_papers(question), papers, "{question}");
+        }
+        for (language, question) in [("de", "Mappe für Dokumente unter 20 Euro"), ("nl", "map voor documenten A4"), ("cs", "složka na dokumenty"), ("it", "Supporto rialzato per monitor"), ("ko", "문서 보관함")] {
+            assert_eq!(crate::search_fusion::query_domains(question, &domain_vocabulary(language)), ["goods"], "{question}");
+        }
         assert!(stands_in("Felixstowe, United Kingdom", "Felixstowe") && stands_in("(주)새벽공방", "새벽공방") && !stands_in("Nordlicht Handel GmbH", "Hand"));
+        assert_eq!([name_in("pol", "Hamburg, Deutschland"), name_in("pod", "釜山（韓国）"), name_in("sender_name", "Ohm, Nagel & Co."), name_in("pol", "Busan")], ["Hamburg", "釜山", "Ohm, Nagel & Co.", "Busan"]);
     }
 
     #[test]

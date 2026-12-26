@@ -154,13 +154,21 @@ fn table_html(table: &TableIr, out: &mut String, line: impl Fn(&str) -> String) 
         }
         let end = (at + 1..rows.len()).find(|&r| width(&rows[r]) != width(&rows[at])).unwrap_or(rows.len());
         let part = &rows[at..end];
-        let named = part.len() >= 2 && width(&part[0]) != 2 && part[0].iter().all(|c| is_name(&c.2)) && part[1].iter().any(|c| c.2.chars().any(char::is_numeric));
+        // 쌍점으로 끝나는 칸은 스스로 라벨이라고 말합니다. 되풀이로 알 수 없는 한두 줄짜리 표("Name:  Oak Ltd." / "Address:  1 Dock Rd")에서는 그것이 라벨을
+        // 알려 줍니다. 세 줄부터는 되풀이가 말해 주고, 쌍점 없는 라벨이 섞인 표에서 몇 줄만 라벨이라 하면 나머지를 잃습니다
+        // (값의 자리도 쌍점으로 끝나면 나란한 두 제목입니다: "Shipper:  Consignee:")
+        let colon = |cell: &(usize, usize, String)| cell.2.ends_with([':', '：']);
+        let labelled = |row: &[(usize, usize, String)]| matches!(row.len(), 2 | 4) && row.chunks(2).all(|pair| colon(&pair[0]) && pair[0].2.chars().count() <= NAME_MAX_CHARS && !colon(&pair[1]));
+        let says_so = part.len() < 3 && part.iter().all(|row| labelled(row));
+        let named = !says_so && part.len() >= 2 && width(&part[0]) != 2 && part[0].iter().all(|c| is_name(&c.2)) && part[1].iter().any(|c| c.2.chars().any(char::is_numeric));
         out.push_str("<table>");
         for (r, row) in part.iter().enumerate() {
-            let tag = if named && r == 0 { "th" } else { "td" };
             out.push_str("<tr>");
-            for (row_span, col_span, text) in row {
-                out.push_str(&format!("<{tag}"));
+            for (c, (row_span, col_span, text)) in row.iter().enumerate() {
+                let label = says_so && c % 2 == 0;
+                let text = if label { text.trim_end_matches([':', '：']).trim() } else { text.as_str() };
+                let tag = if named && r == 0 || label { "th" } else { "td" };
+                out.push_str(&format!("<{tag}{}", if label { " scope=\"row\"" } else { "" }));
                 for (name, n) in [("rowspan", row_span), ("colspan", col_span)] {
                     if *n > 1 {
                         out.push_str(&format!(" {name}=\"{n}\""));
@@ -220,6 +228,23 @@ mod tests {
         table_html(&sheet(&[&["Progress claim"], &["No.", "PC-26-1"], &["Contract", "CT-26-031"], &[], &["Item", "Qty", "Amount"], &["Beam", "4", "1,200"], &["Bolt", "90", "45"]]), &mut out, paragraph);
         assert!(out.starts_with("<p>Progress claim</p><table><tr><td>No.</td><td>PC-26-1</td></tr>"), "{out}");
         assert!(out.contains("<tr><td>Contract</td><td>CT-26-031</td></tr></table><table><tr><th>Item</th><th>Qty</th><th>Amount</th></tr><tr><td>Beam</td>"), "{out}");
+        // 두 줄뿐이면 되풀이로는 라벨인지 알 수 없습니다. 쌍점이 말해 줍니다
+        let mut out = String::new();
+        table_html(&sheet(&[&["Shipper:"], &["Name:", "Oak Ltd."], &["Address:", "1 Dock Rd"]]), &mut out, row);
+        assert!(out.contains("<th scope=\"row\">Name</th><td>Oak Ltd.</td>"), "{out}");
+        let pug = crate::parsing::convert_to_clean_pug(&crate::parsing::pre_clean_html(&page(&out)), crate::parsing::PugMode::ListMode, None);
+        let pairs = crate::utils::ai_utils::collect_record_pairs(&pug.lines().collect::<Vec<_>>());
+        assert_eq!(pairs.iter().map(|p| (p.label.as_str(), p.value.as_str())).collect::<Vec<_>>(), [("Name", "Oak Ltd."), ("Address", "1 Dock Rd")]);
+        let mut out = String::new();
+        table_html(&sheet(&[&["Date:", "2026-06-07"], &["Currency", "EUR"], &["Incoterms:", "FOB"]]), &mut out, row);
+        assert!(!out.contains("<th"), "라벨 하나에 쌍점이 없는 세 줄은 되풀이로 압니다: {out}");
+        // 두 당사자가 나란히 있는 양식: 제목 줄은 한 쌍이 아니고, 이름 줄은 열 이름이 아닙니다
+        let mut out = String::new();
+        let mut form = sheet(&[&["Shipper:", "Consignee:"], &["Name:", "Oak Ltd.", "Name:", "Elm GmbH"], &["Address:", "1 Dock Rd", "Address:", "Hafenstr. 2"]]);
+        form.cols = 4;
+        table_html(&form, &mut out, row);
+        assert!(out.contains("<td>Shipper:</td><td>Consignee:</td>") && !out.contains("<th scope=\"row\">Shipper"), "{out}");
+        assert!(out.contains("<th scope=\"row\">Name</th><td>Elm GmbH</td>") && !out.contains("<th>"), "{out}");
     }
 
     #[test]
@@ -255,6 +280,17 @@ mod tests {
         let html = document_html(file.to_str().unwrap()).unwrap();
         std::fs::remove_file(&file).unwrap();
         assert!(html.contains("<td>CT-26-031</td>") && html.contains("<td>Riley Mercer</td>"), "{html}");
+    }
+
+    /// "Data:" 는 이탈리아어와 포르투갈어 서류의 날짜 라벨입니다. 위험한 주소(`data:text/html,…`)로 알고 지우면 날짜를 잃습니다
+    #[test]
+    fn the_date_of_an_italian_paper_gets_through_and_a_dangerous_address_does_not() {
+        let file = std::env::temp_dir().join(format!("lc_data_{}.html", std::process::id()));
+        std::fs::write(&file, "<html><body><p>Data: 15/09/2026</p><p>Valuta: EUR</p><p>open data:text/html,hi</p></body></html>").unwrap();
+        let (html, pages) = (document_html(file.to_str().unwrap()).unwrap(), document_pages_html(file.to_str().unwrap()).unwrap());
+        std::fs::remove_file(&file).unwrap();
+        assert!(html.contains("<b>Data:</b> 15/09/2026") && !html.contains("data:text"), "{html}");
+        assert!(pages[0].contains("<th scope=\"row\">Data</th><td>15/09/2026</td>") && !pages[0].contains("data:text"), "{pages:?}");
     }
 
     #[test]

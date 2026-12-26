@@ -3401,6 +3401,13 @@ pub fn query_value_format(field_name: &str) -> FieldFormat {
 // 🌟 "a-b-c" / "a/b/c" / "a.b.c" 형태의 실제 날짜 리터럴이 있는지 판정합니다.
 // "615600", "9", "26031514155635" 같은 순수 숫자 덩어리는 날짜로 인정하지 않습니다.
 pub fn has_date_literal(s: &str) -> bool {
+    date_literal_in(s, true)
+}
+
+/// 글 어딘가에 날짜 리터럴이 있는가. 날짜 칸에는 곳이나 때를 함께 적기도 합니다: "Hamburg, 12.06.2026" · "12/06/2026 alle 14:30".
+/// `alone` 이면 날이 앞에 오는 날짜는 다른 말 없이 서야 합니다: "Livré le 03/12/2026" 는 날짜가 아니라 날짜가 든 글이고, 상태나 이름이 날짜로 보여
+/// 제 칸에 들어가지 못했습니다.
+fn date_literal_in(s: &str, alone: bool) -> bool {
     let chars: Vec<char> = s.chars().collect();
     let n = chars.len();
     let mut i = 0usize;
@@ -3427,7 +3434,8 @@ pub fn has_date_literal(s: &str) -> bool {
                     //    "010-3333-3333"(g2=4, g3=4) 같은 전화번호를 날짜로 오인하는 것을 원천 차단.
                     if g3 >= 1 && g1 >= 2 && g1 <= 4 && g2 <= 2 && g3 <= 2 { return true; }
                     // 날이 앞에 오는 날짜(15.03.2026)는 해가 끝에 네 자리로 옵니다
-                    if g1 <= 2 && g2 <= 2 && g3 == 4 && matches!((chars[start3], chars[start3 + 1]), ('1', '9') | ('2', '0')) { return true; }
+                    let day_first = g1 <= 2 && g2 <= 2 && g3 == 4 && matches!((chars[start3], chars[start3 + 1]), ('1', '9') | ('2', '0'));
+                    if day_first && !(alone && chars.iter().any(|c| c.is_alphabetic())) { return true; }
                 }
             }
             i = j;
@@ -4365,6 +4373,25 @@ const MONTH_PREPOSITIONS: [&str; 23] = [
     "dal", "fino", "sinds", "od",
 ];
 
+/// 앞말 뒤에 숫자 없이 선 낱말이 달인가. 달 이름으로 시작할 뿐인 낱말('v červené' 붉은 · 'v nové' 새로운)은 달이 아니고, 짧게 줄인 이름은 다른 말이기도
+/// 합니다('im Set' · 'nel Mar Rosso' · 네덜란드어 'en mag'). 'a' 와 'ad' 는 이탈리아어에서만 달 앞에 섭니다('a giugno'). 스페인어에서는 사람이나 곳 앞에
+/// 서서 'a julio fernández' · 'a Abril López' 가 달로 읽혔습니다.
+fn month_in_full(word: &str, preposition: &str) -> bool {
+    const ITALIAN: [&str; 12] = ["gennaio", "febbraio", "marzo", "aprile", "maggio", "giugno", "luglio", "agosto", "settembre", "ottobre", "novembre", "dicembre"];
+    let norm = lower_alnum(word);
+    if matches!(preposition, "a" | "ad") {
+        return ITALIAN.contains(&norm.as_str());
+    }
+    MONTH_NAMES_ML.iter().any(|names| names.split(',').any(|name| lower_alnum(name) == norm))
+        && match norm.as_str() {
+            "set" => preposition == "em",
+            "out" => matches!(preposition, "em" | "desde" | "durante"),
+            "mar" => !matches!(preposition, "en" | "nel" | "nello"),
+            "mag" => preposition != "en",
+            _ => true,
+        }
+}
+
 /// 질의 낱말에서 절대 기간을 읽습니다. 날짜 채움말(de · of · the)은 건너뛰고 읽고, 결과의 낱말 위치는 원래 위치로 돌려줍니다.
 pub fn exact_absolute_period(words: &[String], today: chrono::NaiveDate) -> Option<ExactPeriod> {
     let filler = |w: &str| DATE_FILLERS.contains(&w.trim_matches(|c: char| !c.is_alphanumeric()).to_lowercase().as_str());
@@ -4520,8 +4547,7 @@ fn exact_absolute_period_core(words: &[String], today: chrono::NaiveDate) -> Opt
                         is_num(j) && pieces.get(j).map_or(false, |(tj, _)| token_pure.get(*tj).copied().unwrap_or(false))
                     };
                     let after_preposition = k > 0
-                        && matches!(&pieces[k - 1], (_, Piece::Word(p)) if MONTH_PREPOSITIONS.contains(&p.to_lowercase().as_str()))
-                        && month_from_name(&w).is_some();
+                        && matches!(&pieces[k - 1], (_, Piece::Word(p)) if MONTH_PREPOSITIONS.contains(&p.to_lowercase().as_str()) && month_in_full(&w, &p.to_lowercase()));
                     let adj_num = (k > 0 && pure_num(k - 1)) || pure_num(k + 1) || after_preposition;
                     if !adj_num { continue; }
                     if let Some(m) = month_from_name(&w) {
@@ -6458,9 +6484,7 @@ pub fn value_matches_format(fmt: FieldFormat, value: &str) -> bool {
             }
             stripped.chars().any(|c| c.is_ascii_digit())
         },
-        FieldFormat::Date => {
-            has_date_shape(v)
-        },
+        FieldFormat::Date => has_date_shape(v) || date_literal_in(v, false),
         FieldFormat::Link => {
             let lower = v.to_lowercase();
             v.contains('/') || lower.starts_with("http") || lower.starts_with("www.")
@@ -7990,10 +8014,13 @@ fn bare_label_rows(lines: &[&str], parts: &[PugParts]) -> Vec<(usize, usize, usi
                 rows.iter().filter(|cells| cells.len() == 2 || kind == "tr" && cells.len() == 4).flat_map(|cells| cells.chunks(2).map(|c| (c[0], c[1])).collect::<Vec<_>>()).collect();
             let labels = pairs.iter().filter(|(label, _)| is_label(label)).count();
             let texts: Vec<String> = pairs.iter().map(|((start, close), _)| detail_cell_label_text(lines, parts, *start, *close)).collect();
-            let distinct = texts.iter().collect::<std::collections::HashSet<_>>().len();
+            let mut times: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
+            texts.iter().for_each(|text| *times.entry(text.as_str()).or_default() += 1);
             // 쌍점으로 끝나는 글은 스스로 라벨이라고 말합니다. 서류에는 보내는 쪽과 받는 쪽의 이름 · 주소처럼 같은 라벨이 되풀이됩니다
-            let says_so = texts.iter().filter(|text| text.trim_end().ends_with([':', '：'])).count() * 5 >= pairs.len() * 4;
-            if labels * 5 < pairs.len() * 4 || !says_so && distinct * 10 < pairs.len() * 9 {
+            // (늘어놓은 후기의 "Rating:" · "By:" · "Comment:" 처럼 하나도 빠짐없이 되풀이되면 기록 하나가 아니라 목록입니다. 주문 확인서에는 품목이 넷이어도
+            // 주문번호가 한 번 나옵니다)
+            let says_so = times.values().any(|&n| n == 1) && texts.iter().filter(|text| text.trim_end().ends_with([':', '：'])).count() * 5 >= pairs.len() * 4;
+            if labels * 5 < pairs.len() * 4 || !says_so && times.len() * 10 < pairs.len() * 9 {
                 continue;
             }
             out.extend(pairs.into_iter().filter(|(label, _)| is_label(label)).map(|(label, value)| (label.0, value.0, value.1)));
@@ -8870,8 +8897,14 @@ mod value_format_tests {
         for (format, value) in [(Identifier, "6205.20"), (Identifier, "6110.30"), (Identifier, "6306.22"), (Numeric, "2251.20"), (Numeric, "1068.12"), (Numeric, "1249,10"), (Numeric, "£ 3319.20")] {
             assert!(!has_date_shape(value) && value_matches_format(format, value), "{format:?} {value}");
         }
-        for month in ["2026.08", "2026-06", "06/2026", "2026年6月", "June 2026"] {
+        for month in ["2026.08", "2026-06", "06/2026", "2026年6月", "June 2026", "15.03.2026", "03/12/2026 14:30"] {
             assert!(has_date_shape(month), "{month}");
+        }
+        for text in ["Livré le 03/12/2026", "Zugestellt am 12.06.2026", "Rabatt bis 31.12.2026"] {
+            assert!(!has_date_shape(text) && value_matches_format(Enum, text), "{text}");
+        }
+        for beside in ["12/06/2026 a las 14:30", "12/06/2026 à 14h30", "Freitag, 12.06.2026", "Hamburg, 12.06.2026", "01.06.2026 bis 30.06.2026", "2026-06-12 a las 14:30"] {
+            assert!(value_matches_format(Date, beside), "{beside}");
         }
     }
 
@@ -8988,7 +9021,25 @@ mod record_pair_tests {
             ("الشحنات التي سُلّمت إلى Taylor Marsh في يونيو", "إلى في", "في"),
             ("orders until June with a mug", "until with a", "until"),
             ("orders of April Mercer", "of", ""),
+            ("paquetes enviados a Abril López en junio de 2026", "a en de", ""),
+            ("cupones enviados a julio fernández el 12/06/2026", "a el", ""),
+            ("spedizioni consegnate ad April Mercer", "ad", ""),
+            ("šaty v červené barvě", "v", ""),
+            ("bílé a červené hrnky", "a", ""),
+            ("spedizioni consegnate a Taylor Marsh a Giugno", "a", "a"),
+            ("Handtücher im Set", "im", ""),
+            ("envíos a Mar del Plata", "a del", ""),
+            ("orders until June 2026", "until", "until"),
             ("Bestellungen vom 12. Mai 2026", "vom", ""),
+            ("shipments in June for orders from May 2026", "in for from", "in"),
+            ("spedizioni a giugno per ordini di maggio 2026", "a per di", "a"),
+            ("envois en juin pour les commandes de mai 2026", "en pour les de", "en"),
+            ("quanto ho incassato a Giugno? Mostrami le vendite", "a le", "a"),
+            ("ORDINI A GIUGNO DA MILANO", "A DA", "A"),
+            ("pedidos em set", "em", "em"),
+            ("orders in Mar", "in", "in"),
+            ("ropa del Mar en azul", "del en", ""),
+            ("crociera nel Mar Rosso", "nel", ""),
         ] {
             let words: Vec<String> = question.split_whitespace().map(String::from).collect();
             let functional: Vec<bool> = words.iter().map(|w| function.split(' ').any(|f| f == w)).collect();

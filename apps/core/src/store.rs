@@ -795,7 +795,8 @@ impl VectorStore {
 
     pub async fn delete_message_by_task_id(&self, task_id: &str) -> Result<()> {
         let table = self.conn.open_table("talks").execute().await?;
-        table.delete(&format!("task_id = '{}'", quoted(task_id))).await?;
+        // The question of a task has an id of its own ("search_1_query"), and that is what the page names when somebody deletes it
+        table.delete(&format!("task_id = '{0}' OR id = '{0}'", quoted(task_id))).await?;
         Ok(())
     }
 
@@ -1417,7 +1418,13 @@ impl VectorStore {
             .map_or(false, |s| s.len() > 50);
         let mut first_seen: i64 = 0;
         if let Some(doc) = self.get_item_by_id(target, &final_id).await? {
-            first_seen = doc.created_at_ts;
+            // The same content under another envelope is as old as it was, and so is one that comes without a digest: nothing says that it is new. A
+            // paper that takes the place of the stub another one left for its number, or that was read anew, is new: the page asks for the ten newest
+            // records when a reading is done, and would not find it.
+            let stored_digest = serde_json::from_str::<Value>(&doc.json_data).ok().and_then(|v| v.get("digest").and_then(|d| d.as_str()).map(str::to_string));
+            if new_digest.is_empty() || stored_digest.as_deref() == Some(new_digest.as_str()) {
+                first_seen = doc.created_at_ts;
+            }
             let envelope_same = doc.r#type == type_
                 && doc.from == resolve_envelope_field(from, &data_val, "from")
                 && doc.to == resolve_envelope_field(to, &data_val, "to")
