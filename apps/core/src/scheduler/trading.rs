@@ -1965,10 +1965,11 @@ const HEADS_THE_BUYER: [&str; 34] = [
 ];
 const HEADS_THE_SELLER: [&str; 12] = ["from", "bill from", "issued by", "sold by", "rechnungssteller", "emisor", "émetteur", "emittente", "emitente", "dodavatel", "請求元", "销货方"];
 
-/// What a paper says without a colon. `names`: the names of a field. The names of columns over a single row of values, unless they are those of goods
-/// ("Invoice No. | Date | Terms" over "2026-4711 | 12 June 2026 | 30 days"); a company, and its address, below the heading of its block ("Bill to:" over
+/// What a paper says without a colon. `names`: the names of a field; `fields`: those of the paper itself. The names of columns over a single row of values, unless
+/// they are those of goods ("Invoice No. | Date | Terms" over "2026-4711 | 12 June 2026 | 30 days"), as far as each is the name of a field: by meaning alone the
+/// number under "Purchase Order" became a quantity; a company, and its address, below the heading of its block ("Bill to:" over
 /// "Elm GmbH"); and a total on one line with its amount ("Total USD 12,500.00"). Each becomes a label with its value, as if the paper had written the colon.
-fn said_without_a_colon(pug_lines: &[String], pairs: &[crate::utils::ai_utils::DetailPair], names: &dyn Fn(&str) -> Option<std::collections::HashSet<String>>) -> Vec<crate::utils::ai_utils::DetailPair> {
+fn said_without_a_colon(pug_lines: &[String], pairs: &[crate::utils::ai_utils::DetailPair], fields: &[String], names: &dyn Fn(&str) -> Option<std::collections::HashSet<String>>) -> Vec<crate::utils::ai_utils::DetailPair> {
     use crate::utils::ai_utils::{collect_record_pairs, is_heading_tag, pug_line_parts, DetailPair};
     let lines: Vec<&str> = pug_lines.iter().map(String::as_str).collect();
     let is_named = |label: &str, field: &str| names(field).is_some_and(|names| is_own_name(label, &names));
@@ -1983,7 +1984,8 @@ fn said_without_a_colon(pug_lines: &[String], pairs: &[crate::utils::ai_utils::D
         let one_row = cells.iter().map(|cell| rows[cell.primary_line]).collect::<std::collections::HashSet<_>>().len() == 1;
         let of_goods = cells.iter().any(|cell| ["description", "quantity", "unit_price", "total_price", "item_code", "hs_code", "container_number"].iter().any(|field| is_named(&cell.label, field)));
         if one_row && cells.len() > 1 && !of_goods {
-            out.extend(cells.into_iter().map(|cell| DetailPair { section: String::new(), under_header: false, ..cell }));
+            let of_the_paper = |label: &str| fields.iter().any(|field| field != "doc_type" && !is_of_a_row(field) && is_named(label, field));
+            out.extend(cells.into_iter().filter(|cell| of_the_paper(&cell.label)).map(|cell| DetailPair { section: String::new(), under_header: false, ..cell }));
         }
     }
 
@@ -3278,7 +3280,7 @@ async fn extract_continuation_page(
     let trade_fields = crate::parsing::get_detail_schema_fields(doc_type, url, doc_lang);
     let names = trade_label_bank_texts(doc_lang, doc_type, &trade_fields);
     let names_of = |field: &str| names.names.iter().position(|name| name == field).map(|f| names.own_names[f].clone());
-    let unsaid = said_without_a_colon(&pug_lines, &detail_pairs, &names_of);
+    let unsaid = said_without_a_colon(&pug_lines, &detail_pairs, &names.names, &names_of);
     detail_pairs.extend(unsaid);
     detail_pairs.sort_by_key(|p| p.primary_line);
     // ⑤ 쪽 첫머리의 섹션 없는 줄은 앞 페이지의 마지막 섹션에 속합니다.
@@ -5032,7 +5034,7 @@ pub async fn process_trading_task(
         prej_embs: t_prej_embs,
     } = build_trade_label_banks(&model, &doc_lang, &doc_type, &trade_fields, &emit_term, true).await;
     let names_of = |field: &str| t_field_names.iter().position(|name| name == field).map(|f| t_own_names[f].clone());
-    let unsaid = said_without_a_colon(&pug_lines, &detail_pairs, &names_of);
+    let unsaid = said_without_a_colon(&pug_lines, &detail_pairs, &t_field_names, &names_of);
     for p in &unsaid {
         emit_term(&format!("    ✍️ [SAID WITHOUT A COLON] Line {} | Section: '{}' | Label: '{}' | Value: '{}'", p.primary_line + 1, p.section, p.label, p.value));
     }
@@ -6057,10 +6059,6 @@ pub async fn process_trading_task(
             let given = |value: &str| assigned_fields.iter().any(|(field, said)| of_money(field) && same_print(said, value));
             if detail_pairs.iter().any(|p| !is_row_index_section(&p.section) && is_money(&p.value) && (crate::model::merge::label_has_aggregate_marker(&p.label) || !given(&p.value))) {
                 present.extend(["amount".to_string(), "currency".to_string()]);
-            }
-            // A company that stands on the page without a label is one of the two sides, and only the model can say which
-            if pug_lines_ref.iter().enumerate().any(|(at, line)| !detail_pairs.iter().any(|p| (p.cell_start..=p.cell_end).contains(&at) || p.label_line == at) && has_a_legal_form(&crate::utils::ai_utils::pug_line_parts(line).3)) {
-                present.extend(["sender_name", "sender_address", "recipient_name", "recipient_address"].map(String::from));
             }
             present.insert("doc_number".to_string());
             present.insert("doc_type".to_string());
@@ -8144,13 +8142,13 @@ mod continuation_tests {
         let read = |body: &str| {
             let lines: Vec<String> = parsing::convert_to_clean_pug(&drawn(body), PugMode::ListMode, None).lines().map(str::to_string).collect();
             let (pairs, _) = page_pairs(&lines);
-            said_without_a_colon(&lines, &pairs, &names).into_iter().map(|p| (p.section, p.label, p.value)).collect::<Vec<_>>()
+            said_without_a_colon(&lines, &pairs, &bank.names, &names).into_iter().map(|p| (p.section, p.label, p.value)).collect::<Vec<_>>()
         };
         let pair = |section: &str, label: &str, value: &str| (section.to_string(), label.to_string(), value.to_string());
         let goods = "<table><tr><th>Description</th><th>Quantity</th><th>Unit price</th><th>Amount</th></tr><tr><td>Pump 4100</td><td>2</td><td>2,500.00</td><td>5,000.00</td></tr></table>";
-        let head = "<h1>INVOICE</h1><p>Oak Ltd.</p><p>1 Dock Road, Felixstowe IP11 3SY</p><table><tr><th>Invoice No.</th><th>Date</th><th>Terms</th></tr><tr><td>2026-4711</td><td>12 June 2026</td><td>30 days</td></tr></table>";
+        let head = "<h1>INVOICE</h1><p>Oak Ltd.</p><p>1 Dock Road, Felixstowe IP11 3SY</p><table><tr><th>Invoice No.</th><th>Date</th><th>Purchase Order</th><th>Payment terms</th></tr><tr><td>2026-4711</td><td>12 June 2026</td><td>4500012345</td><td>30 days</td></tr></table>";
         assert_eq!(read(&format!("{head}<p>Bill to:</p><p>Elm GmbH</p><p>Lindenallee 21,</p><p>04109 Leipzig, Germany</p>{goods}<p>Total USD 12,500.00</p><p>Thank you for your order</p>")), [
-            pair("", "Invoice No.", "2026-4711"), pair("", "Date", "12 June 2026"), pair("", "Terms", "30 days"),
+            pair("", "Invoice No.", "2026-4711"), pair("", "Date", "12 June 2026"), pair("", "Payment terms", "30 days"),
             pair("Buyer", "Name", "Elm GmbH"), pair("Buyer", "Address", "Lindenallee 21, 04109 Leipzig, Germany"), pair("", "Total", "USD 12500.00"),
         ]);
         assert_eq!(read(&format!("{goods}<p>Consignee</p><p>Elm GmbH</p><p>Invoice date: 12 June 2026</p>")), [pair("Consignee", "Name", "Elm GmbH")], "one line of goods is no head of the paper, and a labelled line no address");
