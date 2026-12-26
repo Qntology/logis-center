@@ -40,6 +40,21 @@ fn rows_of_cells(lines: &[&str]) -> Vec<Option<usize>> {
     around.into_iter().map(|cell| cell.and_then(|cell| first_of.get(&cell).copied())).collect()
 }
 
+/// The names of the columns of a table as one line, at the line of the first of them, and the lines they stand on: "Invoice No. | Date | Purchase Order | Terms".
+/// Each for itself, the name of a column was a title of the paper. A row with a value in it ("th: Invoice date, td: 12 June 2026") is no such row.
+fn names_of_columns(lines: &[&str]) -> std::collections::HashMap<usize, String> {
+    let mut rows: std::collections::BTreeMap<usize, Vec<usize>> = Default::default();
+    rows_of_cells(lines).into_iter().enumerate().for_each(|(at, row)| if let Some(first) = row { rows.entry(first).or_default().push(at) });
+    let mut out = std::collections::HashMap::new();
+    for (first, cells) in rows {
+        let parts: Vec<(String, String)> = cells.iter().map(|&at| { let (_, tag, _, text) = crate::utils::ai_utils::pug_line_parts(lines[at]); (tag, text.trim().to_string()) }).collect();
+        if parts.iter().any(|(tag, _)| tag == "td") { continue }
+        cells.iter().for_each(|&at| { out.insert(at, String::new()); });
+        out.insert(first, parts.into_iter().map(|(_, text)| text).filter(|text| !text.is_empty()).collect::<Vec<_>>().join(" "));
+    }
+    out
+}
+
 /// (영어 앵커, 다국어 앵커) 쌍을 구 단위 임베딩 뱅크로 만듭니다.
 ///
 ///  ── 왜 통짜 문장이 아니라 구인가 ──
@@ -156,18 +171,17 @@ fn collect_title_candidates(pug: &str, band_ratio: f32) -> Vec<TitleCandidate> {
         });
     }
     // ② 라벨 없는 헤딩 라인. 열의 이름들은 한 줄로 봅니다: 따로 보면 "Purchase Order" 라는 열이 송장을 발주서로 만들었습니다
-    let row_of = rows_of_cells(&scan);
-    let is_a_name = |i: usize| crate::utils::ai_utils::pug_line_parts(scan[i]).1 == "th";
+    let (row_of, columns) = (rows_of_cells(&scan), names_of_columns(&scan));
+    // A title may stand in a box beside "B/L No.: ASHL-889123"; a row without any number holds names
+    let has_a_value = |first: usize| (first..scan.len()).take_while(|&j| j == first || row_of[j] == Some(first)).any(|j| scan[j].chars().any(|c| c.is_ascii_digit()));
     for i in 0..band {
-        if let Some(first) = row_of[i].filter(|_| is_a_name(i)) {
-            let names: Vec<String> = (first..scan.len()).take_while(|&j| j == first || row_of[j] == Some(first)).filter(|&j| is_a_name(j)).map(|j| crate::utils::ai_utils::pug_line_parts(scan[j]).3.trim().to_string()).filter(|name| !name.is_empty()).collect();
-            let v = names.join(" ");
-            if i == first && v.chars().count() > 1 && seen.insert(v.clone()) {
-                out.push(TitleCandidate { label: String::new(), value: v, line: i, alone: false });
+        if consumed.contains(&i) { continue; }
+        if let Some(names) = columns.get(&i) {
+            if names.chars().count() > 1 && seen.insert(names.clone()) {
+                out.push(TitleCandidate { label: String::new(), value: names.clone(), line: i, alone: false });
             }
             continue;
         }
-        if consumed.contains(&i) { continue; }
         let (_, tag, _, value) = crate::utils::ai_utils::pug_line_parts(scan[i]);
         if matches!(
             tag.as_str(),
@@ -178,7 +192,7 @@ fn collect_title_candidates(pug: &str, band_ratio: f32) -> Vec<TitleCandidate> {
         let v = value.trim().to_string();
         if v.chars().count() < 2 { continue; }
         if !seen.insert(v.clone()) { continue; }
-        out.push(TitleCandidate { label: String::new(), value: v, line: i, alone: row_of[i].is_none() });
+        out.push(TitleCandidate { label: String::new(), value: v, line: i, alone: row_of[i].is_none_or(has_a_value) });
     }
     out.sort_by_key(|c| c.line);
     if out.len() > 24 { out.truncate(24); }
@@ -1957,19 +1971,7 @@ const ROW_WORDS: [&str; 65] = [
     "regel", "positie", "goederen", "项目", "货物", "行项目", "集装箱", "明细", "品项", "货品",
 ];
 
-/// What is counted at the foot of a page: pages, revisions, copies
-const FOOT_WORDS: [&str; 34] = [
-    "page", "pg", "p", "sheet", "rev", "revision", "copy", "version", "form", "annex", "seite", "blatt", "página", "pagina", "hoja", "folha", "feuille", "strana", "blad", "foglio", "copia", "copie", "kopie",
-    "صفحة", "الصفحة", "ページ", "頁", "页", "版", "쪽", "페이지", "면", "부", "第",
-];
-
-/// The heading that counts a row for certain: "[ Item 1 ]" or "Item 1", by a word of the list
-fn names_a_row(text: &str) -> bool {
-    let words = text.to_lowercase();
-    ROW_WORDS.contains(&words.split(|c: char| !c.is_alphabetic()).filter(|part| !part.is_empty()).collect::<Vec<_>>().join(" ").as_str())
-}
-
-/// The heading that counts a row: "[ Item 1 ]" or "Item 1". A foot of a page has a number too ("Rev. 3", "[Page 2]", "BL-55432219"): taken for a
+/// The heading that counts a row: "[ Item 1 ]" or "Item 1". A foot of a page has a number too ("Rev. 3", "[Pág. 2]", "BL-55432219"): taken for a
 /// heading, it made the paper on the next page a part of this one.
 fn counts_a_row(text: &str) -> bool {
     let text = text.trim().trim_end_matches([':', '：']).trim();
@@ -1977,9 +1979,7 @@ fn counts_a_row(text: &str) -> bool {
     let words = inside.unwrap_or(text).to_lowercase();
     let numbers = words.split(|c: char| !c.is_ascii_digit()).filter(|part| !part.is_empty()).count();
     let named: Vec<&str> = words.split(|c: char| !c.is_alphabetic()).filter(|part| !part.is_empty()).collect();
-    // In brackets any word counts rows, and no list knows them all ("[ 明细 1 ]"); only the foot of a page stands in brackets too
-    let a_row = ROW_WORDS.contains(&named.join(" ").as_str()) || inside.is_some() && !named.is_empty() && !named.iter().any(|word| FOOT_WORDS.contains(word));
-    numbers == 1 && text.chars().count() <= 24 && is_row_index_section(text) && a_row
+    numbers == 1 && text.chars().count() <= 24 && is_row_index_section(text) && ROW_WORDS.contains(&named.join(" ").as_str())
 }
 
 /// What the next page goes on with: the last heading of this page, also when nothing stands under it here any more ("[ Item 1 ]" on the
@@ -2003,12 +2003,11 @@ fn heading_left_over(pug_lines: &[String], pairs: &[crate::utils::ai_utils::Deta
     headings.iter().find(|heading| counts_a_row(heading)).or(headings.first()).cloned()
 }
 
-/// The heading of a row that a page ends with. "[ Item 1 ]" goes on, whatever stands on the next one; another word in brackets ("[Pág. 1]") only if the next page
-/// has no title and no number of its own.
-fn ends_before_a_row(page_html: &str) -> Option<String> {
+/// A page that ends with the heading of a row ("[ Item 1 ]") goes on, whatever stands on the next one
+fn ends_before_a_row(page_html: &str) -> bool {
     let pug = parsing::convert_to_clean_pug(&parsing::pre_clean_html(page_html), PugMode::ListMode, None);
     let lines: Vec<String> = pug.lines().map(str::to_string).collect();
-    heading_left_over(&lines, &page_pairs(&lines).0).filter(|heading| counts_a_row(heading))
+    heading_left_over(&lines, &page_pairs(&lines).0).is_some_and(|heading| counts_a_row(&heading))
 }
 
 /// The number of a paper stands on it. Asked for one that was not there, the model had repeated the question: "POLICY NO. / INSURANCE POLICY NO."
@@ -2234,14 +2233,14 @@ fn drop_a_country_of_the_other_side(paper: &mut serde_json::Map<String, Value>, 
 }
 
 /// "Oak Ltd." at the head of a paper and "Address: 1 Dock Rd" below it: the address is that company's, and nothing else says so. The model gave it to the buyer.
-/// Below "Buyer: Elm GmbH" it is the buyer's.
-fn give_a_letterhead_its_address(paper: &mut serde_json::Map<String, Value>, pairs: &[crate::utils::ai_utils::DetailPair], names: &std::collections::HashSet<String>, names_a_party: &dyn Fn(&str) -> bool, by_label: &std::collections::HashMap<String, String>, emit_term: &(dyn Fn(&str) + Send + Sync)) {
+/// Only the first line below the company counts: below "Bill to: Elm GmbH" it is the buyer's.
+fn give_a_letterhead_its_address(paper: &mut serde_json::Map<String, Value>, pairs: &[crate::utils::ai_utils::DetailPair], names: &std::collections::HashSet<String>, by_label: &std::collections::HashMap<String, String>, emit_term: &(dyn Fn(&str) + Send + Sync)) {
     use crate::utils::ai_utils::lower_alnum;
     let Some(parties) = paper.get_mut("parties").and_then(|v| v.as_object_mut()) else { return };
     let said = |parties: &serde_json::Map<String, Value>, field: &str| parties.get(field).and_then(|v| v.as_str()).map(lower_alnum).unwrap_or_default();
     for (side, other) in [("sender", "recipient"), ("recipient", "sender")] {
         let company = said(parties, &format!("{side}_name"));
-        let below = pairs.iter().filter(|p| !company.is_empty() && lower_alnum(&p.section) == company).take_while(|p| !names_a_party(&p.label)).find(|p| is_own_name(&p.label, names));
+        let below = pairs.iter().find(|p| !company.is_empty() && lower_alnum(&p.section) == company).filter(|p| is_own_name(&p.label, names));
         let (Some(line), own, theirs) = (below, format!("{side}_address"), format!("{other}_address")) else { continue };
         if by_label.contains_key(&own) || said(parties, &own) == lower_alnum(&line.value) { continue }
         emit_term(&format!("    🏠 [LETTERHEAD ADDRESS] '{}' 아래에 인쇄된 주소를 {own} 로 적습니다.", line.section));
@@ -4145,7 +4144,7 @@ pub async fn process_trading_task(
                 }
             }
         }
-        let goes_on = ends_before_a_row(&page_htmls[page_idx - 1]).is_some_and(|heading| names_a_row(&heading));
+        let goes_on = ends_before_a_row(&page_htmls[page_idx - 1]);
         let verdict = PageIdentityVerdict {
             title_top,
             self_id_top,
@@ -4199,10 +4198,13 @@ pub async fn process_trading_task(
     let doc_lines: Vec<String> = {
         let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
         let mut out: Vec<String> = Vec::new();
-        for line in light_pug.lines() {
-            let t = match line.find('|') {
-                Some(p) => line[p + 1..].trim(),
-                None => continue,
+        let lines: Vec<&str> = light_pug.lines().collect();
+        let columns = names_of_columns(&lines);
+        for (at, line) in lines.iter().enumerate() {
+            let t = match (columns.get(&at), line.find('|')) {
+                (Some(names), _) => names.as_str(),
+                (None, Some(p)) => line[p + 1..].trim(),
+                (None, None) => continue,
             };
             if t.chars().count() < 2 { continue; }
             let key = t.to_string();
@@ -6222,15 +6224,17 @@ pub async fn process_trading_task(
         drop_an_invented_number(&mut final_data_map, &content_pug, &emit_term);
     }
     drop_an_invented_unit(&mut final_data_map, &content_pug, &emit_term);
-    let is_named = |field: &str, label: &str| goes_by_name(field) && t_field_names.iter().position(|name| name == field).is_some_and(|f| is_own_name(label, &t_own_names[f]) || is_own_name(first_name(label), &t_own_names[f]));
+    let called = |field: &str, label: &str| t_field_names.iter().position(|name| name == field).is_some_and(|f| is_own_name(label, &t_own_names[f]) || is_own_name(first_name(label), &t_own_names[f]));
+    // "Nom" under "Exportateur" is a name of the one who sends
+    let of_a_side = |field: &str, label: &str| ["sender_", "recipient_", "notify_"].iter().any(|side| field.starts_with(side)) && ["name", "address"].iter().any(|what| field.ends_with(&format!("_{what}")) && called(&format!("party_{what}"), label));
+    let is_named = |field: &str, label: &str| goes_by_name(field) && called(field, label) || of_a_side(field, label);
     drop_a_copy(&mut final_data_map, &assigned_fields, &detail_pairs, &content_pug, &is_named, &emit_term);
     drop_an_invented_voyage(&mut final_data_map, &content_pug, &emit_term);
     drop_a_ship_among_the_parties(&mut final_data_map, &assigned_fields, &emit_term);
     drop_a_country_of_the_other_side(&mut final_data_map, &assigned_fields, &emit_term);
     let currency_is_printed = !assigned_fields.contains_key("currency") && take_the_printed_currency(&mut final_data_map, &pug_lines, &emit_term);
     if let Some(names) = t_field_names.iter().position(|name| name == "party_address").map(|f| &t_own_names[f]) {
-        let names_a_party = |label: &str| is_a_role(label, &doc_lang, &doc_type) || ["sender_name", "recipient_name", "notify_party_name"].iter().any(|side| t_field_names.iter().position(|name| name == side).is_some_and(|f| is_own_name(label, &t_own_names[f])));
-        give_a_letterhead_its_address(&mut final_data_map, &detail_pairs, names, &names_a_party, &assigned_fields, &emit_term);
+        give_a_letterhead_its_address(&mut final_data_map, &detail_pairs, names, &assigned_fields, &emit_term);
     }
     final_data_map.values_mut().for_each(|part| take_the_printed_point(part, &content_pug, &doc_lang));
     check_the_lines_of_goods(&mut final_data_map, &pug_lines, &doc_lang, &emit_term);
@@ -7622,7 +7626,7 @@ mod continuation_tests {
         assert_eq!((first_name("선명 / 항차"), first_name("船名・航海番号"), first_name("Artikelnummer")), ("선명", "船名", "Artikelnummer"));
 
         for (end, goes_on) in [("[ Position 1 ]", true), ("[ Position 1 ]\nArtikelnummer: SR20041", false), ("Rechnungsbetrag: 1.702,80", false), ("Unterschrift:", false), ("Item 2", true), ("Rev. 3", false), ("BL-55432219", false), ("Rechnung 2026:", false), ("(Seite 2)", false), ("[Page 1]", false), ("[ Seite 2 ]", false), ("[Copy 1]", false), ("[ Line item 2 ]", true), ("[Pág. 1]", false), ("[ 明细 1 ]", true)] {
-            assert_eq!(ends_before_a_row(&paper(&format!("Rechnungsnummer: CI-DE-2608-685\nWarenpositionen:\n{end}"))).is_some_and(|heading| names_a_row(&heading)), goes_on, "{end}");
+            assert_eq!(ends_before_a_row(&paper(&format!("Rechnungsnummer: CI-DE-2608-685\nWarenpositionen:\n{end}"))), goes_on, "{end}");
         }
 
         let page = "p: Rechnungsnummer\np: CI-DE-2608-685";
@@ -7982,12 +7986,11 @@ mod continuation_tests {
         let lines: Vec<String> = parsing::convert_to_clean_pug(&html, PugMode::ListMode, None).lines().map(str::to_string).collect();
         let mut paper = json!({ "header": { "doc_number": "OAK-2026-0815" }, "parties": { "sender_name": "Oak Ltd.", "recipient_name": "Elm GmbH", "recipient_address": "1 Dock Rd, Felixstowe IP11 3SY" },
             "logistics": { "vessel": "Voyage", "voyage_number": "OAK-2026-0815", "pol": "Felixstowe" } }).as_object().unwrap().clone();
-        let buyer = |label: &str| label == "Buyer";
-        give_a_letterhead_its_address(&mut paper, &page_pairs(&lines).0, &name_keys(&["address".to_string()]), &buyer, &Default::default(), &|_: &str| {});
-        let below = parsing::convert_to_clean_pug(&drawn("<h1>COMMERCIAL INVOICE</h1><p>Oak Ltd.</p><p>Invoice No.: 2026-4711</p><p>Buyer: Elm GmbH</p><p>Address: Lindenallee 21, 04109 Leipzig</p>"), PugMode::ListMode, None);
+        give_a_letterhead_its_address(&mut paper, &page_pairs(&lines).0, &name_keys(&["address".to_string()]), &Default::default(), &|_: &str| {});
+        let below = parsing::convert_to_clean_pug(&drawn("<h1>COMMERCIAL INVOICE</h1><p>Oak Ltd.</p><p>Invoice No.: 2026-4711</p><p>Bill to: Elm GmbH</p><p>Address: Lindenallee 21, 04109 Leipzig</p>"), PugMode::ListMode, None);
         let mut typed = json!({ "parties": { "sender_name": "Oak Ltd.", "recipient_name": "Elm GmbH", "recipient_address": "Lindenallee 21, 04109 Leipzig" } }).as_object().unwrap().clone();
         let before = typed.clone();
-        give_a_letterhead_its_address(&mut typed, &page_pairs(&below.lines().map(str::to_string).collect::<Vec<_>>()).0, &name_keys(&["address".to_string()]), &buyer, &Default::default(), &|_: &str| {});
+        give_a_letterhead_its_address(&mut typed, &page_pairs(&below.lines().map(str::to_string).collect::<Vec<_>>()).0, &name_keys(&["address".to_string()]), &Default::default(), &|_: &str| {});
         assert_eq!(typed, before, "the address below the buyer is the buyer's");
         drop_an_invented_voyage(&mut paper, &lines.join("\n"), &|_: &str| {});
         assert_eq!(paper["parties"], json!({ "sender_name": "Oak Ltd.", "sender_address": "1 Dock Rd, Felixstowe IP11 3SY", "recipient_name": "Elm GmbH" }));
@@ -8028,6 +8031,12 @@ mod continuation_tests {
         let heads: Vec<&str> = titles.iter().filter(|c| c.label.is_empty() && c.alone).map(|c| c.value.as_str()).collect();
         assert!(heads.contains(&"INVOICE") && !heads.contains(&"Purchase Order") && titles.iter().any(|c| c.value == "Invoice No. Date Purchase Order Terms"), "{titles:?}");
         assert_eq!(crate::utils::ai_utils::form_by_title(&heads), None);
+        // The label of a value has its value beside it and is no name of a column: as a title, "Invoice date" had made a debit note of a plain invoice
+        let plain = parsing::convert_to_clean_pug(&drawn("<h1>INVOICE</h1><p>Invoice No.: 2026-4711</p><p>Invoice date: 12 June 2026</p><table><tr><td>BILL OF LADING</td><td>B/L No. ASHL-889123</td></tr></table>"), PugMode::ListMode, None);
+        let titles = collect_title_candidates(&plain, 1.0);
+        assert!(!titles.iter().any(|c| c.label.is_empty() && c.value.contains("Invoice")), "{titles:?}");
+        assert!(names_of_columns(&plain.lines().collect::<Vec<_>>()).is_empty(), "{plain}");
+        assert!(titles.iter().any(|c| c.value == "BILL OF LADING" && c.alone), "a title in a box beside its number: {titles:?}");
     }
 
     #[test]
