@@ -3487,7 +3487,7 @@ pub const TEMPORAL_OPERATOR_PIVOTS_ML: [(&str, &str, &str); 2] = [
         "before, until, earlier than, no later than, on or before",
         "vor, bis, früher als, spätestens, am oder vor, \
          antes de, hasta, anterior a, a más tardar, en o antes de, \
-         avant, jusqu'à, antérieur à, au plus tard, le ou avant, \
+         avant, jusqu'à, jusqu'en, antérieur à, au plus tard, le ou avant, \
          prima di, fino a, precedente a, entro, il o prima, \
          antes de, até, anterior a, no máximo até, em ou antes de, \
          voor, tot, eerder dan, uiterlijk, op of voor, \
@@ -4392,8 +4392,8 @@ const MONTH_PREPOSITIONS: [&str; 23] = [
 fn month_in_full(word: &str, preposition: &str) -> bool {
     const ITALIAN: &str = "gennaio febbraio marzo aprile maggio giugno luglio agosto settembre ottobre novembre dicembre";
     const ITALIAN_SHORT: &str = "gen feb apr mag giu lug ago ott nov dic";
-    const SPANISH: &str = "enero febrero marzo abril mayo junio julio agosto septiembre setiembre octubre noviembre diciembre ene feb abr jun jul ago sept oct nov dic";
-    const FRENCH: &str = "janvier février mars avril mai juin juillet août aout septembre octobre novembre décembre janv févr avr juil sept oct nov déc";
+    const SPANISH: &str = "enero febrero marzo abril mayo junio julio agosto septiembre setiembre octubre noviembre diciembre ene feb abr may jun jul ago sep sept oct nov dic";
+    const FRENCH: &str = "janvier février mars avril mai juin juillet août aout septembre octobre novembre décembre janv fév févr avr juil sept oct nov déc";
     const CZECH: &str = "leden ledna lednu únor února únoru březen března březnu duben dubna dubnu květen května květnu červen června červnu červenec července červenci \
         srpen srpna srpnu září říjen října říjnu listopad listopadu prosinec prosince prosinci";
     let norm = lower_alnum(word);
@@ -4439,16 +4439,24 @@ pub fn function_words_of_a_period(words: &[String], functional: &[bool], today: 
     let read = |stays: &dyn Fn(usize) -> bool| found(stays).map(|(period, _)| period);
     let is_function = |i: usize| functional.get(i).copied().unwrap_or(false);
     let Some((whole, dated)) = found(&|_| true) else { return std::collections::HashSet::new() };
-    // 앞말이 한 달만 기간으로 만들면 다른 달의 기록이 사라집니다: 'junio a agosto' · 'June and July' · 'desde junho até agosto'. '1일 and 3일' 도 'and' 가 없을 때
-    // 더 넓게 읽습니다. 그때는 아무 말도 되살리지 않습니다
-    let is_month = |word: &str| {
-        let norm = lower_alnum(word);
-        (norm.chars().count() > 3 || matches!(norm.as_str(), "may" | "mai" | "mei")) && MONTH_NAMES_ML.iter().any(|names| names.split(',').any(|name| lower_alnum(name) == norm))
+    // 앞말이 한 달만 기간으로 만들면 다른 달의 기록이 사라집니다: 'June and July' · 'en juin et en juillet' · 'junio a agosto'. 두 달은 '그리고' 로 이어지거나, 읽은 달의
+    // 앞말이 구간의 '까지' 일 때 함께입니다. 사람 이름과 동사는 그렇게 이어지지 않습니다: 'en junio a Julio Fernández' · 'in June that may be late'.
+    // '1일 and 3일' 도 'and' 가 없을 때 더 넓게 읽습니다. 그때는 아무 말도 되살리지 않습니다
+    const UP_TO: [&str; 9] = ["until", "till", "through", "bis", "tot", "až", "até", "hasta", "fino"];
+    const TO: [&str; 5] = ["a", "ad", "al", "to", "do"]; // 사람에게 보낸다는 말이기도 합니다
+    let core = |i: usize| words[i].trim_matches(|c: char| !c.is_alphanumeric()).to_lowercase();
+    let names_a_month = |word: &str| { let norm = lower_alnum(word); MONTH_NAMES_ML.iter().any(|names| names.split(',').any(|name| lower_alnum(name) == norm)) };
+    let is_month = |i: usize| { let word = core(i); names_a_month(&word) || word.strip_prefix('و').is_some_and(names_a_month) }; // 아랍어의 '그리고' 는 다음 말에 붙습니다
+    let joined = |read: usize, other: usize| {
+        let between = read.min(other) + 1..read.max(other);
+        let joins = |i: usize| UP_TO.contains(&core(i).as_str()) || if i + 1 == read { TO.contains(&core(i).as_str()) } else { LIST_CONJUNCTIONS.contains(&core(i).as_str()) };
+        between.clone().all(is_function) && between.clone().any(joins) || between.is_empty() && core(read.max(other)).starts_with('و')
     };
-    let another_month = (0..words.len()).any(|i| !dated.contains(&i) && is_month(&words[i]) && dated.iter().any(|&at| at.abs_diff(i) <= 2));
+    let in_one_word = words.iter().any(|word| word.split(['/', '-', '–']).filter(|part| names_a_month(part)).count() > 1);
+    let another_month = in_one_word || (0..words.len()).any(|i| !dated.contains(&i) && is_month(i) && dated.iter().any(|&read| is_month(read) && joined(read, i)));
     let plain = read(&|i| !is_function(i));
     let wider = plain.is_some_and(|(start, end, _)| start <= whole.0 && whole.1 <= end && (start, end) != (whole.0, whole.1));
-    if another_month || wider || plain == Some(whole) {
+    if another_month && plain.is_none() || wider || plain == Some(whole) {
         return std::collections::HashSet::new();
     }
     let mut needed: std::collections::HashSet<usize> = (0..words.len()).filter(|&i| is_function(i)).collect();
@@ -4685,7 +4693,10 @@ fn exact_absolute_period_core(words: &[String], today: chrono::NaiveDate) -> Opt
         for w in (1..=3usize).rev() {
             let (s, e) = (last + 1, last + 1 + w);
             if e > words.len() || (s..e).any(|k| part_tokens.contains(&k)) { continue; }
-            if let Some(op) = period_operator_exact(&window(s, e)) {
+            // Behind the date an operator stands in Korean, Japanese and Chinese, and "onward" in English. A preposition there belongs to the next words:
+            // "im Juni 2026 nach Berlin", "in June 2026 up to 50 euros", "z června 2026 od Petra Nováka"
+            let ends_the_date = words[s].chars().next().is_some_and(|c| c >= '\u{1100}') || matches!(core_of(&words[s]).to_lowercase().as_str(), "onward" | "onwards");
+            if let Some(op) = period_operator_exact(&window(s, e)).filter(|_| ends_the_date) {
                 return Some((op, (s..e).collect()));
             }
         }
@@ -9089,11 +9100,46 @@ mod record_pair_tests {
             ("pedidos desde junho até agosto", "desde até", ""),
             ("orders on 2026-04-01 and 2026-04-03", "on and", ""),
             ("orders of April Mercer in June", "of in", "in"),
+            ("Bestellungen im Juni 2026 nach Berlin", "im nach", ""),
+            ("orders in June 2026 up to 50 euros", "in up to", ""),
+            ("objednávky z června 2026 od Petra Nováka", "z od", ""),
+            ("commandes en juin et en juillet", "en et", ""),
+            ("Bestellungen im Juni und im Juli", "im und", ""),
+            ("orders in Nov and Dec", "in and", ""),
+            ("orders in June/July", "in", ""),
+            ("الطلبات في يونيو ويوليو", "في", ""),
+            ("Bestellungen von Juni bis August 2026", "von bis", "bis"),
+            ("commandes jusqu'en juin", "jusqu'en", "jusqu'en"),
+            ("envíos en junio a Julio Fernández", "en a", "en"),
+            ("paquetes enviados a Julio en junio", "a en", "en"),
+            ("orders in June that may be late", "in that be", "in"),
+            ("ventas en sep", "en", "en"),
         ] {
             let words: Vec<String> = question.split_whitespace().map(String::from).collect();
             let functional: Vec<bool> = words.iter().map(|w| function.split(' ').any(|f| f == w)).collect();
             let kept = function_words_of_a_period(&words, &functional, today);
             assert_eq!(words.iter().enumerate().filter(|(i, _)| kept.contains(i)).map(|(_, w)| w.as_str()).collect::<Vec<_>>().join(" "), needed, "{question}");
+        }
+    }
+
+    /// 날짜 뒤의 앞말을 날짜의 것으로 읽어, 'im Juni 2026 nach Berlin' 이 6월부터가 되고 'bis 50 Euro' 가 6월까지가 되었습니다. 앞말은 날짜 앞에 섭니다. 날짜 뒤에서
+    /// 말하는 것은 한국어 · 일본어 · 중국어의 말끝입니다
+    #[test]
+    fn what_stands_behind_a_date_is_the_next_words() {
+        let today = chrono::NaiveDate::from_ymd_opt(2026, 12, 11).unwrap();
+        for (question, operator, start, end) in [
+            ("Bestellungen im Juni 2026 nach Berlin", "between", "2026-06-01", "2026-06-30"),
+            ("bestellingen in juni 2026 voor Piet Jansen", "between", "2026-06-01", "2026-06-30"),
+            ("pedidos de junio de 2026 hasta 50 euros", "between", "2026-06-01", "2026-06-30"),
+            ("faktury za červen 2026 od firmy Novák", "between", "2026-06-01", "2026-06-30"),
+            ("Bestellungen nach Juni 2026", "gte", "2026-06-01", "2026-06-30"),
+            ("objednávky od června 2026", "gte", "2026-06-01", "2026-06-30"),
+            ("commandes jusqu'en juin 2026", "lte", "2026-06-01", "2026-06-30"),
+            ("2026년 6월 이후 주문", "gte", "2026-06-01", "2026-06-30"),
+            ("2026年6月 以前 の注文", "lte", "2026-06-01", "2026-06-30"),
+        ] {
+            let period = exact_absolute_period(&question.split_whitespace().map(String::from).collect::<Vec<_>>(), today).unwrap();
+            assert_eq!((period.operator, period.start.to_string().as_str(), period.end.to_string().as_str()), (operator, start, end), "{question}");
         }
     }
 

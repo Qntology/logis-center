@@ -231,6 +231,12 @@ fn ascii_stem_word_matches(word: &str, term: &str) -> bool {
     term.len() > 3 && !WHOLE.contains(&term) && w.strip_prefix(term).is_some_and(|ending| endings.contains(&ending))
 }
 
+/// Goods stay beside a kind that only the endings of other languages found, if one of these words stands before it: "Kopfhörer haben die besten Bewertungen",
+/// "Kartons für Pakete", "Artikel mit den meisten Bestellungen". Without the ending the question would have been about goods alone.
+const BESIDE_GOODS: [&str; 26] = [
+    "mit", "met", "con", "com", "with", "avec", "für", "per", "voor", "para", "pour", "for", "na", "haben", "hat", "hanno", "ha", "heeft", "hebben", "tienen", "tiene", "ohne", "senza", "zonder", "sin", "sans",
+];
+
 /// Whether a kind so many words behind this one only says how the goods are, or how to sort them: "Schuhe mit den besten Bewertungen", "scarpe con spedizione
 /// gratuita", "zapatillas en promoción", "vestido para evento", "in ordine di prezzo". Nobody describes goods by their orders ("customers with orders over
 /// 100 euro"), and in Dutch "en" joins two things ("klanten en bestellingen").
@@ -280,7 +286,9 @@ pub fn query_domains(query: &str, vocabulary: &[(String, Vec<String>)]) -> Vec<S
             })
         };
         let naming: Vec<usize> = words.iter().enumerate().filter(|(at, w)| names(*at, w)).map(|(at, _)| at).collect();
-        asked_for |= naming.iter().any(|&at| !(1..=4).any(|back| at >= back && describes_goods(domain, &words[at - back], back)));
+        let in_english = |w: &String| terms.iter().map(|t| t.trim().to_lowercase()).any(|t| !t.is_ascii() || *w == t || w.strip_prefix(&t).is_some_and(|ending| ENDINGS[..7].contains(&ending)));
+        let beside_goods = |at: usize, back: usize| describes_goods(domain, &words[at - back], back) || BESIDE_GOODS.contains(&words[at - back].as_str()) && !in_english(&words[at]);
+        asked_for |= naming.iter().any(|&at| !(1..=4).any(|back| at >= back && beside_goods(at, back)));
         if !naming.is_empty() && !out.contains(domain) {
             out.push(domain.clone());
         }
@@ -718,11 +726,12 @@ mod tests {
             assert_eq!(query_domains(question, &vocabulary), [kind], "{question}");
         }
         // 상품을 꾸밀 뿐인 말입니다. 상품이 빠지면 '50유로 아래' 라는 조건도 함께 사라졌습니다
-        let vocabulary = [("order", "bestellung bestelling ordin"), ("event", "promozion promoci event"), ("review", "bewertung recension"), ("tracking", "spedizion")].map(|(kind, terms)| (kind.to_string(), terms.split(' ').map(String::from).collect::<Vec<_>>()));
+        let vocabulary = [("order", "bestellung bestelling ordin"), ("event", "promozion promoci event"), ("review", "bewertung recension"), ("tracking", "spedizion paket")].map(|(kind, terms)| (kind.to_string(), terms.split(' ').map(String::from).collect::<Vec<_>>()));
         for (question, kinds) in [
             ("scarpe in promozione sotto i 50 euro", vec!["event", "goods"]), ("Schuhe mit guten Bewertungen unter 50 Euro", vec!["review", "goods"]), ("scarpe con spedizione gratuita", vec!["tracking", "goods"]),
             ("zapatillas en promoción", vec!["event", "goods"]), ("Bestellungen mit guten Bewertungen", vec!["order", "review"]), ("promozioni di primavera", vec!["event"]),
-            ("Kunden mit Bestellungen über 100 Euro", vec!["order"]), ("klanten en bestellingen van juni", vec!["order"]),
+            ("Kunden mit Bestellungen über 100 Euro", vec!["order", "goods"]), ("klanten en bestellingen van juni", vec!["order"]),
+            ("Welche Kopfhörer haben die besten Bewertungen?", vec!["review", "goods"]), ("Kartons für Pakete unter 20 Euro", vec!["tracking", "goods"]), ("Artikel mit den meisten Bestellungen", vec!["order", "goods"]),
             ("Schuhe mit den besten Bewertungen unter 50 Euro", vec!["review", "goods"]), ("scarpe sotto i 50 euro in ordine di prezzo", vec!["order", "goods"]), ("vestido para evento formal", vec!["event", "goods"]),
         ] {
             assert_eq!(query_domains(question, &vocabulary), kinds, "{question}");
