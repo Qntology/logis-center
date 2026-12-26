@@ -2636,6 +2636,19 @@ pub fn declared_trade_code(said: &[&str]) -> Option<String> {
     printed.or(common.first()).cloned()
 }
 
+/// The forms a line names if the whole line is a name, as the title of a paper is: "BILL OF LADING", "HANDELSRECHNUNG". Neither "Commercial invoice and
+/// packing list" is one nor a bare code, which may be a country ("PL").
+pub fn forms_of_a_title(line: &str) -> Vec<String> {
+    let said = trade_title_key(line);
+    trade_title_index().0.iter().find(|(title, ..)| *title == said).map(|(_, codes, _)| codes.clone()).unwrap_or_default()
+}
+
+/// The form whose title stands at the head of a paper; nothing if several forms are named there
+pub fn form_by_title(lines: &[&str]) -> Option<String> {
+    let named: Vec<Vec<String>> = lines.iter().map(|line| forms_of_a_title(line)).filter(|codes| !codes.is_empty()).collect();
+    named.first()?.iter().find(|code| named.iter().all(|codes| codes.contains(code))).cloned()
+}
+
 pub fn trade_mention_is_hub(m: &TradeDocMention) -> bool {
     m.codes.iter().any(|c| crate::logic::TRADE_HUB_TYPES.contains(&c.as_str()))
 }
@@ -9030,6 +9043,11 @@ mod record_pair_tests {
         assert_eq!(declared(&["Commercial Invoice", "PL"]), None, "two forms: the meaning of the whole paper decides");
         assert_eq!(declared(&["Aurora", "No. 7"]), None);
         assert_eq!(declared(&[]), None);
+        // 대부분의 서류는 제목으로만 말합니다. 뜻으로 견주자 "BILL OF LADING" 은 포장명세서가, "PACKING LIST" 는 선하증권이 되었습니다
+        for (head, form) in [(&["Oak Ltd.", "BILL OF LADING"][..], Some("BL")), (&["Packing List"], Some("PL")), (&["HANDELSRECHNUNG"], Some("CI")), (&["상업송장"], Some("CI")), (&["PL"], None), (&["Oak Ltd.", "10 June 2026"], None),
+            (&["Commercial invoice and packing list"], None), (&["Commercial Invoice", "Packing List"], None), (&["Our commercial invoice of June"], None)] {
+            assert_eq!(form_by_title(head).as_deref(), form, "{head:?}");
+        }
     }
 
     /// 질의 분석기가 있으면 '6월에' 를 기간으로 읽지 못했습니다. 분석기 없이 공백으로 나눌 때는 앞말이 남아 드러나지 않았습니다
