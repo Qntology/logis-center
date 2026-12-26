@@ -3274,6 +3274,14 @@ mod tests {
         for (language, question) in [("de", "Mappe für Dokumente unter 20 Euro"), ("nl", "map voor documenten A4"), ("cs", "složka na dokumenty"), ("it", "Supporto rialzato per monitor"), ("ko", "문서 보관함")] {
             assert_eq!(crate::search_fusion::query_domains(question, &domain_vocabulary(language)), ["goods"], "{question}");
         }
+        // The vocabulary of the app has words in every script. A rule for the endings held in the small vocabulary of its own test and was off here
+        for (language, question, kinds) in [
+            ("de", "Welche Kopfhörer haben die besten Bewertungen?", vec!["review", "goods"]), ("de", "Kartons für Pakete unter 20 Euro", vec!["tracking", "goods"]), ("de", "Artikel aus zurückgesendeten Bestellungen", vec!["order", "goods"]),
+            ("es", "productos vendidos durante la promoción de verano", vec!["event", "goods"]), ("nl", "producten uit geretourneerde bestellingen", vec!["order", "goods"]), ("cs", "zboží s recenzí od zákazníka", vec!["review", "goods"]),
+            ("de", "Bestellungen im April", vec!["order"]), ("de", "Status für Sendung 123", vec!["tracking"]), ("en", "looking for parcels from DHL", vec!["tracking"]), ("en", "which headphones have the best reviews?", vec!["review"]),
+        ] {
+            assert_eq!(crate::search_fusion::query_domains(question, &domain_vocabulary(language)), kinds, "{question}");
+        }
         assert!(stands_in("Felixstowe, United Kingdom", "Felixstowe") && stands_in("(주)새벽공방", "새벽공방") && !stands_in("Nordlicht Handel GmbH", "Hand"));
         assert_eq!([name_in("pol", "Hamburg, Deutschland"), name_in("pod", "釜山（韓国）"), name_in("sender_name", "Ohm, Nagel & Co."), name_in("pol", "Busan")], ["Hamburg", "釜山", "Ohm, Nagel & Co.", "Busan"]);
     }

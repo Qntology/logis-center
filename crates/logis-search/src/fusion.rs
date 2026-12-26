@@ -237,6 +237,16 @@ const BESIDE_GOODS: [&str; 26] = [
     "mit", "met", "con", "com", "with", "avec", "für", "per", "voor", "para", "pour", "for", "na", "haben", "hat", "hanno", "ha", "heeft", "hebben", "tienen", "tiene", "ohne", "senza", "zonder", "sin", "sans",
 ];
 
+/// The question calls something goods, by the words of the dictionary: "Artikel aus zurückgesendeten Bestellungen", "productos vendidos durante la promoción"
+fn names_goods(words: &[String]) -> bool {
+    static GOODS: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+    let goods = GOODS.get_or_init(|| {
+        let listed = logis_pug::parsing::BIAS_DICT.get("search_bridge").and_then(|b| b.get("domain_words")).and_then(|d| d.get("goods")).and_then(|v| v.as_array());
+        listed.into_iter().flatten().filter_map(|term| term.as_str()).map(str::to_lowercase).collect()
+    });
+    words.iter().any(|word| goods.iter().any(|term| if term.is_ascii() { ascii_stem_word_matches(word, term) } else { word.contains(term) }))
+}
+
 /// Whether a kind so many words behind this one only says how the goods are, or how to sort them: "Schuhe mit den besten Bewertungen", "scarpe con spedizione
 /// gratuita", "zapatillas en promoción", "vestido para evento", "in ordine di prezzo". Nobody describes goods by their orders ("customers with orders over
 /// 100 euro"), and in Dutch "en" joins two things ("klanten en bestellingen").
@@ -267,6 +277,7 @@ pub fn query_domains(query: &str, vocabulary: &[(String, Vec<String>)]) -> Vec<S
         })
         .filter(|w| !w.is_empty())
         .collect();
+    let goods_named = names_goods(&words);
     let mut out: Vec<String> = Vec::new();
     let mut asked_for = false; // some kind is what the question is about, and not only how the goods are
     for (domain, terms) in vocabulary {
@@ -286,9 +297,13 @@ pub fn query_domains(query: &str, vocabulary: &[(String, Vec<String>)]) -> Vec<S
             })
         };
         let naming: Vec<usize> = words.iter().enumerate().filter(|(at, w)| names(*at, w)).map(|(at, _)| at).collect();
-        let in_english = |w: &String| terms.iter().map(|t| t.trim().to_lowercase()).any(|t| !t.is_ascii() || *w == t || w.strip_prefix(&t).is_some_and(|ending| ENDINGS[..7].contains(&ending)));
-        let beside_goods = |at: usize, back: usize| describes_goods(domain, &words[at - back], back) || BESIDE_GOODS.contains(&words[at - back].as_str()) && !in_english(&words[at]);
-        asked_for |= naming.iter().any(|&at| !(1..=4).any(|back| at >= back && beside_goods(at, back)));
+        // Found without the ending of another language: as it stands in the dictionary, with an English ending, or in a script of its own
+        let as_it_is = |w: &String| terms.iter().map(|t| t.trim().to_lowercase()).filter(|t| !t.is_empty()).any(|t| if t.is_ascii() { *w == t || w.strip_prefix(&t).is_some_and(|ending| ENDINGS[..7].contains(&ending)) } else { w.contains(&t) });
+        let beside_goods = |at: usize| {
+            let by_its_ending = !as_it_is(&words[at]);
+            by_its_ending && goods_named || (1..=4).any(|back| at >= back && (describes_goods(domain, &words[at - back], back) || by_its_ending && BESIDE_GOODS.contains(&words[at - back].as_str())))
+        };
+        asked_for |= naming.iter().any(|&at| !beside_goods(at));
         if !naming.is_empty() && !out.contains(domain) {
             out.push(domain.clone());
         }

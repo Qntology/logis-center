@@ -4167,6 +4167,8 @@ impl crate::model::LogisModel {
                         if span_lo > 0 { probes.push(span_lo - 1); }
                         if span_hi + 2 < n && roles.get(span_hi + 1) == Some(&ShipTokenRole::Content) { probes.push(span_hi + 2); }
                         for j in probes.into_iter() {
+                            // Behind a date a preposition belongs to the next words: "Rechnungen im Juni 2026 nach Berlin"
+                            if j > span_hi && crate::utils::ai_utils::temporal_operator_exact(&[cores[j].clone()]).is_some() && !crate::utils::ai_utils::speaks_of_the_date_before(&cores[j]) { continue; }
                             let open_role = matches!(
                                 roles.get(j),
                                 Some(ShipTokenRole::Content) | Some(ShipTokenRole::Function) | Some(ShipTokenRole::Operator)
