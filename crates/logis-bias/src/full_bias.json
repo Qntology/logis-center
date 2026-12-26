@@ -2705,7 +2705,7 @@
       },
       "vessel": {
         "semantic": "선박명, 항공편명, 운송수단명",
-        "bias": "선박명, 선명, 모선명, 항공편명, 편명, vessel, vessel name, ocean vessel, flight number, carrier name, MV, MSC, MAERSK, HMM, EVERGREEN",
+        "bias": "선박명, 선명, 모선명, 항공편명, 편명, vessel, vessel name, ocean vessel, flight number, MV, MSC, MAERSK, HMM, EVERGREEN",
         "prejudice": "항차, 항구, 선적항, 양륙항, 서류번호, 발행일, 발송인, 수하인, 중량, 금액, 컨테이너번호, HS코드"
       },
       "pol": {
@@ -3029,7 +3029,7 @@
 
       "party_role": {
         "semantic": "당사자 역할, 관계자 구분",
-        "bias": "역할, 구분, 당사자, 관계자, 운송인, 선사, 보험자, 피보험자, 보험계약자, 발행은행, 통지은행, 관세사, 세관, 창고업자, 검사기관, 계량기관, 손해사정인, 청구인, 신청인, 발행인, 지급인, 수취인, 선적대리점, 운송주선인, carrier, insurer, insured, issuing bank, advising bank, customs broker, customs authority, warehouse operator, inspection agency, surveying agency, claimant, applicant, drawer, drawee, payee, shipping agent, freight forwarder",
+        "bias": "역할, 구분, 당사자, 관계자, 운송인, 선사, 보험자, 피보험자, 보험계약자, 발행은행, 통지은행, 관세사, 세관, 창고업자, 검사기관, 계량기관, 손해사정인, 청구인, 신청인, 발행인, 지급인, 수취인, 선적대리점, 운송주선인, carrier, insurer, insured, issuing bank, advising bank, customs broker, customs authority, warehouse operator, inspection agency, surveying agency, claimant, applicant, drawer, drawee, payee, shipping agent, freight forwarder, 발급기관, 발급 기관, 해운사",
         "prejudice": "회사명, 상호, 주소, 전화번호, 서류번호, 발행일, 항구, 중량, 금액"
       },
       "party_name": {
@@ -3882,7 +3882,7 @@
       },
       "vessel": {
         "semantic": "Vessel name, flight number, transport mode name",
-        "bias": "vessel, vessel name, ocean vessel, flight number, carrier name, MV, MSC, MAERSK, HMM, EVERGREEN",
+        "bias": "vessel, vessel name, ocean vessel, flight number, MV, MSC, MAERSK, HMM, EVERGREEN",
         "prejudice": "voyage number, port, port of loading, port of discharge, document number, issue date, sender, consignee, weight, amount, container number, HS code"
       },
       "pol": {
@@ -4197,7 +4197,7 @@
       },
       "party_role": {
         "semantic": "Party role",
-        "bias": "carrier, insurer, insured, assured, policyholder, issuing bank, advising bank, customs broker, customs authority, warehouse operator, inspection agency, surveying agency, claimant, applicant, drawer, drawee, payee, shipping agent, freight forwarder",
+        "bias": "carrier, insurer, insured, assured, policyholder, issuing bank, advising bank, customs broker, customs authority, warehouse operator, inspection agency, surveying agency, claimant, applicant, drawer, drawee, payee, shipping agent, freight forwarder, issuing authority, issuing body, shipping line",
         "prejudice": "company name, address, phone number, document number, issue date, port, weight, amount"
       },
       "party_name": {
@@ -5365,7 +5365,7 @@
       },
       "party_role": {
         "semantic": "Rolle des Beteiligten",
-        "bias": "Versanddienstleister/Frachtführer, Versicherer, Versicherter, Versicherungsnehmer, eröffnende Bank, avisierende Bank, Zollagent, Zollbehörde, Lagerhalter, Inspektionsstelle, Sachverständigenbüro, Anspruchsteller, Auftraggeber, Aussteller, Bezogener, Zahlungsempfänger, Schiffsagent, Spedition",
+        "bias": "Versanddienstleister/Frachtführer, Versicherer, Versicherter, Versicherungsnehmer, eröffnende Bank, avisierende Bank, Zollagent, Zollbehörde, Lagerhalter, Inspektionsstelle, Sachverständigenbüro, Anspruchsteller, Auftraggeber, Aussteller, Bezogener, Zahlungsempfänger, Schiffsagent, Spedition, Verfrachter, Reederei, ausstellende Stelle, ausstellende Behörde",
         "prejudice": "Firmenname, Adresse, Telefonnummer, Dokumentnummer, Ausstellungsdatum, Hafen, Gewicht, Betrag"
       },
       "party_name": {
@@ -6533,7 +6533,7 @@
       },
       "party_role": {
         "semantic": "Rol de la parte, función de la entidad",
-        "bias": "transportista, aseguradora, asegurado, tomador del seguro, banco emisor, banco avisador, agente aduanal, despachante de aduanas, autoridad aduanera, operador de almacén, agencia de inspección, agencia pericial, reclamante, solicitante, ordenante, librador, librado, beneficiario, agente marítimo, transitario, agente de carga",
+        "bias": "transportista, aseguradora, asegurado, tomador del seguro, banco emisor, banco avisador, agente aduanal, despachante de aduanas, autoridad aduanera, operador de almacén, agencia de inspección, agencia pericial, reclamante, solicitante, ordenante, librador, librado, beneficiario, agente marítimo, transitario, agente de carga, entidad emisora, autoridad emisora, porteador, naviera",
         "prejudice": "nombre de la empresa, dirección, número de teléfono, número de documento, fecha de emisión, puerto, peso, importe"
       },
       "party_name": {
@@ -7701,7 +7701,7 @@
       },
       "party_role": {
         "semantic": "Rôle de la partie",
-        "bias": "transporteur, assureur, assuré, souscripteur, preneur d'assurance, banque émettrice, banque notificatrice, représentant en douane (commissionnaire en douane), autorités douanières, entreposeur, organisme d'inspection, cabinet d'expertise maritime, demandeur, donneur d'ordre, tireur, tiré, bénéficiaire, agent maritime, transitaire",
+        "bias": "transporteur, assureur, assuré, souscripteur, preneur d'assurance, banque émettrice, banque notificatrice, représentant en douane (commissionnaire en douane), autorités douanières, entreposeur, organisme d'inspection, cabinet d'expertise maritime, demandeur, donneur d'ordre, tireur, tiré, bénéficiaire, agent maritime, transitaire, organisme émetteur, autorité émettrice, compagnie maritime",
         "prejudice": "nom de la société, adresse, numéro de téléphone, numéro de document, date d'émission, port, poids, montant"
       },
       "party_name": {
@@ -8869,7 +8869,7 @@
       },
       "party_role": {
         "semantic": "当事者役割、関係者区分",
-        "bias": "運送人, 保険会社, 被保険者, 保険契約者, 発行銀行, 通知銀行, 通関業者, 税関, 倉庫業者, 検査機関, 検定機関, 請求人, 開設依頼人, 振出人, 名宛人, 受取人, 船舶代理店, フォワーダー",
+        "bias": "運送人, 保険会社, 被保険者, 保険契約者, 発行銀行, 通知銀行, 通関業者, 税関, 倉庫業者, 検査機関, 検定機関, 請求人, 開設依頼人, 振出人, 名宛人, 受取人, 船舶代理店, フォワーダー, 発給機関, 発行機関, 保険者, 船会社",
         "prejudice": "会社名, 住所, 電話番号, 書類番号, 発行日, 港, 重量, 金額"
       },
       "party_name": {
@@ -10037,7 +10037,7 @@
       },
       "party_role": {
         "semantic": "Função da parte, papel da entidade",
-        "bias": "transportadora, seguradora, segurado, tomador do seguro, banco emissor, banco avisador, despachante aduaneiro, autoridade aduaneira, Receita Federal, operador de armazém, agência de inspeção, vistoriador, requerente, sacador, sacado, beneficiário, agente marítimo, agente de cargas",
+        "bias": "transportadora, seguradora, segurado, tomador do seguro, banco emissor, banco avisador, despachante aduaneiro, autoridade aduaneira, Receita Federal, operador de armazém, agência de inspeção, vistoriador, requerente, sacador, sacado, beneficiário, agente marítimo, agente de cargas, entidade emissora, autoridade emissora, transportador, segurador, armador",
         "prejudice": "nome da empresa, razão social, endereço, número de telefone, número do documento, data de emissão, porto, peso, valor"
       },
       "party_name": {
@@ -11205,7 +11205,7 @@
       },
       "party_role": {
         "semantic": "دور الطرف، صفة الجهة",
-        "bias": "الناقل، شركة التأمين، المؤمَّن له، المؤمن له، حامل الوثيقة، البنك الفاتح للاعتماد، البنك المبلغ، المخلص الجمركي، هيئة الزكاة والضريبة والجمارك (ZATCA)، جمارك دبي، مشغل المستودع، وكالة التفتيش والفحص (سابر / ساسو)، المعاين، المطالب، مقدم الطلب، الساحب، المسحوب عليه، المستفيد، الوكيل الملاحي، وكيل الشحن",
+        "bias": "الناقل، شركة التأمين، المؤمَّن له، المؤمن له، حامل الوثيقة، البنك الفاتح للاعتماد، البنك المبلغ، المخلص الجمركي، هيئة الزكاة والضريبة والجمارك (ZATCA)، جمارك دبي، مشغل المستودع، وكالة التفتيش والفحص (سابر / ساسو)، المعاين، المطالب، مقدم الطلب، الساحب، المسحوب عليه، المستفيد، الوكيل الملاحي، وكيل الشحن، الجهة المصدرة، جهة الإصدار، شركة الشحن البحري",
         "prejudice": "اسم الشركة، العنوان، رقم الهاتف، رقم المستند، تاريخ الإصدار، الميناء، الوزن، المبلغ"
       },
       "party_name": {
@@ -12373,7 +12373,7 @@
       },
       "party_role": {
         "semantic": "Role strany",
-        "bias": "dopravce, pojistitel, pojištěný, pojistník, vystavující banka, avizující banka, celní deklarant, celní úřad, provozovatel skladu, inspekční agentura, znalec, žadatel, příkazce, výstavce, směnečný dlužník, remitent, přepravní agent, speditér",
+        "bias": "dopravce, pojistitel, pojištěný, pojistník, vystavující banka, avizující banka, celní deklarant, celní úřad, provozovatel skladu, inspekční agentura, znalec, žadatel, příkazce, výstavce, směnečný dlužník, remitent, přepravní agent, speditér, vydávající orgán, vydávající úřad, rejdař",
         "prejudice": "název společnosti, adresa, telefonní číslo, číslo dokumentu, datum vystavení, přístav, hmotnost, částka"
       },
       "party_name": {
@@ -13541,7 +13541,7 @@
       },
       "party_role": {
         "semantic": "Ruolo della parte",
-        "bias": "vettore, assicuratore, assicurato, contraente, banca emittente, banca avvisante, spedizioniere doganale, doganalista, autorità doganale, Agenzia delle Dogane, gestore di magazzino, ente di ispezione, società di perizia, richiedente, ordinante, traente, trattario, beneficiario, agente marittimo, casa di spedizioni",
+        "bias": "vettore, assicuratore, assicurato, contraente, banca emittente, banca avvisante, spedizioniere doganale, doganalista, autorità doganale, Agenzia delle Dogane, gestore di magazzino, ente di ispezione, società di perizia, richiedente, ordinante, traente, trattario, beneficiario, agente marittimo, casa di spedizioni, ente emittente, autorità emittente, compagnia di navigazione",
         "prejudice": "ragione sociale, indirizzo, numero di telefono, numero documento, data di emissione, porto, peso, importo"
       },
       "party_name": {
@@ -14709,7 +14709,7 @@
       },
       "party_role": {
         "semantic": "Rol van partij",
-        "bias": "vervoerder, verzekeraar, verzekerde, verzekeringnemer, openende bank, adviserende bank, douane-expediteur, douaneautoriteit, entrepothouder, inspectiebureau, expertisebureau, eiser, aanvrager, trekker, betrokkene, begunstigde, cargadoor, expediteur",
+        "bias": "vervoerder, verzekeraar, verzekerde, verzekeringnemer, openende bank, adviserende bank, douane-expediteur, douaneautoriteit, entrepothouder, inspectiebureau, expertisebureau, eiser, aanvrager, trekker, betrokkene, begunstigde, cargadoor, expediteur, afgevende instantie, instantie van afgifte, rederij",
         "prejudice": "bedrijfsnaam, adres, telefoonnummer, documentnummer, uitgiftedatum, haven, gewicht, bedrag"
       },
       "party_name": {
@@ -15877,7 +15877,7 @@
       },
       "party_role": {
         "semantic": "当事方角色",
-        "bias": "承运人, 保险人, 被保险人, 投保人, 开证行, 通知行, 报关行, 海关当局, 仓储运营商, 检验机构, 公估行, 索赔人, 申请人, 出票人, 受票人, 收款人, 船务代理, 货运代理",
+        "bias": "承运人, 保险人, 被保险人, 投保人, 开证行, 通知行, 报关行, 海关当局, 仓储运营商, 检验机构, 公估行, 索赔人, 申请人, 出票人, 受票人, 收款人, 船务代理, 货运代理, 签证机构, 签发机构, 船公司",
         "prejudice": "公司名称, 地址, 电话号码, 单证编号, 签发日期, 港口, 重量, 金额"
       },
       "party_name": {
