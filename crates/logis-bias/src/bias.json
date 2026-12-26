@@ -2730,7 +2730,7 @@
       },
       "incoterms": {
         "semantic": "인코텀즈, 무역조건, 가격조건",
-        "bias": "인코텀즈, 무역조건, 가격조건, 정형거래조건, incoterms, trade terms, price terms, delivery terms, EXW, FCA, FAS, FOB, CFR, CIF, CPT, CIP, DAP, DPU, DDP",
+        "bias": "인코텀즈, 무역조건, 가격조건, 정형거래조건, incoterms, trade terms, price terms, delivery terms, 인도조건, EXW, FCA, FAS, FOB, CFR, CIF, CPT, CIP, DAP, DPU, DDP",
         "prejudice": "결제조건, 운임조건, 통화, 금액, 중량, 서류번호, 발행일, 항구, 선박명, 컨테이너번호"
       },
       "currency": {
@@ -3907,7 +3907,7 @@
       },
       "incoterms": {
         "semantic": "Incoterms, trade terms, price terms",
-        "bias": "incoterms, trade terms, price terms, delivery terms, EXW, FCA, FAS, FOB, CFR, CIF, CPT, CIP, DAP, DPU, DDP",
+        "bias": "incoterms, trade terms, price terms, delivery terms, terms of delivery, EXW, FCA, FAS, FOB, CFR, CIF, CPT, CIP, DAP, DPU, DDP",
         "prejudice": "payment terms, freight terms, currency, amount, weight, document number, issue date, port, vessel, container number"
       },
       "currency": {
