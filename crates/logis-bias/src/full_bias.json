@@ -2730,7 +2730,7 @@
       },
       "incoterms": {
         "semantic": "인코텀즈, 무역조건, 가격조건",
-        "bias": "인코텀즈, 무역조건, 가격조건, 정형거래조건, incoterms, trade terms, price terms, delivery terms, EXW, FCA, FAS, FOB, CFR, CIF, CPT, CIP, DAP, DPU, DDP",
+        "bias": "인코텀즈, 무역조건, 가격조건, 정형거래조건, incoterms, trade terms, price terms, delivery terms, 인도조건, EXW, FCA, FAS, FOB, CFR, CIF, CPT, CIP, DAP, DPU, DDP",
         "prejudice": "결제조건, 운임조건, 통화, 금액, 중량, 서류번호, 발행일, 항구, 선박명, 컨테이너번호"
       },
       "currency": {
@@ -3907,7 +3907,7 @@
       },
       "incoterms": {
         "semantic": "Incoterms, trade terms, price terms",
-        "bias": "incoterms, trade terms, price terms, delivery terms, EXW, FCA, FAS, FOB, CFR, CIF, CPT, CIP, DAP, DPU, DDP",
+        "bias": "incoterms, trade terms, price terms, delivery terms, terms of delivery, EXW, FCA, FAS, FOB, CFR, CIF, CPT, CIP, DAP, DPU, DDP",
         "prejudice": "payment terms, freight terms, currency, amount, weight, document number, issue date, port, vessel, container number"
       },
       "currency": {
@@ -5075,7 +5075,7 @@
       },
       "incoterms": {
         "semantic": "Incoterms, Handelsklauseln, Preisstellung",
-        "bias": "Incoterms, Handelsklauseln, Preisstellung, Lieferbedingungen, EXW, FCA, FAS, FOB, CFR, CIF, CPT, CIP, DAP, DPU, DDP",
+        "bias": "Incoterms, Handelsklauseln, Preisstellung, Lieferbedingungen, Lieferbedingung, EXW, FCA, FAS, FOB, CFR, CIF, CPT, CIP, DAP, DPU, DDP",
         "prejudice": "Zahlungsbedingungen, Frachtbedingungen, Währung, Betrag, Gewicht, Dokumentnummer, Ausstellungsdatum, Hafen, Schiff, Containernummer"
       },
       "currency": {
@@ -5375,7 +5375,7 @@
       },
       "party_address": {
         "semantic": "Adresse des Beteiligten",
-        "bias": "Adresse, Adresse des Beteiligten, Standort",
+        "bias": "Adresse, Anschrift, Adresse des Beteiligten, Standort",
         "prejudice": "Rolle des Beteiligten, Firmenname, Telefonnummer, Dokumentnummer, Ausstellungsdatum, Hafen, Gewicht, Betrag"
       },
       "party_contact": {
@@ -6243,7 +6243,7 @@
       },
       "incoterms": {
         "semantic": "Incoterms, términos comerciales, condiciones de entrega",
-        "bias": "incoterms, términos de comercio internacional, condiciones de precio, condiciones de entrega, EXW, FCA, FAS, FOB, CFR, CIF, CPT, CIP, DAP, DPU, DDP",
+        "bias": "incoterms, términos de comercio internacional, condiciones de precio, condiciones de entrega, condición de entrega, EXW, FCA, FAS, FOB, CFR, CIF, CPT, CIP, DAP, DPU, DDP",
         "prejudice": "condiciones de pago, condiciones de flete, moneda, importe, peso, número de documento, fecha de emisión, puerto, buque, número de contenedor"
       },
       "currency": {
@@ -7411,7 +7411,7 @@
       },
       "incoterms": {
         "semantic": "Incoterms, conditions commerciales, conditions de livraison",
-        "bias": "incoterms, conditions commerciales, conditions de prix, conditions de livraison, EXW, FCA, FAS, FOB, CFR, CIF, CPT, CIP, DAP, DPU, DDP",
+        "bias": "incoterms, conditions commerciales, conditions de prix, conditions de livraison, condition de livraison, EXW, FCA, FAS, FOB, CFR, CIF, CPT, CIP, DAP, DPU, DDP",
         "prejudice": "conditions de paiement, conditions de fret, devise, montant, poids, numéro de document, date d'émission, port, navire, numéro de conteneur"
       },
       "currency": {
@@ -8579,7 +8579,7 @@
       },
       "incoterms": {
         "semantic": "インコタームズ、貿易条件、建値",
-        "bias": "インコタームズ, 貿易条件, 建値, 引渡条件, Incoterms, EXW, FCA, FAS, FOB, CFR, CIF, CPT, CIP, DAP, DPU, DDP",
+        "bias": "インコタームズ, 貿易条件, 建値, 引渡条件, Incoterms, 受渡条件, EXW, FCA, FAS, FOB, CFR, CIF, CPT, CIP, DAP, DPU, DDP",
         "prejudice": "決済条件, 運賃支払条件, 通貨, 金額, 重量, 書類番号, 発行日, 港, 船名, コンテナ番号"
       },
       "currency": {
@@ -9747,7 +9747,7 @@
       },
       "incoterms": {
         "semantic": "Incoterms, termos comerciais, condições de preço",
-        "bias": "incoterms, termos comerciais, condições de preço, termos de entrega, EXW, FCA, FAS, FOB, CFR, CIF, CPT, CIP, DAP, DPU, DDP",
+        "bias": "incoterms, termos comerciais, condições de preço, termos de entrega, condições de entrega, condição de entrega, EXW, FCA, FAS, FOB, CFR, CIF, CPT, CIP, DAP, DPU, DDP",
         "prejudice": "condições de pagamento, termos de frete, moeda, valor, peso, número do documento, data de emissão, porto, navio, número do contêiner"
       },
       "currency": {
@@ -9922,7 +9922,7 @@
       },
       "due_date": {
         "semantic": "Data de vencimento, vencimento do pagamento",
-        "bias": "data de vencimento, vencimento do pagamento, pagável até, vence em",
+        "bias": "data de vencimento, vencimento, vencimento do pagamento, pagável até, vence em",
         "prejudice": "data de emissão, data de validade, válido até, data de partida, data de chegada, número do documento, peso, valor"
       },
       "valid_until": {
@@ -10047,7 +10047,7 @@
       },
       "party_address": {
         "semantic": "Endereço da parte",
-        "bias": "endereço, endereço da parte, localização, sede",
+        "bias": "endereço, morada, endereço da parte, localização, sede",
         "prejudice": "função da parte, nome da empresa, razão social, número de telefone, número do documento, data de emissão, porto, peso, valor"
       },
       "party_contact": {
@@ -10915,7 +10915,7 @@
       },
       "incoterms": {
         "semantic": "شروط التجارة الدولية (Incoterms)، الشروط التجارية، شروط التسعير",
-        "bias": "إنكوترمز، الشروط التجارية، شروط السعر، شروط التسليم، EXW، FCA، FAS، FOB، CFR، CIF، CPT، CIP، DAP، DPU، DDP",
+        "bias": "إنكوترمز، الشروط التجارية، شروط السعر، شروط التسليم، شرط التسليم، EXW، FCA، FAS، FOB، CFR، CIF، CPT، CIP، DAP، DPU، DDP",
         "prejudice": "شروط الدفع، شروط النولون، العملة، المبلغ، الوزن، رقم المستند، تاريخ الإصدار، الميناء، السفينة، رقم الحاوية"
       },
       "currency": {
@@ -12083,7 +12083,7 @@
       },
       "incoterms": {
         "semantic": "Incoterms, dodací podmínky, cenové podmínky",
-        "bias": "incoterms, obchodní podmínky, cenové podmínky, dodací podmínky, EXW, FCA, FAS, FOB, CFR, CIF, CPT, CIP, DAP, DPU, DDP",
+        "bias": "incoterms, obchodní podmínky, cenové podmínky, dodací podmínky, dodací podmínka, EXW, FCA, FAS, FOB, CFR, CIF, CPT, CIP, DAP, DPU, DDP",
         "prejudice": "platební podmínky, podmínky přepravného, měna, částka, hmotnost, číslo dokumentu, datum vystavení, přístav, plavidlo, číslo kontejneru"
       },
       "currency": {
@@ -13251,7 +13251,7 @@
       },
       "incoterms": {
         "semantic": "Incoterms, condizioni di resa, termini commerciali",
-        "bias": "incoterms, termini commerciali, condizioni di prezzo, condizioni di consegna, franco fabbrica, EXW, FCA, FAS, FOB, CFR, CIF, CPT, CIP, DAP, DPU, DDP",
+        "bias": "incoterms, termini commerciali, condizioni di prezzo, condizioni di consegna, franco fabbrica, condizione di resa, condizione di consegna, EXW, FCA, FAS, FOB, CFR, CIF, CPT, CIP, DAP, DPU, DDP",
         "prejudice": "condizioni di pagamento, condizioni di nolo, valuta, importo, peso, numero documento, data di emissione, porto, nave, numero di container"
       },
       "currency": {
@@ -13426,7 +13426,7 @@
       },
       "due_date": {
         "semantic": "Data di scadenza pagamento, scadenza fattura",
-        "bias": "data di scadenza, scadenza pagamento, pagabile entro il, in scadenza il",
+        "bias": "data di scadenza, scadenza, scadenza pagamento, pagabile entro il, in scadenza il",
         "prejudice": "data di emissione, valido fino al, data di partenza, data di arrivo, numero documento, peso, importo"
       },
       "valid_until": {
@@ -14419,7 +14419,7 @@
       },
       "incoterms": {
         "semantic": "Incoterms, handelsvoorwaarden, prijsvoorwaarden",
-        "bias": "incoterms, handelsvoorwaarden, prijsvoorwaarden, leveringsvoorwaarden, EXW, FCA, FAS, FOB, CFR, CIF, CPT, CIP, DAP, DPU, DDP",
+        "bias": "incoterms, handelsvoorwaarden, prijsvoorwaarden, leveringsvoorwaarden, leveringsvoorwaarde, EXW, FCA, FAS, FOB, CFR, CIF, CPT, CIP, DAP, DPU, DDP",
         "prejudice": "betalingsvoorwaarden, vrachtvoorwaarden, valuta, bedrag, gewicht, documentnummer, uitgiftedatum, haven, schip, containernummer"
       },
       "currency": {
@@ -15587,7 +15587,7 @@
       },
       "incoterms": {
         "semantic": "国际贸易术语, 贸易条款, 价格条款",
-        "bias": "国际贸易术语, 贸易条款, 价格条款, 交货条款, EXW, FCA, FAS, FOB, CFR, CIF, CPT, CIP, DAP, DPU, DDP",
+        "bias": "国际贸易术语, 贸易条款, 价格条款, 交货条款, 交货条件, 成交方式, EXW, FCA, FAS, FOB, CFR, CIF, CPT, CIP, DAP, DPU, DDP",
         "prejudice": "付款条款, 运费条款, 币种, 金额, 重量, 单证编号, 签发日期, 港口, 船名, 集装箱号"
       },
       "currency": {

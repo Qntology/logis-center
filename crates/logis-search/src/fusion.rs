@@ -231,12 +231,15 @@ fn ascii_stem_word_matches(word: &str, term: &str) -> bool {
     term.len() > 3 && !WHOLE.contains(&term) && w.strip_prefix(term).is_some_and(|ending| endings.contains(&ending))
 }
 
-/// Whether a kind behind this word only says how the goods are: "Schuhe mit guten Bewertungen", "scarpe con spedizione gratuita", "zapatillas en promoción".
-/// Nobody describes goods by their orders ("customers with orders over 100 euro"), and in Dutch "en" joins two things ("klanten en bestellingen").
-fn describes_goods(kind: &str, before: &str) -> bool {
+/// Whether a kind so many words behind this one only says how the goods are, or how to sort them: "Schuhe mit den besten Bewertungen", "scarpe con spedizione
+/// gratuita", "zapatillas en promoción", "vestido para evento", "in ordine di prezzo". Nobody describes goods by their orders ("customers with orders over
+/// 100 euro"), and in Dutch "en" joins two things ("klanten en bestellingen").
+fn describes_goods(kind: &str, before: &str, back: usize) -> bool {
     match before {
         "con" | "com" | "mit" | "met" | "with" | "avec" => matches!(kind, "event" | "coupon" | "review" | "tracking"),
+        "in" if back == 1 && kind == "order" => true,
         "in" | "en" => matches!(kind, "event" | "coupon"),
+        "para" | "per" | "für" | "voor" | "pour" | "for" | "na" => kind == "event",
         _ => false,
     }
 }
@@ -277,7 +280,7 @@ pub fn query_domains(query: &str, vocabulary: &[(String, Vec<String>)]) -> Vec<S
             })
         };
         let naming: Vec<usize> = words.iter().enumerate().filter(|(at, w)| names(*at, w)).map(|(at, _)| at).collect();
-        asked_for |= naming.iter().any(|&at| !(1..=2).any(|back| at >= back && describes_goods(domain, &words[at - back])));
+        asked_for |= naming.iter().any(|&at| !(1..=4).any(|back| at >= back && describes_goods(domain, &words[at - back], back)));
         if !naming.is_empty() && !out.contains(domain) {
             out.push(domain.clone());
         }
@@ -715,11 +718,12 @@ mod tests {
             assert_eq!(query_domains(question, &vocabulary), [kind], "{question}");
         }
         // 상품을 꾸밀 뿐인 말입니다. 상품이 빠지면 '50유로 아래' 라는 조건도 함께 사라졌습니다
-        let vocabulary = [("order", "bestellung bestelling"), ("event", "promozion promoci"), ("review", "bewertung recension"), ("tracking", "spedizion")].map(|(kind, terms)| (kind.to_string(), terms.split(' ').map(String::from).collect::<Vec<_>>()));
+        let vocabulary = [("order", "bestellung bestelling ordin"), ("event", "promozion promoci event"), ("review", "bewertung recension"), ("tracking", "spedizion")].map(|(kind, terms)| (kind.to_string(), terms.split(' ').map(String::from).collect::<Vec<_>>()));
         for (question, kinds) in [
             ("scarpe in promozione sotto i 50 euro", vec!["event", "goods"]), ("Schuhe mit guten Bewertungen unter 50 Euro", vec!["review", "goods"]), ("scarpe con spedizione gratuita", vec!["tracking", "goods"]),
             ("zapatillas en promoción", vec!["event", "goods"]), ("Bestellungen mit guten Bewertungen", vec!["order", "review"]), ("promozioni di primavera", vec!["event"]),
             ("Kunden mit Bestellungen über 100 Euro", vec!["order"]), ("klanten en bestellingen van juni", vec!["order"]),
+            ("Schuhe mit den besten Bewertungen unter 50 Euro", vec!["review", "goods"]), ("scarpe sotto i 50 euro in ordine di prezzo", vec!["order", "goods"]), ("vestido para evento formal", vec!["event", "goods"]),
         ] {
             assert_eq!(query_domains(question, &vocabulary), kinds, "{question}");
         }

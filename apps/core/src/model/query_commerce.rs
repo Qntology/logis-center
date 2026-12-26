@@ -3302,7 +3302,7 @@ impl crate::model::LogisModel {
 
                 let resolved: Option<(chrono::NaiveDate, chrono::NaiveDate, &'static str, String)> = match exact_period.as_ref() {
                     Some(p) => {
-                        let (start, end) = crate::utils::time_guide::anchor_exact_period(p.start, p.end, p.year_explicit, &exact_time_key, period_today, false);
+                        let (start, end) = crate::utils::time_guide::anchor_exact_period(p.start, p.end, p.year_explicit, &exact_time_key, period_today, !validity_axes);
                         let (cond_start, cond_end, _) = crate::utils::time_guide::exact_with_season(start, end, p.granularity, &verified_season, period_southern);
                         llm_temporal_guide = if validity_axes {
                             format!(

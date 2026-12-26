@@ -143,6 +143,16 @@ fn table_html(table: &TableIr, out: &mut String, line: impl Fn(&str) -> String) 
     for cell in cells {
         rows[cell.row].push((cell.row_span.max(1), cell.col_span.max(1), cell.text.trim().to_string()));
     }
+    // "Shipper    : ACME Co., Ltd." with its colons in one line below the other: the colon belongs to the label, whether the cells were cut before it or on
+    // both sides of it. Left with the value it was saved with it, and a column of colons made a table of the form
+    for row in rows.iter_mut() {
+        for c in (1..row.len()).rev() {
+            let Some(value) = row[c].2.strip_prefix([':', '：']).map(|value| value.trim().to_string()) else { continue };
+            if !is_name(&row[c - 1].2) || row[c - 1].2.ends_with([':', '：']) { continue }
+            row[c - 1].2.push(':');
+            if value.is_empty() { row.remove(c); } else { row[c].2 = value; }
+        }
+    }
     let width = |row: &[(usize, usize, String)]| row.len();
     let mut at = 0;
     while at < rows.len() {
@@ -228,6 +238,12 @@ mod tests {
         table_html(&sheet(&[&["Progress claim"], &["No.", "PC-26-1"], &["Contract", "CT-26-031"], &[], &["Item", "Qty", "Amount"], &["Beam", "4", "1,200"], &["Bolt", "90", "45"]]), &mut out, paragraph);
         assert!(out.starts_with("<p>Progress claim</p><table><tr><td>No.</td><td>PC-26-1</td></tr>"), "{out}");
         assert!(out.contains("<tr><td>Contract</td><td>CT-26-031</td></tr></table><table><tr><th>Item</th><th>Qty</th><th>Amount</th></tr><tr><td>Beam</td>"), "{out}");
+        // 쌍점이 값에 붙었거나 제 칸을 가져도 라벨의 것입니다
+        for cut in [&[&["Shipper", ": ACME Co., Ltd."][..], &["Vessel", ": MSC ANNA"]][..], &[&["Shipper", ":", "ACME Co., Ltd."], &["Vessel", ":", "MSC ANNA"]]] {
+            let mut out = String::new();
+            table_html(&sheet(cut), &mut out, row);
+            assert_eq!(out, "<table><tr><th scope=\"row\">Shipper</th><td>ACME Co., Ltd.</td></tr><tr><th scope=\"row\">Vessel</th><td>MSC ANNA</td></tr></table>");
+        }
         // 두 줄뿐이면 되풀이로는 라벨인지 알 수 없습니다. 쌍점이 말해 줍니다
         let mut out = String::new();
         table_html(&sheet(&[&["Shipper:"], &["Name:", "Oak Ltd."], &["Address:", "1 Dock Rd"]]), &mut out, row);

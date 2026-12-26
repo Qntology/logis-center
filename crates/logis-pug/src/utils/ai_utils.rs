@@ -3463,7 +3463,7 @@ pub const TEMPORAL_OPERATOR_PIVOTS_ML: [(&str, &str, &str); 2] = [
          dopo, a partire da, successivo a, il o dopo, \
          depois de, a partir de, posterior a, em ou depois de, \
          sinds, vanaf, later dan, op of na, \
-         počínaje, později než, v den nebo po, \
+         počínaje, později než, v den nebo po, od, \
          بعد, منذ, اعتبارا من, لاحقا لـ, في أو بعد, \
          以降, 以後, 以来, より後, それ以降, \
          之后, 以后, 晚于, 自此之后, \
@@ -4373,23 +4373,32 @@ const MONTH_PREPOSITIONS: [&str; 23] = [
     "dal", "fino", "sinds", "od",
 ];
 
-/// 앞말 뒤에 숫자 없이 선 낱말이 달인가. 달 이름으로 시작할 뿐인 낱말('v červené' 붉은 · 'v nové' 새로운)은 달이 아니고, 짧게 줄인 이름은 다른 말이기도
-/// 합니다('im Set' · 'nel Mar Rosso' · 네덜란드어 'en mag'). 'a' 와 'ad' 는 이탈리아어에서만 달 앞에 섭니다('a giugno'). 스페인어에서는 사람이나 곳 앞에
-/// 서서 'a julio fernández' · 'a Abril López' 가 달로 읽혔습니다.
+/// 앞말 뒤에 숫자 없이 선 낱말이 달인가. 달 이름은 그 앞말의 언어에서만 달입니다: 'a giugno' 는 이탈리아어이고 스페인어 'a julio fernández' 는 사람입니다.
+/// 네덜란드어 'Piet en Jan' 의 'en' 은 '그리고' 이고, 체코어 'od April Mercer' 도 사람에게서 온 것입니다. 달 이름으로 시작할 뿐인 낱말('v červené' 붉은)은
+/// 달이 아니고, 짧게 줄인 이름은 다른 말이기도 합니다('im Set').
 fn month_in_full(word: &str, preposition: &str) -> bool {
-    const ITALIAN: [&str; 12] = ["gennaio", "febbraio", "marzo", "aprile", "maggio", "giugno", "luglio", "agosto", "settembre", "ottobre", "novembre", "dicembre"];
+    const ITALIAN: &str = "gennaio febbraio marzo aprile maggio giugno luglio agosto settembre ottobre novembre dicembre";
+    const ITALIAN_SHORT: &str = "gen feb apr mag giu lug ago ott nov dic";
+    const SPANISH: &str = "enero febrero marzo abril mayo junio julio agosto septiembre setiembre octubre noviembre diciembre ene feb abr jun jul ago sept oct nov dic";
+    const FRENCH: &str = "janvier février mars avril mai juin juillet août aout septembre octobre novembre décembre janv févr avr juil sept oct nov déc";
+    const CZECH: &str = "leden ledna lednu únor února únoru březen března březnu duben dubna dubnu květen května květnu červen června červnu červenec července červenci \
+        srpen srpna srpnu září říjen října říjnu listopad listopadu prosinec prosince prosinci";
     let norm = lower_alnum(word);
-    if matches!(preposition, "a" | "ad") {
-        return ITALIAN.contains(&norm.as_str());
-    }
-    MONTH_NAMES_ML.iter().any(|names| names.split(',').any(|name| lower_alnum(name) == norm))
-        && match norm.as_str() {
-            "set" => preposition == "em",
-            "out" => matches!(preposition, "em" | "desde" | "durante"),
-            "mar" => !matches!(preposition, "en" | "nel" | "nello"),
-            "mag" => preposition != "en",
-            _ => true,
+    let of = |languages: &[&str]| languages.iter().any(|names| names.split_whitespace().any(|name| lower_alnum(name) == norm));
+    match preposition {
+        "a" | "ad" => of(&[ITALIAN]),
+        "nel" | "nello" | "dal" | "fino" => of(&[ITALIAN, ITALIAN_SHORT]),
+        "en" => of(&[SPANISH, FRENCH]),
+        "v" | "ve" | "od" => of(&[CZECH]),
+        _ => {
+            let known = MONTH_NAMES_ML.iter().any(|names| names.split(',').any(|name| lower_alnum(name) == norm));
+            known && match norm.as_str() {
+                "set" => preposition == "em",
+                "out" => matches!(preposition, "em" | "desde" | "durante"),
+                _ => true,
+            }
         }
+    }
 }
 
 /// 질의 낱말에서 절대 기간을 읽습니다. 날짜 채움말(de · of · the)은 건너뛰고 읽고, 결과의 낱말 위치는 원래 위치로 돌려줍니다.
@@ -4408,18 +4417,30 @@ pub fn exact_absolute_period(words: &[String], today: chrono::NaiveDate) -> Opti
 /// 지우면 기간이 달라지는 기능어의 위치. 형태 분석기는 'in June' 의 'in' 을 기능어로 보고 지우게 하는데, 앞말을 잃은 달 이름은
 /// 사람 이름일 수도 있는 낱말이라([`MONTH_PREPOSITIONS`]) 기간이 되지 못합니다. 'from May to June' 의 잇는 말도 같습니다.
 pub fn function_words_of_a_period(words: &[String], functional: &[bool], today: chrono::NaiveDate) -> std::collections::HashSet<usize> {
-    let read = |stays: &dyn Fn(usize) -> bool| {
-        let own: Vec<String> = words.iter().enumerate().filter(|(i, _)| stays(*i)).map(|(_, word)| word.clone()).collect();
-        exact_absolute_period(&own, today).map(|p| (p.start, p.end, p.operator))
+    let found = |stays: &dyn Fn(usize) -> bool| {
+        let own: Vec<usize> = (0..words.len()).filter(|&i| stays(i)).collect();
+        let period = exact_absolute_period(&own.iter().map(|&i| words[i].clone()).collect::<Vec<_>>(), today)?;
+        let dated: Vec<usize> = period.tokens.iter().filter_map(|&token| own.get(token).copied()).collect();
+        Some(((period.start, period.end, period.operator), dated))
     };
+    let read = |stays: &dyn Fn(usize) -> bool| found(stays).map(|(period, _)| period);
     let is_function = |i: usize| functional.get(i).copied().unwrap_or(false);
-    let whole = read(&|_| true);
-    if whole.is_none() || read(&|i| !is_function(i)) == whole {
+    let Some((whole, dated)) = found(&|_| true) else { return std::collections::HashSet::new() };
+    // 앞말이 한 달만 기간으로 만들면 다른 달의 기록이 사라집니다: 'junio a agosto' · 'June and July' · 'desde junho até agosto'. '1일 and 3일' 도 'and' 가 없을 때
+    // 더 넓게 읽습니다. 그때는 아무 말도 되살리지 않습니다
+    let is_month = |word: &str| {
+        let norm = lower_alnum(word);
+        (norm.chars().count() > 3 || matches!(norm.as_str(), "may" | "mai" | "mei")) && MONTH_NAMES_ML.iter().any(|names| names.split(',').any(|name| lower_alnum(name) == norm))
+    };
+    let another_month = (0..words.len()).any(|i| !dated.contains(&i) && is_month(&words[i]) && dated.iter().any(|&at| at.abs_diff(i) <= 2));
+    let plain = read(&|i| !is_function(i));
+    let wider = plain.is_some_and(|(start, end, _)| start <= whole.0 && whole.1 <= end && (start, end) != (whole.0, whole.1));
+    if another_month || wider || plain == Some(whole) {
         return std::collections::HashSet::new();
     }
     let mut needed: std::collections::HashSet<usize> = (0..words.len()).filter(|&i| is_function(i)).collect();
     for i in 0..words.len() {
-        if needed.contains(&i) && read(&|j| !is_function(j) || j != i && needed.contains(&j)) == whole {
+        if needed.contains(&i) && read(&|j| !is_function(j) || j != i && needed.contains(&j)) == Some(whole) {
             needed.remove(&i);
         }
     }
@@ -9040,6 +9061,16 @@ mod record_pair_tests {
             ("orders in Mar", "in", "in"),
             ("ropa del Mar en azul", "del en", ""),
             ("crociera nel Mar Rosso", "nel", ""),
+            ("pedidos en ago", "en", "en"),
+            ("bestellingen van Piet en Jan", "van en", ""),
+            ("zásilky od April Mercer", "od", ""),
+            ("akce od června", "od", "od"),
+            ("pedidos de junio a agosto", "de a", ""),
+            ("orders in June and July", "in and", ""),
+            ("bestellingen tussen juni en augustus", "tussen en", ""),
+            ("pedidos desde junho até agosto", "desde até", ""),
+            ("orders on 2026-04-01 and 2026-04-03", "on and", ""),
+            ("orders of April Mercer in June", "of in", "in"),
         ] {
             let words: Vec<String> = question.split_whitespace().map(String::from).collect();
             let functional: Vec<bool> = words.iter().map(|w| function.split(' ').any(|f| f == w)).collect();

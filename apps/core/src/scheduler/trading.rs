@@ -59,6 +59,17 @@ fn is_one_number(value: &str) -> bool {
     words.len() <= 3 && words.iter().any(has_digit) && words.iter().skip(1).all(|word| has_digit(&word)) && !value.contains([',', '，', '、'])
 }
 
+/// The one number that a value is, or that stands in it before a date: "PO-4500012345 vom 12.06.2026"
+fn one_number(value: &str) -> Option<&str> {
+    let value = value.trim();
+    let is_a_date = |rest: &str| {
+        let behind_a_word = rest.split_once(char::is_whitespace).filter(|(word, _)| word.chars().all(char::is_alphabetic)).map_or(rest, |(_, date)| date.trim());
+        crate::utils::ai_utils::has_date_shape(rest) || crate::utils::ai_utils::has_date_shape(behind_a_word)
+    };
+    let dated = value.match_indices(char::is_whitespace).find(|(at, _)| is_one_number(&value[..*at]) && is_a_date(value[*at..].trim()));
+    dated.map(|(at, _)| &value[..at]).or_else(|| is_one_number(value).then_some(value))
+}
+
 async fn trade_anchor_banks(
     model: &LogisModel,
     defs: &[(&str, &str)],
@@ -1117,6 +1128,8 @@ struct PartySectionEvidence {
     named: Vec<bool>,
     /// Of every pair, the main party its own label names: "Consignee: Elm GmbH" on one line
     calls: Vec<Option<usize>>,
+    /// Of every section, whether its heading says that a company stands under it. A "Name" is printed under "Vessel", "Product" and "Signature" too
+    of_a_company: Vec<bool>,
 }
 
 impl PartySectionEvidence {
@@ -1246,6 +1259,9 @@ fn party_section_evidence(
 
     let of_a_party = fidx("party_name").and_then(|f| t_label_texts.get(f)).map(|names| name_keys(names)).unwrap_or_default();
     let named: Vec<bool> = detail_pairs.iter().map(|p| is_own_name(&p.label, &of_a_party)).collect();
+    let of_an_address = fidx("party_address").and_then(|f| t_label_texts.get(f)).map(|names| name_keys(names)).unwrap_or_default();
+    let of_a_contact = fidx("party_contact").and_then(|f| t_label_texts.get(f)).map(|names| name_keys(names)).unwrap_or_default();
+    let of_taxes = name_keys(&TAX_NUMBER.map(String::from));
     let calls: Vec<Option<usize>> = detail_pairs.iter().map(|p| party_named(&p.label, &main_lex, &role_lex)).collect();
     let mut kinds: Vec<Option<&'static str>> = vec![None; detail_pairs.len()];
     for (pi, p) in detail_pairs.iter().enumerate() {
@@ -1278,8 +1294,12 @@ fn party_section_evidence(
         let contact_shaped = (value_matches_format(FieldFormat::Phone, v)
             && !value_matches_format(FieldFormat::Text, v))
             || (v.contains('@') && !v.chars().any(|c| c.is_whitespace()));
+        // By meaning alone "Dirección" and "Telefon" stayed open, and the model gave the seller the port for an address
         let kind = match best {
+            _ if is_own_name(&p.label, &of_taxes) => Some("tax_number"),
             _ if named[pi] && !contact_shaped => Some("party_name"),
+            _ if is_own_name(&p.label, &of_an_address) && !contact_shaped => Some("party_address"),
+            _ if is_own_name(&p.label, &of_a_contact) && contact_shaped => Some("party_contact"),
             Some((k, _)) if contact_shaped => {
                 if k == "party_contact" { Some(k) } else { None }
             }
@@ -1293,6 +1313,7 @@ fn party_section_evidence(
                 value_matches_format(FieldFormat::Address, a)
             }
             Some("party_contact") => true,
+            Some("tax_number") => v.chars().filter(char::is_ascii_digit).count() >= 5,
             _ => false,
         };
         if fits {
@@ -1396,7 +1417,20 @@ fn party_section_evidence(
         ));
     }
 
+    let roles = fidx("party_role").and_then(|f| t_label_texts.get(f)).map(|names| name_keys(names)).unwrap_or_default();
+    let of_a_company = sections.iter().enumerate().map(|(k, section)| {
+        let said = section_embs.get(sec_emb[k]).filter(|e| e.iter().any(|&v| v != 0.0));
+        let near = |f: usize| said.map_or(0.0, |e| weighted_max_pool_sim(e, &t_label_embs[f], &t_label_weights[f]));
+        let nearest = (0..t_field_names.len()).max_by(|&a, &b| near(a).total_cmp(&near(b))).filter(|_| said.is_some()).map(|f| t_field_names[f].as_str()).unwrap_or("");
+        let company = is_own_name(section, &roles) || matches!(crate::logic::trade_field_category(nearest), "parties" | "other_parties") && !matches!(nearest, "party_contact" | "signatory_name");
+        let has_a_name = || detail_pairs.iter().zip(&named).any(|(p, &named)| named && p.section.trim() == section);
+        if verdicts[k] == PartyRole::Undecided && has_a_name() {
+            emit_term(&format!("  🏢 [PARTY HEADING] '{section}' 는 '{nearest}' 에 가장 가깝습니다 → {}", if company { "회사가 적힌 구역" } else { "회사가 아닐 수 있어 모델에 맡깁니다" }));
+        }
+        company
+    }).collect();
     Some(PartySectionEvidence {
+        of_a_company,
         main_roles: main_roles.iter().map(|&(r, n, a, _)| (r, n, a)).collect(),
         sections,
         verdicts,
@@ -1465,6 +1499,7 @@ fn reconcile_party_sections(
         })
         .collect();
     if !cand.iter().any(|&c| c) {
+        keep_printed_parties(detail_pairs, ev, &has, final_data_map, emit_term);
         return;
     }
 
@@ -1472,6 +1507,7 @@ fn reconcile_party_sections(
     let mut names: Vec<Vec<String>> = vec![Vec::new(); n];
     let mut addrs: Vec<Vec<String>> = vec![Vec::new(); n];
     let mut contacts: Vec<Vec<String>> = vec![Vec::new(); n];
+    let mut taxes: Vec<Vec<String>> = vec![Vec::new(); n];
     let push_unique = |list: &mut Vec<String>, v: &str| {
         let k = lower_alnum(v);
         if !k.is_empty() && !list.iter().any(|x| lower_alnum(x) == k) {
@@ -1494,13 +1530,14 @@ fn reconcile_party_sections(
                 push_unique(&mut addrs[k], a);
             }
             Some("party_contact") => push_unique(&mut contacts[k], v),
+            Some("tax_number") => push_unique(&mut taxes[k], v),
             _ => {}
         }
     }
 
     let mut fixes: Vec<String> = Vec::new();
     let mut confirmed: std::collections::HashSet<&str> = std::collections::HashSet::new();
-    for (m, &(_, name_f, addr_f)) in ev.main_roles.iter().enumerate() {
+    for (m, &(role, name_f, addr_f)) in ev.main_roles.iter().enumerate() {
         let secs: Vec<usize> = (0..n)
             .filter(|&k| cand[k] && ev.verdicts[k] == PartyRole::Main(m))
             .collect();
@@ -1524,6 +1561,10 @@ fn reconcile_party_sections(
             if has(af) && addrs[k].len() == 1 {
                 wants.push((af, addrs[k][0].clone()));
             }
+        }
+        let tax_f = match role { "sender" => "sender_tax_number", "recipient" => "recipient_tax_number", _ => "" };
+        if has(tax_f) && taxes[k].len() == 1 {
+            wants.push((tax_f, taxes[k][0].clone()));
         }
         for (field, val) in wants {
             confirmed.insert(field);
@@ -1689,6 +1730,15 @@ fn reconcile_party_sections(
                             updates.push((f, want));
                         }
                     }
+                    // "宁波，中国" is the port, not the address of the carrier whose block prints none
+                    for (f, own) in [("party_address", &addr), ("party_contact", &contact)] {
+                        let said = lower_alnum(o.get(f).and_then(|x| x.as_str()).unwrap_or(""));
+                        let mut prints = detail_pairs.iter().enumerate().filter(|(_, p)| !said.is_empty() && [&p.value, &p.value_all].iter().any(|v| lower_alnum(v) == said)).peekable();
+                        if own.is_none() && prints.peek().is_some() && prints.all(|(pi, p)| sec_of(p) != Some(k) || ev.kinds.get(pi).copied().flatten().is_some_and(|kind| kind != f)) {
+                            fixes.push(format!("other_parties['{}'].{} \"{}\" 제거 (이 값은 다른 칸에 인쇄된 것입니다)", name, f, o[f].as_str().unwrap_or("")));
+                            o.remove(f);
+                        }
+                    }
                     for (f, want) in updates {
                         let cur = o
                             .get(f)
@@ -1770,7 +1820,8 @@ fn reconcile_party_sections(
             let again = !role.is_empty() && settled.contains(&name) && !is_a_heading(&role) && !on_a_line;
             let mixed = !printed.contains(&name) && whole.iter().any(|own| name.contains(own)) || !name.is_empty() && ev.sections.iter().any(|section| lower_alnum(section) == name);
             let elsewhere = on_a_line || ["party_name", "party_address", "party_contact"].iter().any(|field| beside.contains(&lower_alnum(said(field))));
-            let nobody = !elsewhere && !role.is_empty() && (name.is_empty() || whole.contains(&name)) && !ev.sections.iter().any(|section| lower_alnum(section).contains(&role));
+            let signed = !said("signatory_name").is_empty(); // "Authorized signatory: John Smith, for Oak Ltd."
+            let nobody = !elsewhere && !signed && !role.is_empty() && (name.is_empty() || whole.contains(&name)) && !ev.sections.iter().any(|section| lower_alnum(section).contains(&role));
             if mixed || nobody || again {
                 fixes.push(format!("other_parties['{}' · '{}'] 제거 (서류에 그렇게 인쇄된 당사자가 없습니다)", said("party_role"), said("party_name")));
             }
@@ -1778,6 +1829,7 @@ fn reconcile_party_sections(
         });
     }
 
+    keep_printed_parties(detail_pairs, ev, &has, final_data_map, emit_term);
     if fixes.is_empty() {
         return;
     }
@@ -1788,6 +1840,52 @@ fn reconcile_party_sections(
     ));
     for f in fixes.iter() {
         emit_term(&format!("    ✏️ [PARTY SECTION FIX] {}", f));
+    }
+}
+
+/// A company printed as "Name" under a heading that says neither consignor nor consignee: "Verfrachter", "Ente emittente". Whether it was kept hung on
+/// the model, which answered for it one time and not the next, or added a remark of its own to the name. It stands under the role that is printed, with
+/// the address below it; what the model said of it is filled up, and no other company is touched.
+fn keep_printed_parties(
+    detail_pairs: &[crate::utils::ai_utils::DetailPair],
+    ev: &PartySectionEvidence,
+    has: &dyn Fn(&str) -> bool,
+    paper: &mut serde_json::Map<String, Value>,
+    emit_term: &(dyn Fn(&str) + Send + Sync),
+) {
+    use crate::utils::ai_utils::lower_alnum;
+    let said = |row: &Value, field: &str| row.get(field).and_then(|v| v.as_str()).map(lower_alnum).unwrap_or_default();
+    for (k, section) in ev.sections.iter().enumerate() {
+        if ev.verdicts[k] != PartyRole::Undecided || !ev.of_a_company.get(k).copied().unwrap_or(false) {
+            continue;
+        }
+        let of = |kind: &str| -> Vec<&str> {
+            let here = detail_pairs.iter().enumerate().filter(|(pi, p)| p.section.trim() == section && ev.kinds.get(*pi).copied().flatten() == Some(kind));
+            here.filter(|(pi, _)| kind != "party_name" || ev.named[*pi]).map(|(_, p)| if kind == "party_address" && !p.value_all.trim().is_empty() { p.value_all.trim() } else { p.value.trim() }).collect()
+        };
+        let [name] = of("party_name")[..] else { continue };
+        let key = lower_alnum(name);
+        let a_main_party = paper.get("parties").and_then(|v| v.as_object()).is_some_and(|parties| parties.iter().any(|(field, value)| field.ends_with("_name") && value.as_str().is_some_and(|text| lower_alnum(text) == key)));
+        let Some(rows) = paper.entry("other_parties").or_insert_with(|| json!([])).as_array_mut() else { continue };
+        let its = |row: &Value| said(row, "party_name") == key || key.chars().count() >= 6 && said(row, "party_name").contains(&key); // "… GmbH (Carrier role based on context)"
+        let at = rows.iter().position(its);
+        if at.is_none() && (a_main_party || key.is_empty()) {
+            continue;
+        }
+        let at = at.unwrap_or_else(|| {
+            emit_term(&format!("    🧾 [PRINTED PARTY] 섹션 '{section}' 의 이름 칸에 인쇄된 {name:?} 를 그 역할의 당사자로 적습니다."));
+            rows.push(json!({}));
+            rows.len() - 1
+        });
+        if let Some(row) = rows[at].as_object_mut() {
+            row.insert("party_name".to_string(), json!(name));
+            for (field, value) in [("party_role", Some(section.as_str())), ("party_address", of("party_address").first().copied()), ("party_contact", of("party_contact").first().copied())] {
+                let empty = row.get(field).and_then(|v| v.as_str()).is_none_or(|text| text.trim().is_empty());
+                if let Some(value) = value.filter(|_| empty && has(field)) {
+                    row.insert(field.to_string(), json!(value));
+                }
+            }
+        }
     }
 }
 
@@ -1816,6 +1914,12 @@ const ROW_WORDS: [&str; 62] = [
     "regel", "positie", "goederen", "项目", "货物", "行项目", "集装箱",
 ];
 
+/// What is counted at the foot of a page: pages, revisions, copies
+const FOOT_WORDS: [&str; 34] = [
+    "page", "pg", "p", "sheet", "rev", "revision", "copy", "version", "form", "annex", "seite", "blatt", "página", "pagina", "hoja", "folha", "feuille", "strana", "blad", "foglio", "copia", "copie", "kopie",
+    "صفحة", "الصفحة", "ページ", "頁", "页", "版", "쪽", "페이지", "면", "부", "第",
+];
+
 /// The heading that counts a row: "[ Item 1 ]" or "Item 1". A foot of a page has a number too ("Rev. 3", "[Page 2]", "BL-55432219"): taken for a
 /// heading, it made the paper on the next page a part of this one.
 fn counts_a_row(text: &str) -> bool {
@@ -1823,8 +1927,10 @@ fn counts_a_row(text: &str) -> bool {
     let inside = [('[', ']'), ('【', '】'), ('〔', '〕')].iter().find_map(|(open, close)| text.strip_prefix(*open)?.strip_suffix(*close));
     let words = inside.unwrap_or(text).to_lowercase();
     let numbers = words.split(|c: char| !c.is_ascii_digit()).filter(|part| !part.is_empty()).count();
-    let named = words.split(|c: char| !c.is_alphabetic()).filter(|part| !part.is_empty()).collect::<Vec<_>>().join(" ");
-    numbers == 1 && text.chars().count() <= 24 && is_row_index_section(text) && ROW_WORDS.contains(&named.as_str())
+    let named: Vec<&str> = words.split(|c: char| !c.is_alphabetic()).filter(|part| !part.is_empty()).collect();
+    // In brackets any word counts rows, and no list knows them all ("[ 明细 1 ]"); only the foot of a page stands in brackets too
+    let a_row = ROW_WORDS.contains(&named.join(" ").as_str()) || inside.is_some() && !named.is_empty() && !named.iter().any(|word| FOOT_WORDS.contains(word));
+    numbers == 1 && text.chars().count() <= 24 && is_row_index_section(text) && a_row
 }
 
 /// What the next page goes on with: the last heading of this page, also when nothing stands under it here any more ("[ Item 1 ]" on the
@@ -1863,6 +1969,57 @@ fn drop_an_invented_number(paper: &mut serde_json::Map<String, Value>, page: &st
     if !number.is_empty() && !lower_alnum(page).contains(&number) {
         emit_term(&format!("    🚫 [DOC NUMBER NOT PRINTED] {} 는 이 쪽에 인쇄된 번호가 아니라 받지 않습니다.", header["doc_number"]));
         header.remove("doc_number");
+    }
+}
+
+/// The fields of a page that a later page does not replace: what a label gave, and what the model read where it is printed. Left as a guess, the date of
+/// an invoice, read out of a table, was replaced by the one beside the signature on the last page. A value that a label gave to another field is a guess
+/// (the port of loading once more as the port of discharge).
+fn read_from_the_page(paper: &serde_json::Map<String, Value>, by_label: &std::collections::HashMap<String, String>, page: &str) -> std::collections::BTreeSet<String> {
+    use crate::utils::ai_utils::lower_alnum;
+    let numbers = numbers_of_a_date;
+    let (whole, taken): (String, Vec<String>) = (lower_alnum(page), by_label.values().map(|value| lower_alnum(value)).collect());
+    let dates: Vec<_> = page.lines().map(numbers).filter(|line| line.len() >= 3).collect();
+    let printed = |value: &Value| {
+        let text = match value { Value::String(text) => text.clone(), Value::Number(number) => number.to_string(), _ => return false };
+        let (key, date) = (lower_alnum(&text), numbers(&text));
+        let dated = crate::utils::ai_utils::has_date_shape(&text) && dates.iter().any(|line| date.is_subset(line));
+        !key.is_empty() && !taken.contains(&key) && (whole.contains(&key) || dated)
+    };
+    let of_the_model = paper.values().filter_map(|part| part.as_object()).flat_map(|part| part.iter()).filter(|(_, value)| printed(value)).map(|(field, _)| field.clone());
+    by_label.keys().cloned().chain(of_the_model).collect()
+}
+
+/// "10.06.2026", "10 June 2026" and 2026-06-10 are the same three numbers
+fn numbers_of_a_date(text: &str) -> std::collections::BTreeSet<u32> {
+    const SIGNS: [char; 6] = ['年', '月', '日', '년', '월', '일'];
+    let parts = text.split(|c: char| !c.is_alphanumeric()).flat_map(|part| part.split_inclusive(SIGNS).map(|part| part.trim_end_matches(SIGNS)));
+    parts.filter_map(|part| part.parse().ok().or_else(|| crate::utils::ai_utils::month_from_name(part))).collect()
+}
+
+/// A date, or a text about origin and insurance, that a label gave to another field and that stands on the page only there. Asked for the criterion of origin
+/// the model gave the number of the certificate, and for the day of departure the day of issue. A label with two names ("Shipped / issued on") may mean both.
+fn drop_a_copy(paper: &mut serde_json::Map<String, Value>, by_label: &std::collections::HashMap<String, String>, pairs: &[crate::utils::ai_utils::DetailPair], page: &str, emit_term: &(dyn Fn(&str) + Send + Sync)) {
+    use crate::utils::ai_utils::{detect_field_format, has_date_shape, lower_alnum, FieldFormat};
+    let words = |text: &str| -> Vec<String> { text.split(|c: char| !c.is_alphanumeric()).filter(|word| !word.is_empty()).map(str::to_lowercase).collect() };
+    let same = |a: &str, b: &str| lower_alnum(a) == lower_alnum(b) || has_date_shape(a) && has_date_shape(b) && numbers_of_a_date(a) == numbers_of_a_date(b);
+    let stands_in = |line: &str, value: &str| {
+        let (line_words, value_words) = (words(line), words(value));
+        line_words.windows(value_words.len().max(1)).any(|part| part == value_words.as_slice()) || has_date_shape(value) && numbers_of_a_date(value).is_subset(&numbers_of_a_date(line))
+    };
+    for (part, fields) in paper.iter_mut() {
+        let Some(fields) = fields.as_object_mut() else { continue };
+        let copied: Vec<String> = fields.iter().filter_map(|(field, value)| {
+            let text = value.as_str().filter(|text| lower_alnum(text).chars().count() >= 4)?;
+            let asked = detect_field_format(field) == FieldFormat::Date || matches!(part.as_str(), "origin" | "insurance") && detect_field_format(field) != FieldFormat::Numeric;
+            let claims = by_label.values().filter(|given| same(given, text)).count();
+            let of_two = pairs.iter().any(|p| same(&p.value, text) && first_name(&p.label) != p.label.trim());
+            (asked && !by_label.contains_key(field) && !of_two && claims > 0 && page.lines().filter(|line| stands_in(line, text)).count() <= claims).then(|| field.clone())
+        }).collect();
+        for field in copied {
+            emit_term(&format!("    🚫 [COPIED VALUE] {field}={} 는 라벨이 다른 칸에 준 값이고 이 쪽에 한 번만 인쇄되어 있어 받지 않습니다.", fields[&field]));
+            fields.remove(&field);
+        }
     }
 }
 
@@ -1952,9 +2109,29 @@ fn field_of_own_name(label: &str, names: &[std::collections::HashSet<String>], c
     owners.next().is_none().then_some(owner)
 }
 
-/// A label with two names ("선명 / 항차") is first of all the field that is named first
+/// A label with two names ("선명 / 항차") is first of all the field that is named first. "B/L" and "L/C" are one name
 fn first_name(label: &str) -> &str {
-    label.split(['/', '／', '・', '·', '|']).next().unwrap_or(label).trim()
+    let letters: Vec<char> = label.chars().collect();
+    let cut = label.char_indices().enumerate().find(|&(i, (_, c))| matches!(c, '/' | '／' | '・' | '·' | '|') && !logis_schema::text::is_abbreviation_slash(&letters, i));
+    cut.map_or(label, |(_, (at, _))| &label[..at]).trim()
+}
+
+/// What the number is called under which a company pays its taxes. The dictionary has it only together with whose it is ("partita IVA dell'esportatore"), but
+/// in the block of a party it stands alone.
+const TAX_NUMBER: [&str; 40] = [
+    "VAT No.", "VAT number", "VAT ID", "VAT Reg. No.", "VAT registration number", "Tax ID", "Tax ID No.", "Tax No.", "Tax number", "TIN", "USt-IdNr.", "USt-ID", "Umsatzsteuer-ID", "Steuernummer", "NIF", "CIF", "RFC",
+    "N° de TVA", "Numéro de TVA", "TVA intracommunautaire", "Partita IVA", "P. IVA", "Codice fiscale", "NIPC", "CNPJ", "Contribuinte", "DIČ", "Btw-nummer", "Btw-nr.", "الرقم الضريبي", "رقم التسجيل الضريبي",
+    "登録番号", "税務番号", "사업자등록번호", "사업자번호", "납세자번호", "纳税人识别号", "税号", "统一社会信用代码", "税務登録番号",
+];
+
+/// Whether a line belongs to the field because it carries its name. What the dictionary lists under many fields are values: the kinds of paper
+/// ("commercial invoice", "B/L"), the parts a company can play ("carrier"), units, currencies, ways to pay ("letter of credit"). A line
+/// "B/L: HLCUHAM123456" gives the number of a bill and "Carrier: Maersk Line" a company. "Name" and "Address" are for the heading above them to decide,
+/// the paper's own number for its code, and an "order reference" is rather the number of the order.
+fn goes_by_name(field: &str) -> bool {
+    use crate::utils::ai_utils::{detect_field_format, FieldFormat};
+    let of_values = detect_field_format(field) == FieldFormat::Enum && field != "incoterms";
+    !of_values && !matches!(field, "doc_type" | "party_role" | "party_name" | "party_address" | "item_package_type" | "doc_number" | "reference_number")
 }
 
 /// A field of the rows of a paper: of its goods or its containers
@@ -2022,10 +2199,14 @@ fn own_field(label: &str, value: &str, fields: &[String], names: &[std::collecti
     if !in_a_row && says_too_little(label) { return None }
     let of_weight = in_kilograms(&label[bare.len()..]) || in_kilograms(value);
     if !of_weight && (is_net_or_gross(bare) || without_total(bare).iter().any(|rest| is_net_or_gross(rest))) { return None }
+    // Below the goods "Gesamtpreis" and "Total price" are the sum of the paper, though the dictionary has them for a line of the goods
+    let of_the_paper = !in_a_row && crate::model::merge::label_has_aggregate_marker(label);
     let plain = [label, bare, first_name(label)].into_iter().find_map(|name| {
-        field_of_own_name(name, names, |f| could(f) && is_of_a_row(&fields[f]) == in_a_row).or_else(|| field_of_own_name(name, names, &could))
+        let own = field_of_own_name(name, names, |f| could(f) && is_of_a_row(&fields[f]) == in_a_row);
+        own.or_else(|| if of_the_paper { None } else { field_of_own_name(name, names, &could) })
     });
-    plain.or_else(|| if in_a_row { None } else { without_total(bare).iter().find_map(|name| field_of_own_name(name, names, |f| could(f) && !is_of_a_row(&fields[f]))) })
+    let of_a_total = || without_total(bare).iter().find_map(|name| field_of_own_name(name, names, |f| could(f) && !is_of_a_row(&fields[f])));
+    plain.or_else(|| if in_a_row { None } else { of_a_total() }).filter(|&f| goes_by_name(&fields[f]))
 }
 
 /// The label is a name of a field that never holds the number of a paper: "Flight No.: CI 5061" is no invoice
@@ -2545,6 +2726,7 @@ fn holds_money(paper: &serde_json::Map<String, Value>) -> bool {
 /// 🌟 [TRADE LABEL BANKS] 첫 페이지 PLINKO 와 연속 페이지가 같은 라벨 · 편견 뱅크를 쓰도록 한 곳에서 만듭니다.
 struct TradeLabelBanks {
     names: Vec<String>,
+    own_names: Vec<std::collections::HashSet<String>>,
     label_texts: Vec<Vec<String>>,
     label_weights: Vec<Vec<f32>>,
     label_embs: Vec<Vec<Vec<f32>>>,
@@ -2555,6 +2737,8 @@ struct TradeLabelBanks {
 /// 뱅크의 텍스트 부분(필드 · 라벨 구 · 가중치 · 편견 구 · 보강표 적용 필드 수).
 struct TradeLabelBankTexts {
     names: Vec<String>,
+    /// How this paper may call the field: the names in its own language and in English. "VAT" is a tax, and a barrel in Dutch
+    own_names: Vec<std::collections::HashSet<String>>,
     label_texts: Vec<Vec<String>>,
     label_weights: Vec<Vec<f32>>,
     prej_texts: Vec<Vec<String>>,
@@ -2568,6 +2752,7 @@ fn trade_label_bank_texts(
 ) -> TradeLabelBankTexts {
     let mut t = TradeLabelBankTexts {
         names: Vec::new(),
+        own_names: Vec::new(),
         label_texts: Vec::new(),
         label_weights: Vec::new(),
         prej_texts: Vec::new(),
@@ -2578,7 +2763,10 @@ fn trade_label_bank_texts(
         if lp.is_empty() { continue; }
         if !crate::logic::trade_label_supplement(fname).is_empty() { t.supplemented += 1; }
         let pp = crate::utils::ai_utils::prejudice_phrase_bank_multilingual(doc_lang, doc_type, fname);
+        let mut own = crate::logic::trade_label_supplement(fname);
+        ["en", doc_lang].iter().for_each(|lang| own.extend(crate::utils::ai_utils::label_phrase_bank(lang, doc_type, fname).0));
         t.names.push(fname.clone());
+        t.own_names.push(name_keys(&own));
         t.label_texts.push(lp);
         t.label_weights.push(lw);
         t.prej_texts.push(pp);
@@ -2608,7 +2796,7 @@ fn finish_trade_label_banks(
     emit_term: &(dyn Fn(&str) + Send + Sync),
     verbose: bool,
 ) -> TradeLabelBanks {
-    let TradeLabelBankTexts { names, label_texts, label_weights, prej_texts, supplemented } = texts;
+    let TradeLabelBankTexts { names, own_names, label_texts, label_weights, prej_texts, supplemented } = texts;
     emit_term(&format!(
         "  📖 [TRADING LABEL BANK / ML] 필드 {}개 | 12개 언어 라벨 구 {}개 + 편견 구 {}개를 배치 2회로 임베딩 (다국어 보강표 적용 {}축)",
         names.len(),
@@ -2649,7 +2837,7 @@ fn finish_trade_label_banks(
         }
         prej_embs.push(kept);
     }
-    TradeLabelBanks { names, label_texts, label_weights, label_embs, prej_raw, prej_embs }
+    TradeLabelBanks { names, own_names, label_texts, label_weights, label_embs, prej_raw, prej_embs }
 }
 
 /// 🌟 [CONTINUATION PARITY] 연속 페이지를 첫 페이지 PLINKO 와 같은 규칙으로 배정합니다.
@@ -2837,7 +3025,7 @@ fn assign_continuation_pairs(
 ) -> usize {
     let nf = banks.names.len();
     let nl = labels.len();
-    let own_names: Vec<_> = banks.label_texts.iter().map(|names| name_keys(names)).collect();
+    let own_names = &banks.own_names;
     let mut label_count: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
     for l in labels.iter() { *label_count.entry(l.as_str()).or_insert(0) += 1; }
     let row_index_section: Vec<bool> = sections.iter().map(|s| is_row_index_section(s)).collect();
@@ -2878,7 +3066,7 @@ fn assign_continuation_pairs(
             } else {
                 crate::utils::ai_utils::max_pool_sim(&leaf_embs[h], &banks.prej_embs[f])
             };
-            if crate::utils::ai_utils::prejudice_dominates(own, prej, f_cohesion) && !is_own_name(&labels[h], &own_names[f]) { continue; }
+            if crate::utils::ai_utils::prejudice_dominates(own, prej, f_cohesion) && !(goes_by_name(fname) && is_own_name(&labels[h], &own_names[f])) { continue; }
             if is_a_date_for_a_number(fname, &vals[h]) || !crate::utils::ai_utils::field_value_matches(fname, f_fmt, &vals[h]) { continue; }
             if f_fmt == crate::utils::ai_utils::FieldFormat::Enum
                 && crate::utils::ai_utils::is_pure_numeric_value(&vals[h]) {
@@ -2912,7 +3100,7 @@ fn assign_continuation_pairs(
         }
         // The name of a party stands in several blocks, so there the heading decides. The rows of a table repeat their labels too
         if !qualified || row_index_section[h] {
-            if let Some(f) = own_field(&labels[h], &vals[h], &banks.names, &own_names, row_index_section[h], |f| matrix[f][h] >= 0.0) {
+            if let Some(f) = own_field(&labels[h], &vals[h], &banks.names, own_names, row_index_section[h], |f| matrix[f][h] >= 0.0) {
                 matrix[f][h] += OWN_NAME;
             }
         }
@@ -3622,7 +3810,6 @@ pub async fn process_trading_task(
                 let form = page_results.last().map(|(form, _, _)| form.clone()).unwrap_or_default();
                 trade_label_bank_texts(&doc_lang, &form, &crate::parsing::get_detail_schema_fields(&form, &url, &doc_lang))
             };
-            let known_names: Vec<_> = known.label_texts.iter().map(|names| name_keys(names)).collect();
             for (i, p) in dp.iter().enumerate() {
                 if p.label.trim().is_empty() { continue; }
                 let in_row = is_row_index_section(&sections[i]);
@@ -3630,7 +3817,7 @@ pub async fn process_trading_task(
                 let id_shaped = crate::utils::ai_utils::value_matches_format(
                     crate::utils::ai_utils::FieldFormat::Identifier,
                     &p.value,
-                ) && carries_doc_code(&p.value) && !numbers_something_else(&p.label, &known.names, &known_names);
+                ) && carries_doc_code(&p.value) && !numbers_something_else(&p.label, &known.names, &known.own_names);
                 if in_row || below_rows || !id_shaped {
                     skipped.push(format!("{}='{}'", p.label, p.value));
                     continue;
@@ -4441,13 +4628,13 @@ pub async fn process_trading_task(
 
     let TradeLabelBanks {
         names: t_field_names,
+        own_names: t_own_names,
         label_texts: t_label_texts,
         label_weights: t_label_weights,
         label_embs: t_label_embs,
         prej_raw: t_prej_raw,
         prej_embs: t_prej_embs,
     } = build_trade_label_banks(&model, &doc_lang, &doc_type, &trade_fields, &emit_term, true).await;
-    let t_own_names: Vec<_> = t_label_texts.iter().map(|names| name_keys(names)).collect();
 
     
     let mut unique_labels: Vec<String> = Vec::new();
@@ -4698,7 +4885,7 @@ pub async fn process_trading_task(
             if Some(h) == self_id_anchor_label { return false; }
             let v = phrase_single[h].trim();
             // A line of the goods or of a flight has numbers of its own: "Model: BL-5000", "Flight No.: CI 5061"
-            if v.is_empty() || !is_one_number(v) || is_row_index_section(&unique_section[h]) || names_no_paper(&unique_leaf[h], &t_field_names, &t_own_names) { return false; }
+            if one_number(v).is_none() || is_row_index_section(&unique_section[h]) || names_no_paper(&unique_leaf[h], &t_field_names, &t_own_names) { return false; }
             if !crate::utils::ai_utils::value_matches_format(
                 crate::utils::ai_utils::FieldFormat::Identifier, v,
             ) { return false; }
@@ -4709,10 +4896,14 @@ pub async fn process_trading_task(
         }).collect();
         for h in 0..unique_labels.len() {
             if foreign_ref_label[h] {
-                // 번호의 머리가 어느 서식의 것인지 스스로 말하므로(CI-GB-2606-899) 그 서식을 가리키는 칸에 그대로 넣습니다. 이 칸을 묻던
-                // 모델은 송장의 칸에 날짜를 넣었습니다
-                let number = phrase_single[h].trim().to_string();
-                let field = leading_code(&number).and_then(crate::logic::trade_reference_field_of).filter(|field| t_field_names.iter().any(|name| name == field) && !assigned_fields.contains_key(*field));
+                // 번호의 머리가 어느 서식의 것인지 스스로 말하고(CI-GB-2606-899) 라벨도 그 서식을 가리키면 그 칸에 그대로 넣습니다. 이 칸을 묻던
+                // 모델은 송장의 칸에 날짜를 넣었습니다. 라벨이 다른 말을 하면("Vessel/Flight: CI5061", "Company No.: SC123456") 모델에 맡깁니다
+                let number = one_number(&phrase_single[h]).unwrap_or_default().to_string();
+                let near = |f: usize| crate::utils::ai_utils::weighted_max_pool_sim(&leaf_embs[h], &t_label_embs[f], &t_label_weights[f]);
+                let nearest = (0..t_field_names.len()).max_by(|&a, &b| near(a).total_cmp(&near(b))).map(|f| t_field_names[f].as_str()).unwrap_or("");
+                let agrees = |f: usize| t_field_names[f] == nearest || says_too_little(&unique_leaf[h]) || is_own_name(&unique_leaf[h], &t_own_names[f]);
+                let field = leading_code(&number).and_then(crate::logic::trade_reference_field_of)
+                    .filter(|field| !assigned_fields.contains_key(*field) && (0..t_field_names.len()).any(|f| t_field_names[f] == *field && agrees(f)));
                 let written = field.filter(|field| {
                     let slot = final_data_map.get_mut(crate::logic::trade_field_category(field)).and_then(|v| v.as_object_mut());
                     slot.map(|slot| slot.insert(field.to_string(), json!(number))).is_some()
@@ -4721,8 +4912,8 @@ pub async fn process_trading_task(
                     assigned_fields.insert(field.to_string(), number);
                 }
                 emit_term(&format!(
-                    "    🔖 [FOREIGN REF] '{}' 값 \"{}\" 은 타 문서코드 접두어를 가집니다 → {}",
-                    unique_labels[h], phrase_single[h], written.unwrap_or("넣을 칸이 없어 모델에 맡깁니다")
+                    "    🔖 [FOREIGN REF] '{}' (가장 가까운 칸 '{nearest}') 값 \"{}\" 은 타 문서코드 접두어를 가집니다 → {}",
+                    unique_labels[h], phrase_single[h], written.unwrap_or("라벨이 가리키는 칸이 아니어서 모델에 맡깁니다")
                 ));
             }
         }
@@ -4884,7 +5075,7 @@ pub async fn process_trading_task(
                 } else {
                     crate::utils::ai_utils::max_pool_sim(&leaf_embs[h], &t_prej_embs[f])
                 };
-                if crate::utils::ai_utils::prejudice_dominates(own, prej, f_cohesion) && !is_own_name(&unique_leaf[h], &t_own_names[f]) {
+                if crate::utils::ai_utils::prejudice_dominates(own, prej, f_cohesion) && !(goes_by_name(&t_field_names[f]) && is_own_name(&unique_leaf[h], &t_own_names[f])) {
                     emit_term(&format!("    🚫 [TRADING PREJUDICE GATE] '{}' → '{}' | Label: {:.4} | Prej: {:.4} | Cohesion: {:.4} (상대 우위 초과)",
                         unique_labels[h], t_field_names[f], own, prej, f_cohesion));
                     // 🌟 [SDS 계측] 게이트 거절은 '판정 결과' 가 아니라
@@ -5697,6 +5888,7 @@ pub async fn process_trading_task(
         drop_an_invented_number(&mut final_data_map, &content_pug, &emit_term);
     }
     drop_an_invented_unit(&mut final_data_map, &content_pug, &emit_term);
+    drop_a_copy(&mut final_data_map, &assigned_fields, &detail_pairs, &content_pug, &emit_term);
     final_data_map.values_mut().for_each(|part| take_the_printed_point(part, &content_pug, &doc_lang));
     reconcile_party_sections(
         &detail_pairs,
@@ -5711,8 +5903,7 @@ pub async fn process_trading_task(
         page_idx + 1, total_pages, doc_type, doc_lang
     ));
     carry_section = heading_at_the_end(&pug_lines, &detail_pairs);
-    let mut sure: Vec<&String> = assigned_fields.keys().collect();
-    sure.sort_unstable();
+    let sure = read_from_the_page(&final_data_map, &assigned_fields, &content_pug);
     final_data_map.insert(SURE_KEY.to_string(), json!(sure));
     page_results.push((doc_type.clone(), doc_lang.clone(), final_data_map));
     }
@@ -6994,7 +7185,7 @@ mod continuation_tests {
     #[test]
     fn a_heading_on_the_last_line_of_a_page_goes_on_to_the_next() {
         let shipping = "Shipping details:\nVessel: NORTHBRIDGE TRADER\nPort of loading: Felixstowe\nPort of discharge: Hamburg";
-        for (end, heading) in [("Goods:\n[ Item 1 ]", "[ Item 1 ]"), ("[ 明細 1 ]\nページ 1", "[ 明細 1 ]"), ("[ Item 1 ]\nPage 1 of 2", "[ Item 1 ]"), ("Goods:", "Goods"), ("[ Item 1 ]\nAuthorised signature:", "[ Item 1 ]"), ("[ Item 2 ]\nQuantity: 5\nAuthorised signature:", "[ Item 2 ]"), ("", "Shipping details"), ("Bramblewood Outfitters", "Shipping details")] {
+        for (end, heading) in [("Goods:\n[ Item 1 ]", "[ Item 1 ]"), ("[ 明細 1 ]\nページ 1", "[ 明細 1 ]"), ("[ Item 1 ]\nPage 1 of 2", "[ Item 1 ]"), ("发票明细:\n[ 明细 1 ]", "[ 明细 1 ]"), ("[第2页]", "Shipping details"), ("[ Rev. 3 ]", "Shipping details"), ("Goods:", "Goods"), ("[ Item 1 ]\nAuthorised signature:", "[ Item 1 ]"), ("[ Item 2 ]\nQuantity: 5\nAuthorised signature:", "[ Item 2 ]"), ("", "Shipping details"), ("Bramblewood Outfitters", "Shipping details")] {
             let lines: Vec<String> = parsing::convert_to_clean_pug(&paper(&format!("{shipping}\n{end}")), PugMode::ListMode, None).lines().map(str::to_string).collect();
             assert_eq!(heading_at_the_end(&lines, &page_pairs(&lines).0), heading, "{end}");
         }
@@ -7037,6 +7228,7 @@ mod continuation_tests {
             kinds: vec![],
             named: vec![],
             calls: vec![],
+            of_a_company: vec![],
         };
         let under = |section: &str, called: &str| evidence.field_under(section, |field| field == called);
         assert_eq!((under("荷送人", "party_name"), under("荷送人", "party_address"), under("荷送人", "currency")), (Some("sender_name"), Some("sender_address"), None));
@@ -7085,6 +7277,98 @@ mod continuation_tests {
             drop_an_invented_number(&mut read, page, &|_: &str| {});
             assert_eq!(read["header"].get("doc_number").is_some(), stays, "{number}");
         }
+    }
+
+    /// 운송인과 발급 기관은 이름 칸에 인쇄되어 있는데도, 작은 모델이 답할 때만 남았습니다. 같은 서류가 한 번은 운송사를 지키고 한 번은 잃었습니다
+    #[test]
+    fn a_company_printed_as_a_name_is_kept_whatever_the_model_says() {
+        let html = paper("Ablader:\nName: Talwerk GmbH\nVerfrachter:\nName: Nordsee Linien GmbH\nAussteller:\nName: Kammer Neckarland\nAnschrift: Hafenstraße 9, 20457 Hamburg\nSchiff:\nName: NORDLICHT");
+        let lines: Vec<String> = parsing::convert_to_clean_pug(&html, PugMode::ListMode, None).lines().map(str::to_string).collect();
+        let (pairs, _) = page_pairs(&lines);
+        assert_eq!(pairs.iter().map(|p| p.section.as_str()).collect::<Vec<_>>(), ["Ablader", "Verfrachter", "Aussteller", "Aussteller", "Schiff"], "{pairs:?}");
+        let evidence = PartySectionEvidence {
+            main_roles: vec![], sections: ["Ablader", "Verfrachter", "Aussteller", "Schiff"].map(String::from).to_vec(),
+            verdicts: vec![PartyRole::Main(0), PartyRole::Undecided, PartyRole::Undecided, PartyRole::Undecided],
+            kinds: pairs.iter().map(|p| Some(if p.label == "Name" { "party_name" } else { "party_address" })).collect(),
+            named: pairs.iter().map(|p| p.label == "Name").collect(), calls: vec![None; pairs.len()], of_a_company: vec![true, true, true, false],
+        };
+        let mut read = json!({ "parties": { "sender_name": "Talwerk GmbH" }, "other_parties": [{ "party_name": "Kammer Neckarland (issuing body by context)", "party_role": "Issuer" }] }).as_object().unwrap().clone();
+        for _ in 0..2 {
+            keep_printed_parties(&pairs, &evidence, &|_: &str| true, &mut read, &|_: &str| {});
+            assert_eq!(read["other_parties"], json!([
+                { "party_name": "Kammer Neckarland", "party_role": "Issuer", "party_address": "Hafenstraße 9, 20457 Hamburg" }, { "party_name": "Nordsee Linien GmbH", "party_role": "Verfrachter" }]));
+        }
+    }
+
+    /// 이름이 같은 칸을 밀어 주는 규칙이 본체가 맞히던 줄을 틀리게 했습니다: 영어 송장의 부가세("VAT", 네덜란드어로는 통)가 포장의 단위가 되고, "B/L" 의
+    /// 번호가 서류의 종류가, 품목표 아래의 합계가 첫 품목의 값이, "Carrier: Maersk Line" 의 회사가 역할이 되었습니다
+    #[test]
+    fn the_name_of_a_value_or_of_another_language_lifts_no_field() {
+        for (lang, form, open) in [("en", "CI", vec!["VAT", "B/L", "L/C", "Letter of credit", "Commercial invoice", "Carrier", "Issuing bank", "Name", "Address", "Total price", "Reference"]), ("ko", "PL", vec!["선하증권", "운송인", "상호", "주소", "성명"])] {
+            let bank = trade_label_bank_texts(lang, form, &crate::parsing::get_detail_schema_fields(form, "", lang));
+            let field = |label: &str, in_a_row: bool| own_field(label, "1,250.00", &bank.names, &bank.own_names, in_a_row, |_| true).map(|f| bank.names[f].as_str());
+            for label in open {
+                assert_eq!(field(label, false), None, "{label}");
+            }
+            assert_eq!((field("Gross weight", false), field("Unit price", true), field("Port of discharge", false)), (Some("weight_gross"), Some("unit_price"), Some("pod")));
+        }
+        let texts = trade_label_bank_texts("en", "CI", &crate::parsing::get_detail_schema_fields("CI", "", "en"));
+        assert_eq!(own_field("Total price", "12,500.00", &texts.names, &texts.own_names, true, |_| true).map(|f| texts.names[f].as_str()), Some("total_price"));
+        assert_eq!((first_name("B/L"), first_name("L/C No."), first_name("Vessel/Voyage")), ("B/L", "L/C No.", "Vessel"));
+        for (value, number) in [("PO-4500012345 vom 12.06.2026", Some("PO-4500012345")), ("CI-GB-2606-899", Some("CI-GB-2606-899")), ("CI 5061", Some("CI 5061")), ("PO Box 17000, Dubai", None), ("PO 4500012345 / HAMBURG", None), ("PO-1, PO-2", None)] {
+            assert_eq!(one_number(value), number, "{value}");
+        }
+    }
+
+    /// "Dirección" 과 "Telefon" 을 뜻으로만 견주면 보류되어, 구역에 인쇄된 주소와 전화가 모델에 맡겨졌습니다. 모델은 파는 회사의 주소로 항구를 적고, 세금
+    /// 번호는 한 번은 적고 한 번은 빠뜨렸습니다
+    #[test]
+    fn the_block_of_a_party_gives_its_address_its_phone_and_its_tax_number() {
+        let html = paper("Shipper:\nName: Oak Ltd.\nAddress: 1 Dock Rd, Felixstowe\nPhone: +44 1394 555014\nVAT No.: GB 123 4567 89\nConsignee:\nName: Elm GmbH\nTax ID: 609-81-24518\nCarrier:\nName: Ash Lines\nShipping details:\nPort of loading: Busan, Korea");
+        let lines: Vec<String> = parsing::convert_to_clean_pug(&html, PugMode::ListMode, None).lines().map(str::to_string).collect();
+        let (pairs, _) = page_pairs(&lines);
+        let kind = |label: &str| match label { "Name" => Some("party_name"), "Address" => Some("party_address"), "Phone" => Some("party_contact"), "VAT No." | "Tax ID" => Some("tax_number"), _ => None };
+        let evidence = PartySectionEvidence {
+            main_roles: vec![("sender", "sender_name", Some("sender_address")), ("recipient", "recipient_name", Some("recipient_address"))],
+            sections: ["Shipper", "Consignee", "Carrier", "Shipping details"].map(String::from).to_vec(), verdicts: vec![PartyRole::Main(0), PartyRole::Main(1), PartyRole::Other, PartyRole::Undecided],
+            kinds: pairs.iter().map(|p| kind(&p.label)).collect(), named: pairs.iter().map(|p| p.label == "Name").collect(), calls: vec![None; pairs.len()], of_a_company: vec![true, true, true, false],
+        };
+        let fields = ["sender_name", "sender_address", "recipient_name", "recipient_address", "sender_tax_number", "recipient_tax_number", "party_name", "party_role", "party_address", "party_contact"].map(String::from);
+        let mut read = json!({ "parties": { "sender_name": "Oak Ltd.", "recipient_name": "Elm GmbH" }, "other_parties": [{ "party_name": "Oak Ltd.", "party_address": "Busan, Korea" }, { "party_name": "Ash Lines", "party_role": "Carrier", "party_address": "Busan, Korea" }] }).as_object().unwrap().clone();
+        reconcile_party_sections(&pairs, Some(&evidence), &fields, &std::collections::HashMap::new(), &mut read, &|_: &str| {});
+        assert_eq!((read["parties"]["sender_tax_number"].as_str(), read["parties"]["recipient_tax_number"].as_str()), (Some("GB 123 4567 89"), Some("609-81-24518")));
+        assert_eq!(read["other_parties"], json!([
+            { "party_name": "Oak Ltd.", "party_role": "Shipper", "party_address": "1 Dock Rd, Felixstowe", "party_contact": "+44 1394 555014" }, { "party_name": "Ash Lines", "party_role": "Carrier" }]));
+        let taxes = name_keys(&TAX_NUMBER.map(String::from));
+        assert!(["Partita IVA", "USt-IdNr.", "사업자등록번호", "VAT number"].iter().all(|label| is_own_name(label, &taxes)) && !["VAT", "VAT amount", "Phone"].iter().any(|label| is_own_name(label, &taxes)));
+    }
+
+    /// 원산지 기준을 묻자 모델이 증명서의 번호를 적고, 출발일을 묻자 발행일을 적었습니다. 한 번 인쇄된 값은 라벨이 준 칸의 것입니다
+    #[test]
+    fn a_value_that_a_label_gave_to_another_field_is_not_copied() {
+        let left = |shipped: &str| {
+            let html = paper(&format!("Certificate No.: CO-2026-DE-9666\n{shipped}: 05.09.2026\nValid until: 05.10.2026\nPort of loading: Busan"));
+            let lines: Vec<String> = parsing::convert_to_clean_pug(&html, PugMode::ListMode, None).lines().map(str::to_string).collect();
+            let mut read = json!({ "header": { "doc_number": "CO-2026-DE-9666", "issue_date": "05.09.2026", "expiry_date": "2026-10-05" }, "logistics": { "departure_date": "2026-09-05", "pol": "Busan", "place_receipt": "Busan" },
+                "origin": { "origin_criterion": "CO-2026-DE-9666" }, "financials": { "due_date": "05.09.2026" } }).as_object().unwrap().clone();
+            let by_label = [("doc_number", "CO-2026-DE-9666"), ("issue_date", "05.09.2026"), ("pol", "Busan")].map(|(field, value)| (field.to_string(), value.to_string())).into_iter().collect();
+            drop_a_copy(&mut read, &by_label, &page_pairs(&lines).0, &lines.join("\n"), &|_: &str| {});
+            let mut fields: Vec<String> = read.values().flat_map(|part| part.as_object().unwrap().keys().cloned()).collect();
+            fields.sort();
+            fields
+        };
+        assert_eq!(left("Date of issue"), ["doc_number", "expiry_date", "issue_date", "place_receipt", "pol"]);
+        assert_eq!(left("Issued / shipped on"), ["departure_date", "doc_number", "due_date", "expiry_date", "issue_date", "place_receipt", "pol"], "one line for two dates");
+    }
+
+    /// 앞쪽의 표에서 모델이 바르게 읽은 송장의 날짜를, 뒤쪽 서명 옆의 날짜가 덮어썼습니다. 그 쪽에 인쇄된 값은 넘겨짚은 값이 아닙니다
+    #[test]
+    fn what_is_printed_on_its_own_page_is_not_replaced_by_a_later_one() {
+        let object = |value: Value| value.as_object().unwrap().clone();
+        let page = "td Invoice date\ntd 10.06.2026\ntd 10234\np Port of loading: Osaka\np Total 12.500,00 EUR";
+        let paper = object(json!({ "header": { "issue_date": "2026-06-10", "expiry_date": "2026-07-01" }, "logistics": { "pol": "Osaka", "pod": "Osaka", "vessel": "MSC ANNA" }, "financials": { "amount": 12500, "note": null }, "line_items": [] }));
+        let sure = read_from_the_page(&paper, &[("pol".to_string(), "Osaka".to_string())].into_iter().collect(), page);
+        assert_eq!(sure.iter().map(String::as_str).collect::<Vec<_>>(), ["amount", "issue_date", "pol"]);
     }
 
     /// 보지 않은 서류 55장에서 저장된 값 가운데 서류에 없던 것들입니다: 금액이 없는 서류의 통화 28건, 질문의 예시를 되풀이한 포장 단위, 점의 자리가 옮겨진 금액
@@ -7155,6 +7439,7 @@ mod continuation_tests {
                 kinds: pairs.iter().map(|p| match p.label.as_str() { "Name" => Some("party_name"), "Address" => Some("party_address"), _ => None }).collect(),
                 named: pairs.iter().map(|p| p.label == "Name").collect(),
                 calls: pairs.iter().map(|p| party_named(&p.label, &lexicon.0, &lexicon.1)).collect(),
+                of_a_company: vec![],
             };
             let fields = ["sender_name", "sender_address", "recipient_name", "recipient_address", "party_role", "party_name", "party_address"].map(String::from);
             let mut read = read.as_object().unwrap().clone();
@@ -7234,6 +7519,7 @@ mod continuation_tests {
             kinds: pairs.iter().map(|p| if p.label == "상호" { Some("party_name") } else { Some("party_address") }).collect(),
             named: pairs.iter().map(|p| p.label == "상호").collect(),
             calls: vec![],
+            of_a_company: vec![],
         };
         let fields = ["sender_name", "sender_address", "recipient_name", "recipient_address", "party_role", "party_name", "party_address"].map(String::from);
         let mut read = json!({ "parties": {}, "other_parties": [{ "party_role": "수하인", "party_name": "Komorebi Co., Ltd. (주)새벽공방" }, { "party_role": "출수자", "party_name": "상업송장 (주)새벽공방" },
@@ -7254,11 +7540,14 @@ mod continuation_tests {
             kinds: pairs.iter().map(|p| if p.label == "Name" { Some("party_name") } else { Some("party_address") }).collect(),
             named: pairs.iter().map(|p| p.label == "Name").collect(),
             calls: vec![],
+            of_a_company: vec![],
         };
-        let mut read = json!({ "parties": {}, "other_parties": [{ "party_role": "Notify Party", "party_name": "Elm GmbH" }, { "party_role": "Inspector", "party_address": "7 Quay St" }, { "party_role": "Warehouse Operator", "party_name": "Oak Ltd." }] }).as_object().unwrap().clone();
+        let mut read = json!({ "parties": {}, "other_parties": [{ "party_role": "Notify Party", "party_name": "Elm GmbH" }, { "party_role": "Inspector", "party_address": "7 Quay St" }, { "party_role": "Warehouse Operator", "party_name": "Oak Ltd." },
+            { "party_role": "Authorized signatory", "party_name": "Oak Ltd.", "signatory_name": "John Smith" }] }).as_object().unwrap().clone();
         reconcile_party_sections(&pairs, Some(&evidence), &fields, &std::collections::HashMap::new(), &mut read, &|_: &str| {});
         let kept: Vec<(&str, &str)> = read["other_parties"].as_array().unwrap().iter().map(|row| (row["party_name"].as_str().unwrap_or(""), row["party_address"].as_str().unwrap_or(""))).collect();
-        assert_eq!(kept, [("Elm GmbH", ""), ("", "7 Quay St")]);
+        assert_eq!(kept, [("Elm GmbH", ""), ("", "7 Quay St"), ("Oak Ltd.", "")]);
+        assert_eq!(read["other_parties"][2]["signatory_name"], "John Smith");
     }
 
     /// 무역 서류는 표가 아니라 `라벨: 값` 줄로 적혀 있습니다. 앱이 만드는 두 꼴의 글 모두에서 줄마다 제 라벨을 지키고, 이름과 주소는
@@ -7320,6 +7609,7 @@ mod continuation_tests {
         };
         TradeLabelBanks {
             names: spec.iter().map(|s| s.0.to_string()).collect(),
+            own_names: spec.iter().map(|s| name_keys(&s.1.iter().map(|p| p.to_string()).collect::<Vec<_>>())).collect(),
             label_texts: spec.iter().map(|s| s.1.iter().map(|p| p.to_string()).collect()).collect(),
             label_weights: spec.iter().map(|_| vec![1.0]).collect(),
             label_embs: spec.iter().enumerate().map(|(k, s)| vec![axis(k, s.2)]).collect(),
