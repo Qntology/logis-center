@@ -68,6 +68,8 @@
 | 이름을 지운 세계: 같은 화면 150장 | pages, fields | 메뉴와 본체가 모두 `div`이고 이름은 기계가 지었다 | `scripts/unsaid_pages.py`로 만들고 위와 같이 센다 |
 | **이어진 가게의 세계**: `SyntheticData/relational`, 가게 넷 | search, pages, fields | 주문 → 운송장 → 상품 → 리뷰 → 무역 서류가 같은 번호로 이어진 기록 461건, 화면 44장, 서류 28건, 질문 324개 | `scripts/count_search.py`, `scripts/count_shop_pages.py`. 화면이 이어 준 두 기록을 앱도 이었는지는 `scripts/one_world.py links`, 서류 28장(독일어, 영어, 일본어, 한국어)의 값 520개와 서류끼리 가리키는 40쌍은 `scripts/one_world.py papers`(`--shops`로 두 가게씩) |
 | 열한 언어의 서류: `SyntheticData/trading/ml` 55장 | fields | 서식 다섯 × 영어를 뺀 열한 언어, 날짜와 숫자를 적는 법이 저마다 다르다 | `scripts/count_papers.py`. 고칠 때는 보지 않고 고친 앞뒤에만 센다 |
+| 작은 서류 열네 장: benchmark의 `little_papers.py` | fields | 위의 55장에 없는 모양이 겹친다: 머리글의 주소, 한 줄에 적힌 당사자, 품목 아래의 합계, 계약금과 환율, 통화가 둘인 쪽, 서식의 이름을 단 열, 쌍점 없이 적힌 송장 | `scripts/count_papers.py --little` |
+| 틀에 없는 질문 40가지: benchmark의 `odd_questions.py` | search | 뺀 달, 견준 두 달, 날짜 뒤의 사람과 값, 달과 이름이 같은 도시, 리뷰로 말한 상품 | `scripts/count_odd_questions.py` |
 | 문서의 세계: `louis-vision`에서 빌린 200건과 인쇄한 PDF 40건 | fields | 여덟 형식, 두 단으로 놓인 쌍 | `scripts/count_documents.py`. 배턴이 건너간 뒤의 쌍도 센다 |
 | 서류의 세계: `SyntheticData/nn` SD-NN 12가지 | 아직 없다 | 숨은 시트, 덧방, 못 읽는 도장, 번호가 비슷한 미끼 | 앱에 먹인 적이 없다. 만든 파일을 되읽는 `selfcheck.py`만 있다 |
 
@@ -150,5 +152,5 @@
 | search · 순위 합치기 | 맨 앞에 정답이 오는 질문 136개 중 129. 남은 일곱 가운데 여섯은 다른 언어로 옮긴 상품 이름을 부르는 질문이다. 규칙으로는 이어지지 않아 증류의 일이다 |
 | search · 건너가기 | 후보 모으기와 같은 수로 세어 연결이 끊겨도 보이지 않는다 |
 | fields · 파일 읽기 뒤 | `louis-vision`이 넘긴 1,576쌍이 HTML로 옮긴 뒤 1,528쌍이 된다. 옮기는 코드는 이 저장소의 것이다 |
-| 무역 서류 | 이제 fields의 단계로 잰다. 판독기도 화면에서 온 문서와 같은 `louis-vision`의 것이고 쪽마다 읽는다. 네 언어의 서류 28장에서 인쇄된 값 520개와 서로 가리키는 번호 40개가 모두 맞다. 나머지 언어는 `SyntheticData/trading/ml`의 55장으로 따로 센다 |
+| 무역 서류 | fields의 단계로 잰다. 판독기는 화면에서 온 문서와 같은 `louis-vision`의 것이고 쪽마다 읽는다. 네 언어의 서류 28장에서 인쇄된 값 520개와 서로 가리키는 번호 40개가 모두 맞다. 고칠 때 보지 않은 열한 언어의 55장(`SyntheticData/trading/ml`)에서는 인쇄된 값 1,695개 중 1,547개가 제 필드에 있다(고치기 전 1,496). 그 55장에 없는 모양의 작은 서류 열네 장에서는 237개 중 220개다(177). 뒤의 두 수는 마지막 커밋보다 앞선 빌드로 재었고, 마지막 커밋으로 모두 다시 재는 일이 남았다. 품목마다 적힌 부피와 원산지 기준은 담을 칸이 없다(22개씩) |
 | 사본 | 이중 중심화와 값의 근거 확인이 아래 프로젝트에도 있다. 이중 중심화는 빈 칸을 다르게 다룬다. 하나로 합친다 |
