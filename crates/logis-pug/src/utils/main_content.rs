@@ -385,6 +385,13 @@ pub fn main_html(html: &str) -> String {
     out
 }
 
+/// 본문을 Markdown으로 낸다. 고르는 것은 [`main_text`]와 같고, 쪽의 수식을 먼저 글로 바꿔 둔다.
+pub fn main_markdown(html: &str) -> String {
+    let mut page = Html::parse_document(html);
+    super::markdown::with_formulas(&mut page);
+    choose_main(&page).map(|choice| super::markdown::write(&choice.parts, &|n| choice.keeps(n))).unwrap_or_default()
+}
+
 /// 쪽의 글 덩어리마다 (글, [`super::main_blocks`]의 수, 규칙이 골랐는가). 작은 순환망을 가르칠 때와 쓸 때가 이것 하나를 쓴다.
 pub fn page_blocks(html: &str) -> Vec<(String, Vec<f32>, bool)> {
     let page = Html::parse_document(html);
