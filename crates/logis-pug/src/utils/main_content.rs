@@ -172,18 +172,53 @@ fn is_frame(node: &NodeRef<'_, Node>) -> bool {
         || named(node, &["header", "footer", "aside"], &["banner", "contentinfo", "complementary"]) && !node.ancestors().any(|a| named(&a, &["main", "article"], &["main"]))
 }
 
-/// 사이트의 틀을 벗긴 쪽. 본체를 잃을 수 있는 선택은 하지 않는다: 쪽이 스스로 틀이라고 밝힌 것만 뺀다.
+/// 입력칸이 이만큼 있으면 값을 폼으로 보여 주는 쪽이다. 값이 글이 아니라 칸 안에 있어 글의 분포로는 본문을 모른다
+const FORM: usize = 8;
+/// 고른 상자들이 쪽의 링크 밖 글을 이만큼은 담아야 틀만 벗겼다고 본다
+const MOST: f32 = 0.5;
+
+/// 어디가 틀인지 밝히지 않은 쪽에서 본문의 상자만 남긴다. 상자 안은 입력칸까지 그대로 둔다. 본체를 잃을 수 있으면 `None`:
+/// 폼인 쪽, 고른 상자가 글의 [`MOST`]도 담지 못한 쪽, 벗길 것이 없는 쪽.
+fn without_unnamed_frame(page: &mut Html) -> Option<String> {
+    let controls = page.tree.nodes().filter(|n| ["input", "select", "textarea"].contains(&tag(n)) && n.value().as_element().is_none_or(|e| e.attr("type") != Some("hidden"))).count();
+    if controls >= FORM {
+        return None;
+    }
+    let outside: Vec<NodeId> = {
+        let choice = Choice::of(page)?;
+        let body = choice.parts[0].ancestors().chain([choice.parts[0]]).find(|n| tag(n) == "body")?;
+        let plain = |id: NodeId| choice.amounts.get(&id).map_or(0, |a| a.0);
+        if (choice.parts.iter().map(|part| plain(part.id())).sum::<usize>() as f32) < MOST * plain(body.id()).max(1) as f32 {
+            return None;
+        }
+        let kept: HashSet<NodeId> = choice.parts.iter().map(|part| part.id()).collect();
+        let above: HashSet<NodeId> = choice.parts.iter().flat_map(|part| part.ancestors()).map(|n| n.id()).collect();
+        // 상자까지 내려가는 길의 곁에 있는 것들
+        body.descendants().filter(|n| !kept.contains(&n.id()) && !above.contains(&n.id()) && n.parent().is_some_and(|up| above.contains(&up.id()) && !kept.contains(&up.id()))).map(|n| n.id()).collect()
+    };
+    for id in &outside {
+        if let Some(mut node) = page.tree.get_mut(*id) {
+            node.detach();
+        }
+    }
+    (!outside.is_empty()).then(|| page.html())
+}
+
+/// 사이트의 틀을 벗긴 쪽. 본체를 잃을 수 있는 선택은 하지 않는다: 쪽이 틀을 밝혔으면 밝힌 것만 빼고, 밝히지 않았으면 본문의 상자만 남긴다.
 /// 다 빼고 남는 글이 없으면 (쪽 전체를 틀 안에 쓴 쪽) 그대로 돌려준다.
 pub fn without_frame(html: &str) -> String {
     let mut page = Html::parse_document(html);
     let frame: Vec<NodeId> = page.tree.nodes().filter(is_frame).map(|n| n.id()).collect();
+    if frame.is_empty() {
+        return without_unnamed_frame(&mut page).unwrap_or_else(|| html.to_string());
+    }
     for id in &frame {
         if let Some(mut node) = page.tree.get_mut(*id) {
             node.detach();
         }
     }
     let body = Selector::parse("body").ok().and_then(|s| page.select(&s).next().map(|b| b.text().any(|t| !t.trim().is_empty())));
-    if frame.is_empty() || body != Some(true) {
+    if body != Some(true) {
         return html.to_string();
     }
     page.html()
@@ -275,6 +310,22 @@ mod tests {
         let kept = main_html(&html);
         assert!(kept.contains("<h1>Island ferry</h1>") && kept.contains("<a href=\"/x\">More</a>"), "{kept}");
         assert!(!kept.contains("Another headline") && !kept.contains("<script") && !kept.contains("secret"), "{kept}");
+    }
+
+    #[test]
+    fn a_menu_that_does_not_say_so_goes_and_a_form_stays_whole() {
+        let menu: String = ["Orders", "Goods", "Coupons", "Events", "Reviews", "Settings"].iter().map(|name| format!("<div><a href='/{name}'>{name}</a></div>")).collect();
+        let row = |label: &str, value: &str| format!("<tr><td>{label}</td><td>{value}</td></tr>");
+        let rows = [row("Order", "20260617-300284"), row("Total", "$33.41"), row("Ship to", "6984 Cedar Ln, Portland, OR 97205"), row("Memo", "<input type='text' value='leave at the door'>")].concat();
+        let page = format!("<body><div>{menu}</div><div><h1>Order details</h1><table>{rows}</table></div><div>Copperleaf Goods, all rights reserved</div></body>");
+        let kept = without_frame(&page);
+        for value in ["Order details", "20260617-300284", "$33.41", "97205", "leave at the door"] {
+            assert!(kept.contains(value), "{value} is missing in {kept}");
+        }
+        assert!(!kept.contains("Reviews") && !kept.contains("rights reserved"), "{kept}");
+        let fields: String = (0..9).map(|i| format!("<p>Field {i} <input name='f{i}' value='v{i}'></p>")).collect();
+        let form = format!("<body><div>{menu}</div><div><p>{STORY}</p></div><div>{fields}</div></body>");
+        assert_eq!(without_frame(&form), form, "the values of a form are no text, so nobody knows where its body is");
     }
 
     #[test]
