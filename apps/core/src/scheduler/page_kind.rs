@@ -50,7 +50,8 @@ pub fn rows_with_own_link(html: &str, url: &str) -> usize {
 }
 
 /// 화면에 적힌 라벨과 그 값들. 목록이면 열이고, 상세 화면이면 라벨마다 한 열입니다. 유형을 알기 전이라 구조만 봅니다.
-pub fn page_columns(html: &str, url: &str) -> Vec<ListColumn> {
+/// `raw`: 다듬기 전의 쪽. 곁단이라고 밝히는 말(`role`)은 다듬으면 사라지므로, 상세 화면의 틀은 여기서 벗깁니다.
+pub fn page_columns(html: &str, raw: &str, url: &str) -> Vec<ListColumn> {
     let document = scraper::Html::parse_document(html);
     if let Some((selector, rows, links)) = list_of(html, url, &document) {
         let header = HeaderGrid::new(parse_pug_grid(&header_lines(&document, html, &selector)));
@@ -59,7 +60,7 @@ pub fn page_columns(html: &str, url: &str) -> Vec<ListColumn> {
         let columns = list_columns(&header, &grids, &rows, crossed * 2 > rows.len());
         return if columns.is_empty() { columns_from_labels(&rows, &links).0 } else { columns };
     }
-    let page = parsing::convert_to_clean_pug(&without_named_frame(html), PugMode::DetailMode, Some(&url.to_string()));
+    let page = parsing::convert_to_clean_pug(&parsing::pre_clean_html(&without_named_frame(raw)), PugMode::DetailMode, Some(&url.to_string()));
     let mut columns = columns_from_labels(&[page], &[]).0;
     // 이벤트 화면 안의 "관련 상품" 표는 상품의 라벨을 갖고 있습니다. 기록 자신의 라벨이 넉넉하면 그것만 봅니다
     if columns.iter().filter(|column| !column.in_grid).count() >= MIN_LABELS {
@@ -128,8 +129,8 @@ fn settle(known: &str, scores: &[f32], by_text: &[(String, f32)]) -> (String, bo
 }
 
 /// 라벨이 `known` 을 부정하면 바로잡은 유형을, 아니면 `known` 을 냅니다.
-pub async fn kind_by_labels(model: &LogisModel, html: &str, url: &str, doc_lang: &str, known: &str, by_text: &[(String, f32)], emit: &(dyn Fn(&str) + Send + Sync)) -> String {
-    let columns = page_columns(html, url);
+pub async fn kind_by_labels(model: &LogisModel, html: &str, raw: &str, url: &str, doc_lang: &str, known: &str, by_text: &[(String, f32)], emit: &(dyn Fn(&str) + Send + Sync)) -> String {
+    let columns = page_columns(html, raw, url);
     if columns.len() < MIN_LABELS || !(known.is_empty() || KINDS.contains(&known)) {
         return known.to_string();
     }
@@ -160,7 +161,7 @@ mod tests {
 
     #[test]
     fn labels_and_values_of_any_page_come_as_columns() {
-        let names = |html: &str| page_columns(html, "https://a.test/x").iter().map(|c| format!("{}={}", c.header, c.values.join(","))).collect::<Vec<_>>();
+        let names = |html: &str| page_columns(html, html, "https://a.test/x").iter().map(|c| format!("{}={}", c.header, c.values.join(","))).collect::<Vec<_>>();
         let rows = "<tr><td>EV1</td><td>Spring</td><td>2026-03-01</td><td>Open</td></tr><tr><td>EV2</td><td>Summer</td><td>2026-06-01</td><td>Ended</td></tr><tr><td>EV3</td><td>Harvest</td><td>2026-09-01</td><td>Open</td></tr>";
         let list = format!("<html><body><nav><a>Home</a></nav><main><table class='t'><thead><tr><th>ID</th><th>Campaign</th><th>Starts</th><th>Status</th></tr></thead><tbody>{rows}</tbody></table></main></body></html>");
         assert_eq!(names(&list), ["ID=EV1,EV2,EV3", "Campaign=Spring,Summer,Harvest", "Starts=2026-03-01,2026-06-01,2026-09-01", "Status=Open,Ended,Open"]);
@@ -173,7 +174,7 @@ mod tests {
         let head = "<thead><tr><th rowspan='2'>No</th><th>Order no.</th><th>Ordered</th><th>State</th><th>Buyer</th></tr><tr><th>Paid</th><th>Postage</th><th>Method</th><th>Parcel no.</th></tr></thead>";
         let rows: String = (1..7).map(|i| format!("<tr class='list{0}'><td rowspan='2'>{i}</td><td><a href='/admin/order/view?od_id=2026-{i}'>2026-{i}</a></td><td>2026-0{i}-01</td><td>Paid</td><td>Ann {i}</td></tr><tr class='list{0}'><td>{i}9.50</td><td>0.00</td><td>Card</td><td>PX{i}77</td></tr>", i % 2)).collect();
         let list = format!("<html><body><main><table id='orders'>{head}<tbody>{rows}</tbody></table></main></body></html>");
-        let columns = page_columns(&list, "https://a.test/admin/order/list");
+        let columns = page_columns(&list, &list, "https://a.test/admin/order/list");
         let value = |label: &str| columns.iter().find(|c| c.header == label).map(|c| c.values[1].as_str());
         assert_eq!((value("Buyer"), value("Paid"), value("Parcel no.")), (Some("Ann 2"), Some("29.50"), Some("PX277")), "{:?}", columns.iter().map(|c| &c.header).collect::<Vec<_>>());
         assert_eq!(rows_with_own_link(&list, "https://a.test/admin/order/list"), 6);
@@ -198,8 +199,17 @@ mod tests {
     fn a_table_inside_the_page_does_not_name_the_page() {
         let goods: String = (1..6).map(|i| format!("<tr><td><a href='/admin/goods/edit?it_id=it{i}'>IT{i}</a></td><td>Kettle {i}</td><td>{i}8.00</td></tr>")).collect();
         let page = format!("<html><body><main><dl><dt>ID</dt><dd>EV7</dd><dt>Campaign</dt><dd>Spring</dd><dt>Starts</dt><dd>2026-03-01</dd><dt>Ends</dt><dd>2026-03-31</dd><dt>Status</dt><dd>Open</dd><dt>Coupon</dt><dd>App only</dd></dl><table><thead><tr><th>Product ID</th><th>Product</th><th>Price</th></tr></thead><tbody>{goods}</tbody></table></main></body></html>");
-        let names: Vec<String> = page_columns(&page, "https://a.test/admin/event/view?ev_id=ev7").into_iter().map(|c| c.header).collect();
+        let names: Vec<String> = page_columns(&page, &page, "https://a.test/admin/event/view?ev_id=ev7").into_iter().map(|c| c.header).collect();
         assert_eq!(names, ["ID", "Campaign", "Starts", "Ends", "Status", "Coupon"]);
+    }
+
+    #[test]
+    fn a_side_box_named_by_its_role_does_not_name_the_page() {
+        let labels = |all: &[(&str, &str)]| all.iter().map(|(label, value)| format!("<dt>{label}</dt><dd>{value}</dd>")).collect::<String>();
+        let side = labels(&[("Order no.", "2026-1"), ("Buyer", "Ann"), ("Paid", "$9.50"), ("Postage", "$0"), ("Method", "Card")]);
+        let page = format!("<html><body><div role='complementary'><dl>{side}</dl></div><div><dl>{}</dl></div></body></html>", labels(&[("Campaign", "Spring"), ("Starts", "2026-03-01"), ("Ends", "2026-03-31")]));
+        let names: Vec<String> = page_columns(&parsing::pre_clean_html(&page), &page, "https://a.test/admin/event/view?ev_id=ev7").into_iter().map(|c| c.header).collect();
+        assert_eq!(names, ["Campaign", "Starts", "Ends"], "다듬은 쪽에는 role 이 없다");
     }
 
     #[test]

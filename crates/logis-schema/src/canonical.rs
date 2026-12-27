@@ -448,6 +448,29 @@ pub fn relay_edges(doc: &serde_json::Value) -> Vec<(String, u32)> {
     out
 }
 
+/// 상세 화면이 여럿으로 이어 둔 칸(주문의 상품들)을 목록의 줄이 지우지 않게 합니다. 목록은 대표 하나의 번호나 이름만 보여 주므로,
+/// 목록이 말하지 않은 나머지가 풀렸다는 뜻이 아닙니다. 목록이 가리킨 기록이 저장된 묶음에 없으면 묶음에 더합니다.
+pub fn keep_tied_lists(prior: &serde_json::Value, merged: &mut serde_json::Value, page_type: &str) -> Vec<String> {
+    let own = relay_own_key(page_type);
+    let Some(obj) = merged.as_object_mut() else { return Vec::new() };
+    let mut kept = Vec::new();
+    for key in RELAY_LINK_KEYS.iter().filter(|key| **key != own.as_str()) {
+        let Some(stored) = prior.get(*key).and_then(|v| v.as_array()) else { continue };
+        let index_of = |v: &serde_json::Value| relay_ref_index(Some(v)).or_else(|| relay_ref_index(v.get("index")));
+        if !stored.iter().any(|v| index_of(v).is_some()) || obj.get(*key).is_some_and(|v| v.is_array()) {
+            continue;
+        }
+        let mut all = stored.clone();
+        if let Some(named) = relay_ref_index(obj.get(*key)).filter(|named| !stored.iter().any(|v| index_of(v) == Some(*named))) {
+            // 묶음의 모양을 따릅니다: 번호들이면 번호로, 기록들이면 기록으로
+            all.push(if stored.iter().all(|v| v.is_object()) { serde_json::json!({ "index": named }) } else { serde_json::Value::from(named) });
+        }
+        obj.insert(key.to_string(), serde_json::Value::Array(all));
+        kept.push(key.to_string());
+    }
+    kept
+}
+
 pub fn keep_relay_index(
     prior: &serde_json::Value,
     merged: &mut serde_json::Value,

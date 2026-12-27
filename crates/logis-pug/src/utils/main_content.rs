@@ -217,20 +217,55 @@ fn is_frame(node: &NodeRef<'_, Node>) -> bool {
 
 /// 입력칸이 이만큼 있으면 값을 폼으로 보여 주는 쪽이다. 값이 글이 아니라 칸 안에 있어 글의 분포로는 본문을 모른다
 const FORM: usize = 8;
-/// 고른 상자들이 쪽의 링크 밖 글을 이만큼은 담아야 틀만 벗겼다고 본다
+/// 고른 상자들이 쪽의 링크 밖 글을 이만큼은 담아야 본문을 찾았다고 본다
 const MOST: f32 = 0.5;
+/// 저작권 줄에 적히는 말. 뜻이 아니라 관례로 굳은 글이라 낱말로 안다
+const NOTICES: &[&str] = &[
+    "©", "copyright", "rights reserved", "rechte vorbehalten", "derechos reservados", "droits réservés", "diritti riservati", "direitos reservados",
+    "rechten voorbehouden", "práva vyhrazena", "الحقوق محفوظة", "版权所有", "保留所有权利", "無断転載", "無断複写", "무단 전재", "무단전재", "무단 복제", "저작권",
+];
+/// 저작권 줄을 담은 상자가 이보다 길면 바닥글이 아니라 글이다 (글자 수)
+const NOTICE: usize = 600;
 
-/// 규칙이 자신 없는 쪽의 메뉴: 망이 본문을 하나도 보지 못했고, 글의 분포로도 링크 묶음인 가장 바깥 상자들.
-/// 두 증거가 겹쳐야 뺀다. 기록의 값은 잃으면 되찾을 수 없다.
-fn menus_by_net(page: &Html, body: NodeRef<'_, Node>) -> Option<Vec<NodeId>> {
-    let only = choose_main(page)?.only?;
-    let links = link_boxes(page);
-    let menu = |n: &NodeRef<'_, Node>| links.contains(&n.id()) && !only.contains(&n.id());
-    Some(body.descendants().filter(|n| menu(n) && !n.ancestors().any(|up| menu(&up))).map(|n| n.id()).collect())
+/// 값을 담은 입력칸. 단추와 고르는 점은 화면을 움직이는 것이지 기록이 아니다
+fn holds_a_value(n: &NodeRef<'_, Node>) -> bool {
+    n.value().as_element().is_some_and(|e| match e.name() {
+        "textarea" => true,
+        "input" => !matches!(e.attr("type").unwrap_or("text"), "hidden" | "submit" | "button" | "reset" | "image" | "search" | "checkbox" | "radio") && e.attr("value").is_some_and(|v| !v.trim().is_empty()),
+        _ => false,
+    })
 }
 
-/// 어디가 틀인지 밝히지 않은 쪽에서 본문의 상자만 남긴다. 상자 안은 입력칸까지 그대로 둔다. 고른 상자가 글의 [`MOST`]도 담지 못하면
-/// 메뉴임이 분명한 것만 뺀다([`menus_by_net`]). 폼인 쪽과 벗길 것이 없는 쪽은 `None`.
+/// 상자가 기록을 담았다는 표시: 표, 라벨과 값의 목록, 값이 든 입력칸
+fn holds_a_record(n: &NodeRef<'_, Node>) -> bool {
+    n.descendants().any(|d| matches!(tag(&d), "table" | "dl") || holds_a_value(&d))
+}
+
+/// 스스로 밝히지 않았어도 메뉴임이 분명한 상자: 글의 절반 넘게가 링크이고, 링크가 [`MANY`]개는 되고, 그 링크의 절반도 기록을 가리키지 않는다.
+/// 번호가 적힌 링크, 주소가 `?it_id=CL2`처럼 무엇 하나를 집는 링크는 기록의 값이다.
+fn sure_menu(n: &NodeRef<'_, Node>) -> bool {
+    let links: Vec<_> = n.descendants().filter(|d| tag(d) == "a").collect();
+    let to_a_record = |a: &&NodeRef<'_, Node>| {
+        let text: String = a.descendants().filter_map(|d| d.value().as_text().map(|t| t.to_string())).collect();
+        let words: Vec<&str> = text.split_whitespace().collect();
+        let digits = |word: &str| word.chars().filter(|c| c.is_numeric()).count();
+        // "3번째 분류"의 숫자는 차례이고, `A-1001`과 `주문 20260617`의 숫자는 이름이다
+        words.iter().any(|word| digits(word) >= 3 || words.len() == 1 && digits(word) > 0) || a.value().as_element().and_then(|e| e.attr("href")).is_some_and(|href| href.contains('='))
+    };
+    links.len() >= MANY && 2 * links.iter().filter(to_a_record).count() < links.len() && !holds_a_record(n)
+}
+
+/// 본문 뒤에 선 저작권 줄의 상자: 가게의 주소와 전화가 여기 적혀 기록의 값과 다툰다
+fn notice(n: &NodeRef<'_, Node>, amount: Amount) -> bool {
+    amount.0 + amount.1 <= NOTICE && !holds_a_record(n) && {
+        let text: String = n.descendants().filter_map(|d| d.value().as_text().map(|t| t.to_lowercase())).collect::<Vec<_>>().join(" ");
+        NOTICES.iter().any(|words| text.contains(words))
+    }
+}
+
+/// 어디가 틀인지 밝히지 않은 쪽에서 메뉴와 저작권 줄이 **분명한** 상자만 뺀다. 본문의 상자에 들지 못했다는 것은 까닭이 되지 못한다:
+/// 긴 메모 곁의 주문 번호, 링크로 적은 상품 이름, 상자들 사이에 그냥 놓인 합계도 본문 상자 밖에 있고, 기록의 값은 잃으면 되찾을 수 없다.
+/// 규칙이 쪽 글의 [`MOST`]도 담지 못해 본문을 모르면, 작은 순환망도 본문을 보지 못한 메뉴여야 뺀다. 폼인 쪽과 벗길 것이 없는 쪽은 `None`.
 fn without_unnamed_frame(page: &mut Html) -> Option<String> {
     let controls = page.tree.nodes().filter(|n| ["input", "select", "textarea"].contains(&tag(n)) && n.value().as_element().is_none_or(|e| e.attr("type") != Some("hidden"))).count();
     if controls >= FORM {
@@ -240,14 +275,24 @@ fn without_unnamed_frame(page: &mut Html) -> Option<String> {
         let choice = choose_box(page)?;
         let body = choice.parts[0].ancestors().chain([choice.parts[0]]).find(|n| tag(n) == "body")?;
         let plain = |id: NodeId| choice.amounts.get(&id).map_or(0, |a| a.0);
-        if (choice.parts.iter().map(|part| plain(part.id())).sum::<usize>() as f32) < MOST * plain(body.id()).max(1) as f32 {
-            menus_by_net(page, body)?
-        } else {
-            let kept: HashSet<NodeId> = choice.parts.iter().map(|part| part.id()).collect();
-            let above: HashSet<NodeId> = choice.parts.iter().flat_map(|part| part.ancestors()).map(|n| n.id()).collect();
-            // 상자까지 내려가는 길의 곁에 있는 것들
-            body.descendants().filter(|n| !kept.contains(&n.id()) && !above.contains(&n.id()) && n.parent().is_some_and(|up| above.contains(&up.id()) && !kept.contains(&up.id()))).map(|n| n.id()).collect()
+        let found = choice.parts.iter().map(|part| plain(part.id())).sum::<usize>() as f32 >= MOST * plain(body.id()).max(1) as f32;
+        let kept: HashSet<NodeId> = choice.parts.iter().map(|part| part.id()).collect();
+        let path: HashSet<NodeId> = choice.parts.iter().flat_map(|part| part.ancestors()).map(|n| n.id()).chain(kept.iter().copied()).collect();
+        let seen = if found { None } else { Some(choose_main(page)?.only?) };
+        let links = link_boxes(page);
+        let (mut out, mut open, mut passed) = (Vec::new(), vec![body], false);
+        while let Some(n) = open.pop() {
+            passed |= kept.contains(&n.id());
+            let Some(&amount) = choice.amounts.get(&n.id()) else { continue };
+            let on_the_way = path.contains(&n.id());
+            let unread = seen.as_ref().is_none_or(|only| !only.contains(&n.id()));
+            if !on_the_way && unread && (links.contains(&n.id()) && sure_menu(&n) || passed && notice(&n, amount)) {
+                out.push(n.id());
+            } else if !(found && kept.contains(&n.id())) {
+                open.extend(n.children().rev());
+            }
         }
+        out
     };
     for id in &outside {
         if let Some(mut node) = page.tree.get_mut(*id) {
@@ -257,7 +302,7 @@ fn without_unnamed_frame(page: &mut Html) -> Option<String> {
     (!outside.is_empty()).then(|| page.html())
 }
 
-/// 사이트의 틀을 벗긴 쪽. 본체를 잃을 수 있는 선택은 하지 않는다: 쪽이 틀을 밝혔으면 밝힌 것만 빼고, 밝히지 않았으면 본문의 상자만 남긴다.
+/// 사이트의 틀을 벗긴 쪽. 본체를 잃을 수 있는 선택은 하지 않는다: 쪽이 틀을 밝혔으면 밝힌 것만 빼고, 밝히지 않았으면 메뉴와 저작권 줄이 분명한 상자만 뺀다.
 /// 다 빼고 남는 글이 없으면 (쪽 전체를 틀 안에 쓴 쪽) 그대로 돌려준다.
 pub fn without_frame(html: &str) -> String {
     let mut page = Html::parse_document(html);
@@ -401,6 +446,32 @@ mod tests {
         let fields: String = (0..9).map(|i| format!("<p>Field {i} <input name='f{i}' value='v{i}'></p>")).collect();
         let form = format!("<body><div>{menu}</div><div><p>{STORY}</p></div><div>{fields}</div></body>");
         assert_eq!(without_frame(&form), form, "the values of a form are no text, so nobody knows where its body is");
+    }
+
+    /// 본문의 상자에 들지 못한 것을 모두 지우던 때에는 긴 메모 하나가 곁의 번호와 합계를 모두 지웠다 (2026-12-27에 다른 눈이 찾은 모양들)
+    #[test]
+    fn what_stands_beside_a_long_text_is_no_frame() {
+        let memo = format!("<div><p>{STORY}</p></div>");
+        let menu: String = ["Orders", "Goods", "Coupons", "Events"].iter().map(|name| format!("<li><a href='/admin/{name}'>{name}</a></li>")).collect();
+        for (what, body, values) in [
+            ("a list of labels", format!("<h1>Order</h1><dl><dt>Order number</dt><dd>20260617-300284</dd><dt>Total</dt><dd>$33.41</dd><dt>Memo</dt><dd>{STORY}</dd></dl>"), vec!["20260617-300284", "$33.41", "Memo"]),
+            ("a short card", format!("<div><div><p>Order number 20260617-300284</p><p>Total $33.41</p></div>{memo}</div>"), vec!["20260617-300284", "$33.41"]),
+            ("values that are links", "<div><a href='/orders/1'>20260617-300284</a></div><div><h1><a href='/goods/1'>Oak stool</a></h1></div><div><p>Total $42.10</p></div>".to_string(), vec!["20260617-300284", "Oak stool", "$42.10"]),
+            ("fields to fill in", format!("<div><label>Tracking number <input value='306689037496'></label><label>Status <select><option selected>Shipped</option></select></label></div>{memo}"), vec!["306689037496", "Shipped"]),
+            ("loose text", format!("<div>Order number: 20260617-300284<br>Total: $33.41{memo}</div>"), vec!["20260617-300284", "$33.41"]),
+            ("a title that is no h1", format!("<div><h2>Oak stool</h2>{memo}</div>"), vec!["Oak stool"]),
+            ("goods as links", format!("<div>{memo}</div><ul><li><a href='/goods/edit?it_id=KR1'>Oak stool</a></li><li><a href='/goods/edit?it_id=KR2'>Ash bench</a></li><li><a href='/goods/edit?it_id=KR3'>Elm table</a></li></ul>"), vec!["Oak stool", "Elm table"]),
+            ("numbers as links", format!("<div>{memo}</div><div><a href='/o/1'>A-1001</a><a href='/o/2'>A-1002</a><a href='/o/3'>A-1003</a></div>"), vec!["A-1001", "A-1003"]),
+            ("a menu before all of it", format!("<ul>{menu}</ul><div><div><p>Total $33.41</p></div>{memo}</div><div><p>Shop Inc. 1220 Larkspur Ave</p><p>All rights reserved.</p></div>"), vec!["$33.41"]),
+        ] {
+            let kept = without_frame(&format!("<body>{body}</body>"));
+            for value in values.into_iter().chain(["two goats"].into_iter().filter(|_| body.contains("two goats"))) {
+                assert!(kept.contains(value), "{what}: {value} is missing in {kept}");
+            }
+            for frame in ["Coupons", "Larkspur"] {
+                assert!(!kept.contains(frame), "{what}: {frame} is still in {kept}");
+            }
+        }
     }
 
     /// 규칙은 글이 가장 많은 상자 하나를 고르는데, 이 쪽에서는 글이 형제 상자 여럿에 고르게 나뉘어 어느 상자도 쪽을 대표하지 못한다

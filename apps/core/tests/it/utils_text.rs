@@ -445,6 +445,27 @@ fn relay_edges_and_keep_relay_index() {
     assert_eq!(merged, json!({"order": 9}));
 }
 
+#[test]
+fn a_list_read_again_keeps_what_the_detail_page_tied() {
+    // 상세가 이은 상품 셋을, 대표 하나만 보여 주는 목록이 지우지 않는다
+    let prior = json!({"goods": [{"index": 3, "title": "Oak stool"}, {"index": 4}, {"index": 6}]});
+    for shown in [json!({"goods": 3}), json!({"goods": "Oak stool"}), json!({})] {
+        let mut merged = shown;
+        assert_eq!(canon::keep_tied_lists(&prior, &mut merged, "order"), ["goods"]);
+        assert_eq!(merged["goods"], prior["goods"]);
+    }
+    // 목록이 새로 가리킨 기록은 더한다
+    let mut merged = json!({"goods": 9});
+    canon::keep_tied_lists(&prior, &mut merged, "order");
+    assert_eq!(merged["goods"].as_array().unwrap().last().unwrap(), &json!({"index": 9}));
+    // 새 묶음은 그대로, 제 유형의 칸과 연결이 없는 묶음은 건드리지 않는다
+    for (prior, merged, kind) in [(prior.clone(), json!({"goods": [{"index": 1}]}), "order"), (prior.clone(), json!({"goods": 3}), "goods"), (json!({"goods": ["a"]}), json!({"goods": 3}), "order")] {
+        let mut after = merged.clone();
+        assert!(canon::keep_tied_lists(&prior, &mut after, kind).is_empty());
+        assert_eq!(after, merged);
+    }
+}
+
 // ═════════════════════════════ canonical : 병합 가드 ═════════════════════════════
 
 #[test]

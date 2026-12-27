@@ -809,7 +809,8 @@ async fn run_task(
         let _ = app_handle.emit("extraction-progress", &payload);
 
         // 표와 제목의 구조를 살려 읽어 웹 화면과 같은 길에 태웁니다
-        crate::parsers::document_html(file_path).unwrap_or_else(|e| format!("<html><body><div>Document Parsing Error: {}</div></body></html>", e))
+        // 읽지 못한 파일의 오류 글을 쪽으로 삼아 기록을 뽑지 않습니다. 사용자는 까닭을 봅니다
+        crate::parsers::document_html(file_path).map_err(|e| anyhow::anyhow!("Document Parsing Error: {}", e))?
     } else if let Some(raw_html) = task_data.get("html").and_then(|s| s.as_str()) {
         let content = raw_html.to_string();
         if let Some(obj) = task_data.as_object_mut() { obj.remove("html"); }
@@ -1077,7 +1078,7 @@ async fn run_task(
     // 다른 가게에서 기억한 유형도 이 화면의 라벨이 부정하면 따르지 않습니다
     if skip_ai_analysis && page_kind::KINDS.contains(&page_type.as_str()) {
         model.enter_embedding_phase("remembered page kind").await?;
-        page_type = page_kind::kind_by_labels(&model, &clean_html_content, &url, &doc_lang, &page_type, &[], &emit_term).await;
+        page_type = page_kind::kind_by_labels(&model, &clean_html_content, &raw_html_content, &url, &doc_lang, &page_type, &[], &emit_term).await;
     }
 
     let base_session_id = format!("{}_base", task.id);
@@ -2447,7 +2448,7 @@ async fn run_task(
             emit_term(&format!("  Anchor Bias Sample (winner '{}'): '{}'...", best_type, crate::parsing::get_page_type_classification_bias(&best_type, &doc_lang).chars().take(120).collect::<String>()));
             emit_term("[PAGE-TYPE CLASSIFICATION] ====================================\n");
             let by_text: Vec<(String, f32)> = category_scores.iter().map(|(cat, score, _, _)| (cat.clone(), *score)).collect();
-            page_type = page_kind::kind_by_labels(&model, &clean_html_content, &url, &doc_lang, &best_type, &by_text, &emit_term).await;
+            page_type = page_kind::kind_by_labels(&model, &clean_html_content, &raw_html_content, &url, &doc_lang, &best_type, &by_text, &emit_term).await;
             println!("[Scheduler] Deterministic Classified Page Type: {} (Max Score: {:.4})", page_type, max_total_score);
             // 🌟 [SDS SCOPE] 1차 키를 확정된 page_type 으로 교체합니다.
             //    이 시점 이후의 관측은 'commerce|goods|' 처럼 도메인별로 격리됩니다.
@@ -9981,6 +9982,13 @@ async fn run_task(
                 let origin_ok = relay_ledger::placeholder_origin_establishes(&page_type, existing_json.as_ref());
                 if let Some(ej) = existing_json.as_ref() {
                     single_item = merge_node(ej, &single_item);
+                    // 연결은 상세 화면이 더 잘 압니다. 목록을 다시 읽어도 상세가 이은 상품들과 번호를 잃지 않습니다
+                    let ties_kept = crate::utils::canonical::keep_tied_lists(ej, &mut single_item, &page_type);
+                    let index_kept = crate::utils::canonical::keep_relay_index(ej, &mut single_item, &page_type);
+                    if !ties_kept.is_empty() || !index_kept.is_empty() {
+                        crate::utils::score_dynamics::record_baseline("commerce.list_ties_kept", (ties_kept.len() + index_kept.len()) as f32);
+                        emit_term(&format!("  ⚓ [LIST MERGE / TIES KEEP] {} '{}' | 저장된 연결 {:?} {:?} 를 목록의 줄이 지우지 않습니다.", page_type, hashed_item_id, ties_kept, index_kept));
+                    }
                     let info_kept = crate::utils::canonical::keep_informative_values(ej, &mut single_item);
                     if !info_kept.is_empty() {
                         crate::utils::score_dynamics::record_baseline("commerce.list_info_kept", info_kept.len() as f32);
