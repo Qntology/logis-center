@@ -94,13 +94,14 @@ pub fn says_yes_or_no(raw: &str) -> bool {
     std::iter::once(raw).chain(raw.split_whitespace()).any(|w| matches!(w.trim(), "0" | "1") || truthy_word(w) || falsy_word(w))
 }
 
+const FULL_STARS: [char; 3] = ['★', '⭐', '🌟'];
+
 /// 별점: `★★★★☆` 는 4, `4.5 / 5` · `4,5 von 5` · `4점` 은 앞의 수입니다. 열을 넘는 수, 금액, 날짜, 번호는 별점이 아닙니다
 pub fn rating_of(raw: &str) -> Option<f64> {
-    const FULL: [char; 3] = ['★', '⭐', '🌟'];
     let text = raw.trim();
-    if text.contains(FULL) {
+    if text.contains(FULL_STARS) {
         let half = text.contains(['½', '⯪', '⯨']);
-        return Some(text.chars().filter(|c| FULL.contains(c)).count() as f64 + if half { 0.5 } else { 0.0 }).filter(|n| *n <= 10.0);
+        return Some(text.chars().filter(|c| FULL_STARS.contains(c)).count() as f64 + if half { 0.5 } else { 0.0 }).filter(|n| *n <= 10.0);
     }
     if text.chars().count() > 24 || text.contains(['$', '€', '£', '¥', '₩', '%', ':']) || iso_to_epoch_ms(text).is_some() {
         return None;
@@ -675,6 +676,10 @@ pub fn is_missing_marker(s: &str) -> bool {
     let raw = s.trim();
     if is_zero_date(raw) {
         return true;
+    }
+    // 별에는 글자도 숫자도 없지만 `★★★★☆`는 값입니다. 뽑힌 별점이 저장 직전에 모두 버려지고 있었습니다
+    if raw.contains(FULL_STARS) {
+        return false;
     }
     let t = fold_word(raw);
     t.is_empty() || MISSING_WORDS.iter().any(|w| *w == t)

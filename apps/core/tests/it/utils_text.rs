@@ -490,6 +490,13 @@ fn value_shape_and_keep_value_shapes() {
 }
 
 #[test]
+fn stars_are_a_value_and_a_row_of_dashes_is_none() {
+    let mut v = json!({"rating": "★★★★☆", "name": "Taylor Marsh", "bank": "---", "color": "N/A"});
+    assert_eq!(canon::drop_placeholder_values(&mut v), ["bank", "color"]);
+    assert_eq!(v, json!({"rating": "★★★★☆", "name": "Taylor Marsh"}));
+}
+
+#[test]
 fn placeholder_drop_and_informative_restore() {
     // drop_placeholder_values: 플레이스홀더 문자열을 지우고 경로를 보고
     let mut v = json!({
