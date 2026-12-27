@@ -496,7 +496,7 @@ fn run_plan() {
 fn label_tables() {
     use logis_app::scheduler::label_table::label_table;
     use logis_app::utils::ai_utils::{collect_id_link_candidates_from_url, collect_record_pairs, detect_field_format};
-    use logis_app::utils::parsing::{convert_to_clean_pug, get_detail_schema_fields, pre_clean_html, PugMode};
+    use logis_app::utils::parsing::{convert_to_clean_pug, get_detail_schema_fields, PugMode};
 
     let (Ok(plan), Ok(out_path)) = (std::env::var("LOGIS_SYNTH_PLAN"), std::env::var("LOGIS_SYNTH_OUT")) else {
         println!("LOGIS_SYNTH_PLAN · LOGIS_SYNTH_OUT 이 없어 건너뜁니다.");
@@ -512,7 +512,7 @@ fn label_tables() {
         for entry in plan.lines().map(|l| serde_json::from_str::<Value>(l).expect("계획 줄")) {
             let (url, lang, kind) = (str_of(&entry, "url").to_string(), str_of(&entry, "lang"), str_of(&entry, "truth_type"));
             let html = std::fs::read_to_string(str_of(&entry, "path")).expect("계획의 html 파일");
-            let body = logis_app::utils::main_content::without_frame(&pre_clean_html(&html));
+            let body = logis_app::parsing::record_page(&html, false);
             let pug = convert_to_clean_pug(&body, PugMode::DetailMode, Some(&url));
             let lines: Vec<&str> = pug.lines().collect();
             let fields = get_detail_schema_fields(kind, &url, lang);
@@ -546,7 +546,7 @@ fn label_tables() {
 fn type_tables() {
     use logis_app::scheduler::label_table::label_table;
     use logis_app::utils::ai_utils::collect_record_pairs;
-    use logis_app::utils::parsing::{convert_to_clean_pug, get_detail_schema_fields, get_list_schema_fields, pre_clean_html, PugMode};
+    use logis_app::utils::parsing::{convert_to_clean_pug, get_detail_schema_fields, get_list_schema_fields, PugMode};
 
     let (Ok(plan), Ok(out_path)) = (std::env::var("LOGIS_SYNTH_PLAN"), std::env::var("LOGIS_SYNTH_OUT")) else {
         println!("LOGIS_SYNTH_PLAN · LOGIS_SYNTH_OUT 이 없어 건너뜁니다.");
@@ -562,7 +562,7 @@ fn type_tables() {
         for entry in plan.lines().map(|l| serde_json::from_str::<Value>(l).expect("계획 줄")) {
             let (url, lang) = (str_of(&entry, "url").to_string(), str_of(&entry, "lang"));
             let html = std::fs::read_to_string(str_of(&entry, "path")).expect("계획의 html 파일");
-            let body = logis_app::utils::main_content::without_frame(&pre_clean_html(&html));
+            let body = logis_app::parsing::record_page(&html, false);
             let pug = convert_to_clean_pug(&body, PugMode::DetailMode, Some(&url));
             let lines: Vec<&str> = pug.lines().collect();
             let pairs = collect_record_pairs(&lines);

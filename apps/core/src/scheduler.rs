@@ -6761,7 +6761,7 @@ async fn run_task(
         
         let content_pug = {
             // 메뉴와 바닥글의 글자가 필드를 차지하지 않게 사이트의 틀을 벗기고 읽습니다
-            let clean_content = crate::utils::main_content::without_frame(&clean_html_content);
+            let clean_content = parsing::record_page(&raw_html_content, task.r#type == "document_extraction");
             let full_pug = parsing::convert_to_clean_pug(&clean_content, PugMode::DetailMode, Some(&url));
             model.truncate_pug_context(&full_pug, true, 2000, None).await
         };

@@ -91,23 +91,24 @@ struct Choice<'a> {
     amounts: HashMap<NodeId, Amount>,
 }
 
-impl<'a> Choice<'a> {
-    fn of(page: &'a Html) -> Option<Self> {
-        let body = Selector::parse("body").ok()?;
-        let body = *page.select(&body).next()?;
-        let (mut main, mut amounts) = (body, HashMap::new());
-        weigh(main, &mut amounts);
-        let plain = |n: &NodeRef<'_, Node>| amounts.get(&n.id()).map_or(0, |a| a.0);
-        while let Some(largest) = main.children().filter(|c| amounts.contains_key(&c.id())).reduce(|a, b| if plain(&b) > plain(&a) { b } else { a }) {
-            if (plain(&largest) as f32) < SHARE * plain(&main).max(1) as f32 || WHOLE.contains(&tag(&largest)) {
-                break;
-            }
-            main = largest;
+/// 쪽에서 본문의 상자들을 고른다. 이 파일의 모든 문([`main_text`], [`main_html`], [`without_frame`])이 이것 하나를 쓴다.
+fn choose_main(page: &Html) -> Option<Choice<'_>> {
+    let body = Selector::parse("body").ok()?;
+    let body = *page.select(&body).next()?;
+    let (mut main, mut amounts) = (body, HashMap::new());
+    weigh(main, &mut amounts);
+    let plain = |n: &NodeRef<'_, Node>| amounts.get(&n.id()).map_or(0, |a| a.0);
+    while let Some(largest) = main.children().filter(|c| amounts.contains_key(&c.id())).reduce(|a, b| if plain(&b) > plain(&a) { b } else { a }) {
+        if (plain(&largest) as f32) < SHARE * plain(&main).max(1) as f32 || WHOLE.contains(&tag(&largest)) {
+            break;
         }
-        let parts = with_what_belongs_to_it(main, body, &amounts);
-        Some(Self { parts, amounts })
+        main = largest;
     }
+    let parts = with_what_belongs_to_it(main, body, &amounts);
+    Some(Choice { parts, amounts })
+}
 
+impl Choice<'_> {
     fn keeps(&self, n: &NodeRef<'_, Node>) -> bool {
         if n.value().is_text() || self.parts.iter().any(|part| part.id() == n.id()) {
             return true;
@@ -185,7 +186,7 @@ fn without_unnamed_frame(page: &mut Html) -> Option<String> {
         return None;
     }
     let outside: Vec<NodeId> = {
-        let choice = Choice::of(page)?;
+        let choice = choose_main(page)?;
         let body = choice.parts[0].ancestors().chain([choice.parts[0]]).find(|n| tag(n) == "body")?;
         let plain = |id: NodeId| choice.amounts.get(&id).map_or(0, |a| a.0);
         if (choice.parts.iter().map(|part| plain(part.id())).sum::<usize>() as f32) < MOST * plain(body.id()).max(1) as f32 {
@@ -208,9 +209,18 @@ fn without_unnamed_frame(page: &mut Html) -> Option<String> {
 /// 다 빼고 남는 글이 없으면 (쪽 전체를 틀 안에 쓴 쪽) 그대로 돌려준다.
 pub fn without_frame(html: &str) -> String {
     let mut page = Html::parse_document(html);
+    if page.tree.nodes().any(|n| is_frame(&n)) {
+        return without_named_frame(html);
+    }
+    without_unnamed_frame(&mut page).unwrap_or_else(|| html.to_string())
+}
+
+/// 쪽이 스스로 틀이라고 밝힌 것만 벗긴 쪽.
+pub fn without_named_frame(html: &str) -> String {
+    let mut page = Html::parse_document(html);
     let frame: Vec<NodeId> = page.tree.nodes().filter(is_frame).map(|n| n.id()).collect();
     if frame.is_empty() {
-        return without_unnamed_frame(&mut page).unwrap_or_else(|| html.to_string());
+        return html.to_string();
     }
     for id in &frame {
         if let Some(mut node) = page.tree.get_mut(*id) {
@@ -227,7 +237,7 @@ pub fn without_frame(html: &str) -> String {
 /// 본문의 글. 글 조각마다 한 줄이다.
 pub fn main_text(html: &str) -> String {
     let page = Html::parse_document(html);
-    let Some(choice) = Choice::of(&page) else { return String::new() };
+    let Some(choice) = choose_main(&page) else { return String::new() };
     let mut out = String::new();
     let mut open: Vec<_> = choice.parts.iter().rev().copied().collect();
     while let Some(n) = open.pop() {
@@ -251,7 +261,7 @@ pub fn main_html(html: &str) -> String {
         Close(&'a str),
     }
     let page = Html::parse_document(html);
-    let Some(choice) = Choice::of(&page) else { return String::new() };
+    let Some(choice) = choose_main(&page) else { return String::new() };
     let mut out = String::new();
     let mut steps: Vec<_> = choice.parts.iter().rev().copied().map(Step::Open).collect();
     while let Some(step) = steps.pop() {
