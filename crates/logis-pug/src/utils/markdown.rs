@@ -305,8 +305,10 @@ fn html_table(table: NodeRef<'_, Node>, keeps: &dyn Fn(&NodeRef<'_, Node>) -> bo
             Step::Cell(node, wide, high) => {
                 let name = if tag(&node) == "th" { ("<th", "</th>") } else { ("<td", "</td>") };
                 out.push_str(name.0);
-                if wide > 1 { out.push_str(&format!(" colspan=\"{wide}\"")) }
-                if high > 1 { out.push_str(&format!(" rowspan=\"{high}\"")) }
+                // 표가 적어 둔 것은 1이라도 적힌 대로 둔다
+                for (what, cells) in [("colspan", wide), ("rowspan", high)] {
+                    if !attribute(&node, what).is_empty() { out.push_str(&format!(" {what}=\"{cells}\"")) }
+                }
                 out.push('>');
                 open.push(Step::Say(name.1));
                 let inner: Vec<_> = node.descendants().skip(1).filter(|d| tag(d) == "table" && d.ancestors().find(|a| matches!(tag(a), "table" | "td" | "th")).is_some_and(|a| a.id() == node.id())).collect();
@@ -458,8 +460,8 @@ mod tests {
     fn a_plain_table_is_markdown_and_one_with_joined_cells_is_html() {
         let text = read("<table><tr><th>Item</th><th>Price</th></tr><tr><td>Oak <b>stool</b></td><td>$42</td></tr></table>");
         assert!(text.contains("| Item | Price |\n|---|---|\n| Oak stool | \\$42 |"), "{text}");
-        let text = read("<table class='x'><tr><td rowspan='2'>A</td><td style='y'>B &lt; C</td></tr><tr><td><p>D</p></td></tr></table>");
-        assert!(text.contains("<table><tbody><tr><td rowspan=\"2\">A</td><td>B &lt; C</td></tr><tr><td>D</td></tr></tbody></table>"), "{text}");
+        let text = read("<table class='x'><tr><td rowspan='2'>A</td><td style='y' colspan='1'>B &lt; C</td></tr><tr><td><p>D</p></td></tr></table>");
+        assert!(text.contains("<table><tbody><tr><td rowspan=\"2\">A</td><td colspan=\"1\">B &lt; C</td></tr><tr><td>D</td></tr></tbody></table>"), "{text}");
     }
 
     #[test]
