@@ -4,7 +4,7 @@
 //! (주문의 "쿠폰", 배송의 "주문번호")을 이 기록의 필드로 착각하지 않게 하고, 그 칸이 가리키는 기록을 연결로 남깁니다.
 use super::ai_utils::{candidate_type_evidence, collect_id_link_candidates, collect_id_link_candidates_from_url, same_id_token, split_href_parts, IdLinkCandidate};
 use crate::logic::{related, relay_type_aliases};
-use super::canonical::{relay_key_for_type, relay_type_family};
+use super::canonical::{relay_key_for_type, relay_own_key, relay_type_family};
 
 pub const KINDS: [&str; 6] = ["order", "goods", "tracking", "review", "coupon", "event"];
 /// 연결을 이을 때는 쿠폰과 이벤트가 한 식구지만, 유형을 가릴 때는 남남입니다
@@ -28,9 +28,10 @@ pub fn names_of(kind: &str) -> &'static [&'static str] {
     }
 }
 
-/// 이 유형의 화면에 있는 링크 가운데 기록에 연결로 남길 유형들. 쿠폰과 이벤트는 담는 칸이 같으므로(`event`) 앞의 것이 먼저입니다
+/// 이 유형의 화면에 있는 링크 가운데 기록에 연결로 남길 유형들. 쿠폰과 이벤트는 담는 칸이 같으므로(`event`) 앞의 것이 먼저이고,
+/// 쿠폰의 그 칸에는 이벤트가, 이벤트의 그 칸에는 쿠폰이 들어갑니다
 pub fn kinds_to_tie(page_type: &str) -> Vec<&'static str> {
-    let (own, ties) = (relay_type_family(page_type), related(page_type));
+    let (own, ties) = (relay_own_key(page_type), related(page_type));
     KINDS.into_iter().filter(|kind| ties.contains(kind) && relay_key_for_type(kind).is_some() && relay_type_family(kind) != own).collect()
 }
 
@@ -135,7 +136,7 @@ mod tests {
         assert_eq!(refs("tracking", "306689037496")[0], ("order".to_string(), "20260924-302201".to_string()));
         assert_eq!(kinds_to_tie("order"), ["goods", "tracking", "coupon", "event"]);
         assert_eq!(kinds_to_tie("review"), ["order", "goods", "coupon", "event"]);
-        assert_eq!(kinds_to_tie("coupon"), ["goods"], "이벤트를 담을 칸은 쿠폰 자신의 칸이다");
+        assert_eq!((kinds_to_tie("coupon"), kinds_to_tie("event")), (vec!["goods", "event"], vec!["goods", "coupon"]), "둘이 나눠 쓰는 칸에는 서로가 들어간다");
         assert!(kinds_to_tie("member").is_empty());
     }
 

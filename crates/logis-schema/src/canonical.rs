@@ -216,6 +216,13 @@ pub fn relay_type_family(t: &str) -> String {
     }
 }
 
+/// 이 유형의 기록에서 연결로 읽지 않는 칸: 제 유형의 칸이다. 쿠폰과 이벤트는 한 칸(`event`)을 나눠 쓰는 두 유형이라,
+/// 쿠폰의 `event`는 그 쿠폰을 쓰는 이벤트이고 이벤트의 `event`는 그 이벤트의 쿠폰이다. 그래서 둘에게는 그런 칸이 없다.
+pub fn relay_own_key(t: &str) -> String {
+    let family = relay_type_family(t);
+    if family == "event" { String::new() } else { family }
+}
+
 pub fn relay_type_matches(expected: &str, found: &serde_json::Value) -> bool {
     match found.get("type").and_then(|v| v.as_str()) {
         Some(t) if !t.trim().is_empty() => relay_type_family(t) == relay_type_family(expected),
@@ -405,7 +412,7 @@ pub fn relay_edges(doc: &serde_json::Value) -> Vec<(String, u32)> {
         None => return out,
     };
     let own_type = obj.get("type").and_then(|v| v.as_str()).unwrap_or("");
-    let own_family = relay_type_family(own_type);
+    let own_family = relay_own_key(own_type);
     let own_code = own_type.trim().to_uppercase();
     for key in RELAY_LINK_KEYS.iter() {
         if *key == own_family.as_str() {
@@ -446,7 +453,7 @@ pub fn keep_relay_index(
     merged: &mut serde_json::Value,
     page_type: &str,
 ) -> Vec<(String, u32)> {
-    let own = relay_type_family(page_type);
+    let own = relay_own_key(page_type);
     let mut kept: Vec<(String, u32)> = Vec::new();
     let obj = match merged.as_object_mut() {
         Some(o) => o,
