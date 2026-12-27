@@ -318,6 +318,20 @@ mod tests {
         assert!(MainBlocks::from_bytes(&file(FEATURES as u32 + 1, numbers)).is_none());
     }
 
+    /// 망은 PyTorch에서 배웠고 여기서는 손으로 적은 식이 센다. 같은 수를 넣으면 같은 점수가 나와야 한다
+    #[test]
+    fn the_net_gives_the_same_scores_as_where_it_was_taught() {
+        let net = MainBlocks::own();
+        let rows: Vec<Vec<f32>> = (0..9).map(|r| (0..FEATURES).map(|c| {
+            let wave = ((r * FEATURES + c) as f64 * (0.37 + 161 as f64 * 0.011) + r as f64).sin();
+            (net.mean[c] as f64 + net.sd[c] as f64 * wave * 0.6) as f32
+        }).collect()).collect();
+        let taught = [0.01433, 0.02154, 0.12993, 0.57459, 0.77301, 0.74004, 0.63368, 0.48697, 0.36136];
+        for (mine, there) in net.scores(&rows).iter().zip(taught) {
+            assert!((mine - there).abs() < 1e-4, "{mine} here, {there} there");
+        }
+    }
+
     #[test]
     fn a_very_deep_page_does_not_overflow() {
         let deep = format!("<body>{}words{}</body>", "<div>".repeat(20_000), "</div>".repeat(20_000));
