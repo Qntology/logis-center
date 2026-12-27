@@ -2,19 +2,29 @@
 //!
 //! 1. 화면에 글로 나오지 않는 것과 둘레 장치(메뉴, 바닥글, 입력칸)를 뺀다.
 //! 2. `body`에서 내려가며, 링크 밖 글의 [`SHARE`] 이상이 자식 하나에 모여 있는 동안 그 자식으로 들어간다.
-//! 3. 남은 상자 안에서 글의 [`LINKY`] 넘게가 링크인 묶음(관련 글, 태그 목록)을 뺀다.
+//! 3. 다시 올라오며, 상자 밖에 두고 온 제목과 바로 곁의 글을 되찾는다.
+//! 4. 남은 상자 안에서 글의 [`LINKY`] 넘게가 링크인 묶음(관련 글, 태그 목록)을 뺀다.
 
 pub use ego_tree::NodeId;
 use ego_tree::NodeRef;
 use scraper::{Html, Node, Selector};
 use std::collections::{HashMap, HashSet};
 
-const SHARE: f32 = 0.5;
+const SHARE: f32 = 0.6;
 const LINKY: f32 = 0.5;
 /// 이보다 짧은 링크 묶음은 본문 속 링크일 수 있어 남긴다 (글자 수)
 const SHORT: usize = 40;
 /// 링크가 이만큼 있으면 글자가 적어도 메뉴다. 한자와 한글의 메뉴는 아홉 칸이 서른 자를 넘지 않는다
 const MANY: usize = 3;
+/// 본문 안에서는 이보다 짧아야 글 속 링크로 보고 남긴다. 링크가 [`MANY`]개면 짧아도 묶음이다
+const SHORT_INSIDE: usize = 15;
+/// 본문 앞에서 `h1`을 담은 상자는 글자가 이만큼까지면 제목으로 본다. 더 길면 다른 글이다
+const TITLE: usize = 1500;
+/// 고른 상자 바로 곁의 글이 본문의 나머지인가: 링크 밖의 글이 이만큼은 있고, 고른 상자의 이 몫은 되고, 링크는 이 몫까지다.
+/// 그런 글은 고른 상자에서 [`NEAR`]층 위까지만 찾는다
+const BESIDE: usize = 80;
+const BESIDE_SHARE: f32 = 0.3;
+const NEAR: usize = 2;
 
 const LEFT_OUT: &[&str] = &[
     "script", "style", "noscript", "template", "svg", "head", "iframe", "object", "select", "button", "input", "textarea", "nav", "footer", "aside",
@@ -75,17 +85,17 @@ fn tag<'a>(node: &NodeRef<'a, Node>) -> &'a str {
     node.value().as_element().map_or("", |e| e.name())
 }
 
-/// 고른 상자와 그 안의 글자 수
+/// 고른 상자들(쪽에 놓인 순서)과 쪽의 글자 수
 struct Choice<'a> {
-    main: NodeRef<'a, Node>,
+    parts: Vec<NodeRef<'a, Node>>,
     amounts: HashMap<NodeId, Amount>,
 }
 
 impl<'a> Choice<'a> {
     fn of(page: &'a Html) -> Option<Self> {
         let body = Selector::parse("body").ok()?;
-        let mut main = *page.select(&body).next()?;
-        let mut amounts = HashMap::new();
+        let body = *page.select(&body).next()?;
+        let (mut main, mut amounts) = (body, HashMap::new());
         weigh(main, &mut amounts);
         let plain = |n: &NodeRef<'_, Node>| amounts.get(&n.id()).map_or(0, |a| a.0);
         while let Some(largest) = main.children().filter(|c| amounts.contains_key(&c.id())).reduce(|a, b| if plain(&b) > plain(&a) { b } else { a }) {
@@ -94,16 +104,49 @@ impl<'a> Choice<'a> {
             }
             main = largest;
         }
-        Some(Self { main, amounts })
+        let parts = with_what_belongs_to_it(main, body, &amounts);
+        Some(Self { parts, amounts })
     }
 
     fn keeps(&self, n: &NodeRef<'_, Node>) -> bool {
-        if n.value().is_text() || n.id() == self.main.id() {
+        if n.value().is_text() || self.parts.iter().any(|part| part.id() == n.id()) {
             return true;
         }
         let Some(&(plain, link)) = self.amounts.get(&n.id()) else { return false };
-        link <= SHORT || link as f32 <= LINKY * (plain + link) as f32 || PARTS.contains(&tag(n))
+        if link as f32 <= LINKY * (plain + link) as f32 || PARTS.contains(&tag(n)) {
+            return true;
+        }
+        let links = || n.descendants().filter(|d| tag(d) == "a" && self.amounts.contains_key(&d.id())).count();
+        link <= SHORT_INSIDE && links() < MANY
     }
+}
+
+/// 고른 상자에서 `body`까지 올라오며 두고 온 것을 되찾는다. 상자는 글이 가장 많이 모인 곳이라, 제목은 흔히 그 앞 형제 상자에 있고
+/// 상품이나 목록의 쪽은 나머지 글이 바로 곁 상자에 있다.
+fn with_what_belongs_to_it<'a>(main: NodeRef<'a, Node>, body: NodeRef<'a, Node>, amounts: &HashMap<NodeId, Amount>) -> Vec<NodeRef<'a, Node>> {
+    let titled = |n: &NodeRef<'_, Node>| n.descendants().any(|d| tag(&d) == "h1" && amounts.contains_key(&d.id()));
+    let least = (BESIDE as f32).max(BESIDE_SHARE * amounts.get(&main.id()).map_or(0, |a| a.0) as f32);
+    let (mut parts, mut here, mut has_title, mut height) = (vec![main], main, titled(&main), 0);
+    while let Some(parent) = here.parent().filter(|_| here.id() != body.id()) {
+        let (mut before, mut after, mut passed) = (Vec::new(), Vec::new(), false);
+        for c in parent.children() {
+            if c.id() == here.id() {
+                passed = true;
+                continue;
+            }
+            let Some(&(plain, link)) = amounts.get(&c.id()).filter(|a| a.0 + a.1 > 0) else { continue };
+            let title = !passed && !has_title && plain + link <= TITLE && titled(&c);
+            let text = height < NEAR && plain as f32 >= least && link as f32 <= BESIDE_SHARE * (plain + link) as f32;
+            if title || text {
+                if passed { after.push(c) } else { before.push(c) }
+            }
+        }
+        has_title = has_title || before.iter().any(titled);
+        before.append(&mut parts);
+        before.append(&mut after);
+        (parts, here, height) = (before, parent, height + 1);
+    }
+    parts
 }
 
 /// 글의 절반 넘게가 링크인 상자들: 스스로 틀이라고 밝히지 않은 메뉴와 링크 모음.
@@ -151,7 +194,7 @@ pub fn main_text(html: &str) -> String {
     let page = Html::parse_document(html);
     let Some(choice) = Choice::of(&page) else { return String::new() };
     let mut out = String::new();
-    let mut open = vec![choice.main];
+    let mut open: Vec<_> = choice.parts.iter().rev().copied().collect();
     while let Some(n) = open.pop() {
         if let Node::Text(t) = n.value() {
             let text = t.trim();
@@ -175,7 +218,7 @@ pub fn main_html(html: &str) -> String {
     let page = Html::parse_document(html);
     let Some(choice) = Choice::of(&page) else { return String::new() };
     let mut out = String::new();
-    let mut steps = vec![Step::Open(choice.main)];
+    let mut steps: Vec<_> = choice.parts.iter().rev().copied().map(Step::Open).collect();
     while let Some(step) = steps.pop() {
         match step {
             Step::Close(name) => out.extend(["</", name, ">"]),
@@ -232,6 +275,31 @@ mod tests {
         let kept = main_html(&html);
         assert!(kept.contains("<h1>Island ferry</h1>") && kept.contains("<a href=\"/x\">More</a>"), "{kept}");
         assert!(!kept.contains("Another headline") && !kept.contains("<script") && !kept.contains("secret"), "{kept}");
+    }
+
+    #[test]
+    fn the_title_outside_the_box_comes_back_and_the_title_of_another_story_does_not() {
+        let body = |before: &str, inside: &str| format!("<body><div><a href='/'>Home</a></div><div>{before}<div><div>{inside}<p>{STORY}</p><p>{STORY}</p></div></div></div></body>");
+        let text = main_text(&body("<header><h1>Island ferry</h1><span>by the harbour master</span></header>", ""));
+        assert!(text.starts_with("Island ferry\n") && text.contains("harbour master") && !text.contains("Home"), "{text}");
+        assert!(!main_text(&body("<div><h1>Our shop</h1></div>", "<h1>Island ferry</h1>")).contains("Our shop"), "the box has its own title");
+        let long = format!("<div><h1>Another story</h1><a href='/o'>{}</a></div>", "about a lighthouse ".repeat(100));
+        assert!(!main_text(&body(&long, "")).contains("Another story"), "a long box with a title is a story of its own");
+    }
+
+    #[test]
+    fn text_right_beside_the_box_belongs_to_it_and_a_box_of_links_does_not() {
+        let details = "Weight 4 kg, oiled oak, made in the harbour workshop, delivered within nine days, two years of guarantee on every joint.";
+        let html = |beside: &str| format!("<body><main><div><p>{STORY}</p><p>{STORY}</p></div>{beside}</main></body>");
+        let text = main_text(&html(&format!("<div>{details}</div>")));
+        assert!(text.contains("two goats") && text.trim_end().ends_with("every joint."), "{text}");
+        assert!(!main_text(&html(&format!("<div><a href='/1'>{details}</a></div>"))).contains("oiled oak"));
+    }
+
+    #[test]
+    fn a_short_row_of_links_inside_the_text_is_no_text() {
+        let text = main_text(&format!("<body><div><p>{STORY}</p><div><a href='/a'>Tw</a> <a href='/b'>Fb</a> <a href='/c'>Rss</a></div><p>{STORY} <a href='/x'>More about goats</a></p></div></body>"));
+        assert!(!text.contains("Rss") && text.contains("More about goats"), "{text}");
     }
 
     #[test]
