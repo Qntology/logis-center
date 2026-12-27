@@ -9,7 +9,7 @@ use crate::model::LogisModel;
 pub use crate::utils::link_kind::KINDS;
 use crate::utils::link_kind::{kind_of_lines, kind_of_url};
 use crate::utils::ai_utils::{detect_field_format, FieldFormat};
-use crate::utils::main_content::without_frame;
+use crate::utils::main_content::without_named_frame;
 use crate::utils::parsing::{self, PugMode};
 use crate::utils::pug_utils::{parse_pug_grid, HeaderGrid};
 
@@ -59,7 +59,7 @@ pub fn page_columns(html: &str, url: &str) -> Vec<ListColumn> {
         let columns = list_columns(&header, &grids, &rows, crossed * 2 > rows.len());
         return if columns.is_empty() { columns_from_labels(&rows, &links).0 } else { columns };
     }
-    let page = parsing::convert_to_clean_pug(&without_frame(html), PugMode::DetailMode, Some(&url.to_string()));
+    let page = parsing::convert_to_clean_pug(&without_named_frame(html), PugMode::DetailMode, Some(&url.to_string()));
     let mut columns = columns_from_labels(&[page], &[]).0;
     // 이벤트 화면 안의 "관련 상품" 표는 상품의 라벨을 갖고 있습니다. 기록 자신의 라벨이 넉넉하면 그것만 봅니다
     if columns.iter().filter(|column| !column.in_grid).count() >= MIN_LABELS {
