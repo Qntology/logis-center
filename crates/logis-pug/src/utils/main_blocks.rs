@@ -29,7 +29,7 @@ fn tag<'a>(node: &NodeRef<'a, Node>) -> &'a str {
     node.value().as_element().map_or("", |e| e.name())
 }
 
-fn unseen(node: &NodeRef<'_, Node>) -> bool {
+pub(super) fn unseen(node: &NodeRef<'_, Node>) -> bool {
     match node.value() {
         Node::Element(e) => {
             UNSEEN.contains(&e.name())
@@ -266,6 +266,12 @@ impl MainBlocks {
         }
         let last = (take(2 * width)?, take(1)?[0]);
         rest.is_empty().then_some(Self { width, mean, sd, first, layers, last, threshold })
+    }
+
+    /// 프로그램에 든 망. Common Crawl의 실제 쪽(벤치마크에 나온 사이트는 모두 뺐다)에 보조 모델이 표시한 본문을 이 파일의 수만 보고 배웠다.
+    pub fn own() -> &'static Self {
+        static OWN_NET: std::sync::OnceLock<MainBlocks> = std::sync::OnceLock::new();
+        OWN_NET.get_or_init(|| Self::from_bytes(include_bytes!("../../assets/main_blocks.f32")).expect("the net is part of the program"))
     }
 
     pub fn scores(&self, features: &[Vec<f32>]) -> Vec<f32> {
