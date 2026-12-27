@@ -109,6 +109,18 @@ fn choose_main(page: &Html) -> Option<Choice<'_>> {
 }
 
 impl Choice<'_> {
+    /// 남는 것 모두: 고른 상자들과 그 안에서 빼지 않은 것
+    fn kept(&self) -> HashSet<NodeId> {
+        let (mut out, mut open) = (HashSet::new(), self.parts.clone());
+        while let Some(n) = open.pop() {
+            if self.keeps(&n) {
+                out.insert(n.id());
+                open.extend(n.children());
+            }
+        }
+        out
+    }
+
     fn keeps(&self, n: &NodeRef<'_, Node>) -> bool {
         if n.value().is_text() || self.parts.iter().any(|part| part.id() == n.id()) {
             return true;
@@ -286,6 +298,17 @@ pub fn main_html(html: &str) -> String {
         }
     }
     out
+}
+
+/// 쪽의 글 덩어리마다 (글, [`super::main_blocks`]의 수, 규칙이 골랐는가). 작은 순환망을 가르칠 때와 쓸 때가 이것 하나를 쓴다.
+pub fn page_blocks(html: &str) -> Vec<(String, Vec<f32>, bool)> {
+    let page = Html::parse_document(html);
+    let Some(body) = Selector::parse("body").ok().and_then(|body| page.select(&body).next()) else { return Vec::new() };
+    let blocks = super::main_blocks::blocks(*body);
+    let kept = choose_main(&page).map(|choice| choice.kept()).unwrap_or_default();
+    let chosen = |block: &super::main_blocks::Block<'_>| kept.contains(&block.node.id());
+    let numbers = super::main_blocks::features(*body, &blocks, chosen);
+    blocks.into_iter().zip(numbers).map(|(block, numbers)| { let by_rule = chosen(&block); (block.text, numbers, by_rule) }).collect()
 }
 
 /// 구조를 읽는 데 쓰이는 것만 남긴다
