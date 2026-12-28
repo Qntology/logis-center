@@ -94,23 +94,23 @@ struct Choice<'a> {
     only: Option<HashSet<NodeId>>,
 }
 
-/// 규칙이 고른 글이 쪽의 글에서 이 몫에 못 미치면 규칙은 자신이 없는 것이다. 그때는 [`MainBlocks`]가 고른다
-const UNSURE: f32 = 0.5;
+/// 버리면 되찾을 수 없는 자리에서는 이 점수만 넘어도 본문일 수 있다고 본다
+const MAY_BE: f32 = 0.3;
 
-/// 쪽에서 본문을 고른다. 이 파일의 모든 문([`main_text`], [`main_html`], [`without_frame`])이 이것 하나를 쓴다.
-/// 상자의 규칙이 먼저 고르고, 규칙이 자신 없는 쪽에서만 작은 순환망에 묻는다. 망이 아무것도 고르지 않으면 규칙의 답이다.
+/// 쪽에서 본문을 고른다. 본문을 뽑는 문([`main_text`], [`main_html`], [`main_markdown`])이 모두 이것 하나를 쓴다.
+/// 상자의 규칙이 먼저 고르고, 작은 순환망([`MainBlocks`])이 그것까지 보고 덩어리마다 정한다. 망이 고른 것이 없으면 규칙의 답이다.
 fn choose_main(page: &Html) -> Option<Choice<'_>> {
+    choose_blocks(page, &|net, scores, letters| net.choose(scores, letters))
+}
+
+fn choose_blocks<'a>(page: &'a Html, choose: &dyn Fn(&MainBlocks, &[f32], &[usize]) -> Vec<bool>) -> Option<Choice<'a>> {
     let rule = choose_box(page)?;
     let body = *page.select(&Selector::parse("body").ok()?).next()?;
-    let (blocks, kept) = (main_blocks::blocks(body), rule.kept());
-    let letters = |by_rule: bool| blocks.iter().filter(|b| !by_rule || kept.contains(&b.node.id())).map(|b| b.text.chars().count()).sum::<usize>() as f32;
-    if letters(true) >= UNSURE * letters(false) {
-        return Some(rule);
-    }
-    let net = MainBlocks::own();
+    let (blocks, kept, net) = (main_blocks::blocks(body), rule.kept(), MainBlocks::own());
     let scores = net.scores(&main_blocks::features(body, &blocks, |b| kept.contains(&b.node.id())));
+    let letters: Vec<usize> = blocks.iter().map(|b| b.text.chars().count()).collect();
     let mut only = HashSet::new();
-    for (block, _) in blocks.iter().zip(&scores).filter(|(_, score)| **score > net.threshold) {
+    for (block, _) in blocks.iter().zip(choose(net, &scores, &letters)).filter(|(_, chosen)| *chosen) {
         only.extend(block.node.descendants().map(|n| n.id()));
         only.extend(block.node.ancestors().take_while(|n| n.value().is_element()).map(|n| n.id()));
     }
@@ -153,7 +153,9 @@ impl Choice<'_> {
 
     fn keeps(&self, n: &NodeRef<'_, Node>) -> bool {
         if let Some(only) = &self.only {
-            return only.contains(&n.id()) && !main_blocks::unseen(n);
+            // 고른 덩어리 사이의 빈칸도 남긴다. 빼면 이웃한 낱말이 붙는다
+            let blank = n.value().as_text().is_some_and(|t| t.trim().is_empty());
+            return blank || only.contains(&n.id()) && !main_blocks::unseen(n);
         }
         if n.value().is_text() || self.parts.iter().any(|part| part.id() == n.id()) {
             return true;
@@ -284,7 +286,7 @@ fn without_unnamed_frame(page: &mut Html) -> Option<String> {
         let found = choice.parts.iter().map(|part| plain(part.id())).sum::<usize>() as f32 >= MOST * plain(body.id()).max(1) as f32;
         let kept: HashSet<NodeId> = choice.parts.iter().map(|part| part.id()).collect();
         let path: HashSet<NodeId> = choice.parts.iter().flat_map(|part| part.ancestors()).map(|n| n.id()).chain(kept.iter().copied()).collect();
-        let seen = if found { None } else { Some(choose_main(page)?.only?) };
+        let seen = if found { None } else { Some(choose_blocks(page, &|_, scores, _| scores.iter().map(|score| *score > MAY_BE).collect())?.only?) };
         let links = link_boxes(page);
         let (mut out, mut open, mut passed) = (Vec::new(), vec![body], false);
         while let Some(n) = open.pop() {
@@ -424,6 +426,13 @@ fn escape(text: &str, attribute: bool) -> String {
 mod tests {
     use super::*;
 
+    /// 상자의 규칙만의 답: 망이 보는 수의 하나이고, 망이 아무것도 고르지 않은 쪽의 답이다
+    fn by_rule(html: &str) -> String {
+        let page = Html::parse_document(html);
+        let kept = choose_box(&page).map(|choice| choice.kept()).unwrap_or_default();
+        page.tree.nodes().filter(|n| kept.contains(&n.id())).filter_map(|n| n.value().as_text().map(|t| format!("{}\n", t.trim()))).collect()
+    }
+
     const STORY: &str = "The ferry left the harbour at six and reached the island before noon, carrying mail, two goats and a piano.";
 
     #[test]
@@ -491,7 +500,7 @@ mod tests {
 
     /// 규칙은 글이 가장 많은 상자 하나를 고르는데, 이 쪽에서는 글이 형제 상자 여럿에 고르게 나뉘어 어느 상자도 쪽을 대표하지 못한다
     #[test]
-    fn where_the_rule_is_unsure_the_net_chooses_block_by_block() {
+    fn the_net_chooses_block_by_block_and_the_app_loses_only_menus() {
         let menu: String = (0..14).map(|i| format!("<li><a href='/{i}'>Section number {i}</a></li>")).collect();
         let story: String = (0..6).map(|i| format!("<section><h2>Day {i}</h2><p>{STORY}</p><p>{STORY}</p></section>")).collect();
         let page = Html::parse_document(&format!("<body><div><ul>{menu}</ul></div><div><h1>Island diary</h1>{story}</div><div><ul>{menu}</ul></div></body>"));
@@ -509,9 +518,9 @@ mod tests {
     #[test]
     fn the_title_outside_the_box_comes_back_and_the_title_of_another_story_does_not() {
         let body = |before: &str, inside: &str| format!("<body><div><a href='/'>Home</a></div><div>{before}<div><div>{inside}<p>{STORY}</p><p>{STORY}</p></div></div></div></body>");
-        let text = main_text(&body("<header><h1>Island ferry</h1><span>by the harbour master</span></header>", ""));
+        let text = by_rule(&body("<header><h1>Island ferry</h1><span>by the harbour master</span></header>", ""));
         assert!(text.starts_with("Island ferry\n") && text.contains("harbour master") && !text.contains("Home"), "{text}");
-        assert!(!main_text(&body("<div><h1>Our shop</h1></div>", "<h1>Island ferry</h1>")).contains("Our shop"), "the box has its own title");
+        assert!(!by_rule(&body("<div><h1>Our shop</h1></div>", "<h1>Island ferry</h1>")).contains("Our shop"), "the box has its own title");
         let long = format!("<div><h1>Another story</h1><a href='/o'>{}</a></div>", "about a lighthouse ".repeat(100));
         let page = Html::parse_document(&body(&long, ""));
         let by_rule = choose_box(&page).unwrap();
@@ -537,6 +546,15 @@ mod tests {
         assert!(text.contains("Island ferry") && text.contains("section number 5") && !text.contains("either word"), "{text}");
         let inside = main_text(&format!("<body><div><h1>Island ferry</h1><p>{STORY}</p>{help}</div></body>"));
         assert!(inside.contains("either word"), "{inside}");
+    }
+
+    #[test]
+    fn words_of_neighbouring_blocks_do_not_run_together() {
+        let page = Html::parse_document(&format!("<body><div><p>{STORY}</p> <a>one</a> <a>two</a> <p>{STORY}</p></div></body>"));
+        let mut choice = choose_box(&page).unwrap();
+        choice.only = Some(page.tree.nodes().filter(|n| !n.value().is_text() || n.value().as_text().is_some_and(|t| !t.trim().is_empty())).map(|n| n.id()).collect());
+        let text: String = page.tree.nodes().filter(|n| choice.keeps(n)).filter_map(|n| n.value().as_text().map(|t| t.to_string())).collect();
+        assert!(text.contains("one two"), "{text}");
     }
 
     #[test]

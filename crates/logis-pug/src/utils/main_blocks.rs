@@ -1,4 +1,4 @@
-//! 글 덩어리마다 본문일 가능성을 매기는 작은 순환망. 규칙([`super::main_content`])이 자신 없는 쪽에서 묻는다.
+//! 글 덩어리마다 본문일 가능성을 매기는 작은 순환망. 규칙([`super::main_content`])이 고른 것도 수의 하나로 본다.
 //!
 //! 글의 내용은 보지 않는다. 덩어리마다 [`FEATURES`]가지 수(길이, 링크의 몫, 문장 부호, 제목에서의 거리, 담은 상자들의 크기 …)만 세고,
 //! 앞뒤 덩어리를 함께 보는 두 겹의 GRU가 0에서 1 사이의 점수를 낸다. 가르칠 때도 이 파일이 센 수를 쓴다(`examples/main_blocks.rs`):
@@ -217,8 +217,8 @@ pub struct MainBlocks {
     first: (Vec<f32>, Vec<f32>),
     layers: Vec<[Gru; 2]>,
     last: (Vec<f32>, f32),
-    /// 이 점수부터 본문이다
-    pub threshold: f32,
+    /// 점수를 얼마나 곧이곧대로 믿는가: 혼자 배운 망은 0이나 1에 너무 가까이 말한다
+    temper: f32,
 }
 
 fn sigmoid(x: f32) -> f32 {
@@ -245,7 +245,7 @@ impl Gru {
 }
 
 impl MainBlocks {
-    /// Little-endian: 특징의 수, 폭, 겹의 수(`u32`), 그 뒤로 `f32`: 문턱, 평균, 표준편차, 첫 표와 편향, 겹마다 앞으로와 거꾸로(네 표씩), 마지막 표와 편향.
+    /// Little-endian: 특징의 수, 폭, 겹의 수(`u32`), 그 뒤로 `f32`: 점수를 믿는 정도, 평균, 표준편차, 첫 표와 편향, 겹마다 앞으로와 거꾸로(네 표씩), 마지막 표와 편향.
     pub fn from_bytes(bytes: &[u8]) -> Option<Self> {
         let word = |at: usize| Some(u32::from_le_bytes(bytes.get(4 * at..4 * at + 4)?.try_into().ok()?) as usize);
         let (features, width, depth) = (word(0)?, word(1)?, word(2)?);
@@ -255,7 +255,7 @@ impl MainBlocks {
         let numbers: Vec<f32> = bytes[12..].chunks_exact(4).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])).collect();
         let mut rest = numbers.iter().all(|x| x.is_finite()).then_some(&numbers[..])?;
         let mut take = |n: usize| { let (head, tail) = rest.split_at_checked(n)?; rest = tail; Some(head.to_vec()) };
-        let threshold = take(1)?[0];
+        let temper = take(1)?[0];
         let (mean, sd) = (take(features)?, take(features)?);
         let first = (take(features * width)?, take(width)?);
         let mut layers = Vec::new();
@@ -265,7 +265,7 @@ impl MainBlocks {
             layers.push([one()?, one()?]);
         }
         let last = (take(2 * width)?, take(1)?[0]);
-        rest.is_empty().then_some(Self { width, mean, sd, first, layers, last, threshold })
+        rest.is_empty().then_some(Self { width, mean, sd, first, layers, last, temper })
     }
 
     /// 프로그램에 든 망. Common Crawl의 실제 쪽(벤치마크에 나온 사이트는 모두 뺐다)에 보조 모델이 표시한 본문을 이 파일의 수만 보고 배웠다.
@@ -285,6 +285,27 @@ impl MainBlocks {
             rows = ahead.into_iter().zip(behind).map(|(mut a, b)| { a.extend(b); a }).collect();
         }
         rows.iter().map(|x| sigmoid(x.iter().zip(&self.last.0).map(|(x, w)| x * w).sum::<f32>() + self.last.1)).collect()
+    }
+}
+
+impl MainBlocks {
+    /// 본문인 덩어리들. 문턱은 쪽마다 다르다: 점수가 높은 것부터 더해 가며, 기대되는 F1이 가장 높은 데서 멈춘다.
+    /// 뚜렷한 글이 많은 쪽에서는 어중간한 덩어리를 버리고, 모두가 어중간한 쪽(기록이나 강좌의 긴 목록)에서는 함께 남긴다.
+    pub fn choose(&self, scores: &[f32], letters: &[usize]) -> Vec<bool> {
+        let sure = |s: f32| { let s = s.clamp(1e-4, 1.0 - 1e-4); sigmoid(self.temper * (s / (1.0 - s)).ln()) as f64 };
+        let mut order: Vec<(usize, f64, f64)> = scores.iter().zip(letters).enumerate().map(|(k, (s, n))| (k, sure(*s), *n as f64)).collect();
+        order.sort_by(|a, b| b.1.total_cmp(&a.1));
+        let hoped: f64 = order.iter().map(|(_, p, n)| p * n).sum();
+        let (mut right, mut all, mut best) = (0.0, 0.0, (0.0, 0));
+        for (taken, (_, p, n)) in order.iter().enumerate() {
+            right += p * n;
+            all += n;
+            let f1 = 2.0 * right / (all + hoped).max(1e-9);
+            if f1 > best.0 { best = (f1, taken + 1) }
+        }
+        let mut out = vec![false; scores.len()];
+        for (k, ..) in &order[..best.1] { out[*k] = true }
+        out
     }
 }
 
@@ -326,10 +347,18 @@ mod tests {
             let wave = ((r * FEATURES + c) as f64 * (0.37 + 161 as f64 * 0.011) + r as f64).sin();
             (net.mean[c] as f64 + net.sd[c] as f64 * wave * 0.6) as f32
         }).collect()).collect();
-        let taught = [0.01433, 0.02154, 0.12993, 0.57459, 0.77301, 0.74004, 0.63368, 0.48697, 0.36136];
+        let taught = [0.00883, 0.01174, 0.03282, 0.09432, 0.18809, 0.26345, 0.24852, 0.14825, 0.08511];
         for (mine, there) in net.scores(&rows).iter().zip(taught) {
             assert!((mine - there).abs() < 1e-4, "{mine} here, {there} there");
         }
+    }
+
+    #[test]
+    fn the_threshold_is_the_one_of_the_page() {
+        let net = MainBlocks::own();
+        assert_eq!(net.choose(&[0.98, 0.35, 0.97, 0.02], &[400, 40, 400, 200]), [true, false, true, false], "clear text beside a doubtful line");
+        assert_eq!(net.choose(&[0.35, 0.33, 0.34, 0.01], &[100, 100, 100, 100]), [true, true, true, false], "a page where everything is doubtful");
+        assert!(net.choose(&[], &[]).is_empty());
     }
 
     #[test]
