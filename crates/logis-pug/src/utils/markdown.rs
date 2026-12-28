@@ -285,7 +285,7 @@ fn line(node: NodeRef<'_, Node>, keeps: &dyn Fn(&NodeRef<'_, Node>) -> bool) -> 
             Err(mark) => { out.push(mark); continue }
         };
         match n.value() {
-            Node::Text(t) => out.push_str(t),
+            Node::Text(t) if keeps(&n) => out.push_str(t),
             Node::Element(e) if keeps(&n) => {
                 let apart = BLOCKS.contains(&e.name()) || e.name() == "br";
                 let marks = if apart { Some((' ', ' ')) } else { raised(&n) };
@@ -360,8 +360,8 @@ fn pieces<'a>(cell: NodeRef<'a, Node>, keeps: &dyn Fn(&NodeRef<'_, Node>) -> boo
         match step {
             Err(mark) => now.push(mark),
             Ok(n) => match n.value() {
+                _ if !keeps(&n) => {}
                 Node::Text(t) => now.push_str(&t.replace(['\n', '\r', '\t'], " ")),
-                Node::Element(_) if !keeps(&n) => {}
                 Node::Element(e) if e.name() == "br" => now.push('\n'),
                 Node::Element(e) if e.name() == "table" => {
                     if shows(&n, keeps) {
@@ -459,12 +459,12 @@ pub fn write(parts: &[NodeRef<'_, Node>], keeps: &dyn Fn(&NodeRef<'_, Node>) -> 
             Step::Mark(mark) => { now.push(mark); continue }
             Step::Read(n) => n,
         };
+        if !keeps(&n) {
+            continue;
+        }
         if let Node::Text(t) = n.value() {
             // 원문의 줄바꿈은 빈칸이다. 줄을 바꾸는 것은 `br`뿐이다
             now.push_str(&t.replace(['\n', '\r', '\t'], " "));
-            continue;
-        }
-        if !keeps(&n) {
             continue;
         }
         let name = tag(&n);

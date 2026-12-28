@@ -362,13 +362,16 @@ pub fn without_named_frame(html: &str) -> String {
 /// 본문의 글. 글 조각마다 한 줄이다.
 pub fn main_text(html: &str) -> String {
     let page = Html::parse_document(html);
-    let Some(choice) = choose_main(&page) else { return String::new() };
+    choose_main(&page).map(|choice| as_text(&choice)).unwrap_or_default()
+}
+
+fn as_text(choice: &Choice<'_>) -> String {
     let mut out = String::new();
     let mut open: Vec<_> = choice.parts.iter().rev().copied().collect();
     while let Some(n) = open.pop() {
         if let Node::Text(t) = n.value() {
             let text = t.trim();
-            if !text.is_empty() {
+            if !text.is_empty() && choice.keeps(&n) {
                 out.push_str(text);
                 out.push('\n');
             }
@@ -381,19 +384,23 @@ pub fn main_text(html: &str) -> String {
 
 /// 본문을 구조(제목, 목록, 표)가 살아 있는 HTML로 낸다. 고르는 것은 [`main_text`]와 같다.
 pub fn main_html(html: &str) -> String {
+    let page = Html::parse_document(html);
+    choose_main(&page).map(|choice| as_html(&choice)).unwrap_or_default()
+}
+
+fn as_html(choice: &Choice<'_>) -> String {
     enum Step<'a> {
         Open(NodeRef<'a, Node>),
         Close(&'a str),
     }
-    let page = Html::parse_document(html);
-    let Some(choice) = choose_main(&page) else { return String::new() };
     let mut out = String::new();
     let mut steps: Vec<_> = choice.parts.iter().rev().copied().map(Step::Open).collect();
     while let Some(step) = steps.pop() {
         match step {
             Step::Close(name) => out.extend(["</", name, ">"]),
             Step::Open(n) => match n.value() {
-                Node::Text(t) => out.push_str(&escape(t, false)),
+                // 고른 상자 안에 그냥 놓인 글도 망이 버렸으면 버린다
+                Node::Text(t) if choice.keeps(&n) => out.push_str(&escape(t, false)),
                 Node::Element(e) if choice.keeps(&n) => {
                     let name = if e.name() == "body" { "div" } else { e.name() };
                     out.extend(["<", name]);
@@ -531,6 +538,8 @@ mod tests {
         let mean = |menu: bool| { let s: Vec<f32> = blocks.iter().zip(&scores).filter(|(b, _)| b.text.starts_with("Section") == menu).map(|(_, s)| *s).collect(); s.iter().sum::<f32>() / s.len() as f32 };
         assert!(mean(false) > 2.0 * mean(true), "text {} against menu {}", mean(false), mean(true));
         assert!(choice.kept().len() > 10);
+        let text = main_text(&page.html());
+        assert!(text.contains("Island diary") && text.matches("two goats").count() == 12 && !text.contains("Section number"), "{text}");
         let read = without_frame(&page.html());
         assert!(!read.contains("Section number") && (0..6).all(|i| read.contains(&format!("Day {i}"))) && read.contains("Island diary"), "the app loses the menus and nothing else: {read}");
     }
@@ -566,6 +575,16 @@ mod tests {
         assert!(text.contains("Island ferry") && text.contains("section number 5") && !text.contains("either word"), "{text}");
         let inside = main_text(&format!("<body><div><h1>Island ferry</h1><p>{STORY}</p>{help}</div></body>"));
         assert!(inside.contains("either word"), "{inside}");
+    }
+
+    #[test]
+    fn loose_text_that_was_not_chosen_is_written_nowhere() {
+        let page = Html::parse_document(&format!("<body><div>Home | News | Shop<p>{STORY}</p> <p>{STORY}</p>Share this</div></body>"));
+        let mut choice = choose_box(&page).unwrap();
+        choice.only = Some(page.tree.nodes().filter(|n| n.value().is_element() || n.parent().is_some_and(|p| tag(&p) == "p")).map(|n| n.id()).collect());
+        for said in [as_text(&choice), as_html(&choice), super::super::markdown::write(&choice.parts, &|n| choice.keeps(n), false)] {
+            assert!(said.matches("two goats").count() == 2 && !said.contains("News") && !said.contains("Share"), "{said}");
+        }
     }
 
     #[test]
