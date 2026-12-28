@@ -30,6 +30,9 @@ import {
     syncCommerceInBackground
 } from "./modes/commerce";
 
+// 앱이 문서로 읽는 형식. 읽는 쪽은 lv-doc 의 parse_docs_bytes 와 logis-parsers 이고, 여기 없는 형식은 고르기 창에 보이지 않고 그림으로 취급됩니다
+const DOCUMENT_EXTENSIONS = ['pdf', 'doc', 'docx', 'xls', 'xlsx', 'xlsm', 'hwp', 'hwpx', 'txt', 'csv', 'html', 'htm', 'mhtml', 'mht', 'xml'];
+
 
 type CanonKind = 'id' | 'num' | 'bool' | 'tags' | 'free';
 
@@ -3033,7 +3036,7 @@ btnExtract?.addEventListener("click", async () => {
 
                 if (currentImage) {
                     const ext = currentImage.split('.').pop()?.toLowerCase() || '';
-                    const isDocument = ['pdf', 'doc', 'docx', 'xls', 'xlsx', 'hwpx', 'txt', 'csv'].includes(ext);
+                    const isDocument = DOCUMENT_EXTENSIONS.includes(ext);
 
                     const contents = await readFile(currentImage);
                     const blob = new Blob([contents]);
@@ -3057,7 +3060,7 @@ btnExtract?.addEventListener("click", async () => {
                 let extractionType = "html_extraction";
                 if (currentImage) {
                     const ext = currentImage.split('.').pop()?.toLowerCase() || '';
-                    const isDocument = ['pdf', 'doc', 'docx', 'xls', 'xlsx', 'hwpx', 'txt', 'csv'].includes(ext);
+                    const isDocument = DOCUMENT_EXTENSIONS.includes(ext);
                     extractionType = isDocument ? "document_extraction" : "image_extraction";
                 }
 
@@ -3117,7 +3120,7 @@ btnExtract?.addEventListener("click", async () => {
             } else {
                 if (currentImage) {
                     const ext = currentImage.split('.').pop()?.toLowerCase() || '';
-                    const isDocument = ['pdf', 'doc', 'docx', 'xls', 'xlsx', 'hwpx', 'txt', 'csv'].includes(ext);
+                    const isDocument = DOCUMENT_EXTENSIONS.includes(ext);
                     const taskTypeStr = isDocument ? "document_extraction" : "image_extraction";
                     const logPrefix = isDocument ? "DOCUMENT" : "IMAGE";
 
@@ -4709,7 +4712,7 @@ function setupDataChannel(channel: RTCDataChannel) {
                     console.log("[WebRTC] Saved mobile upload to:", fullPath);
                     const taskId = `task_mobile_${Date.now()}`;
                     const mobileExt = String(msg.name || "").split('.').pop()?.toLowerCase() || '';
-                    const isMobileDocument = ['pdf', 'doc', 'docx', 'xls', 'xlsx', 'hwpx', 'txt', 'csv'].includes(mobileExt);
+                    const isMobileDocument = DOCUMENT_EXTENSIONS.includes(mobileExt);
                     const mobileTaskType = isMobileDocument ? "document_extraction" : "image_extraction";
                     const mobileRefHash = await hashId(fullPath);
 
@@ -5728,7 +5731,7 @@ async function handleImageUpload(path: string) {
         
         try {
             const ext = path.split('.').pop()?.toLowerCase() || '';
-            const isDocument = ['pdf', 'doc', 'docx', 'xls', 'xlsx', 'hwpx', 'txt', 'csv'].includes(ext);
+            const isDocument = DOCUMENT_EXTENSIONS.includes(ext);
 
             if (isDocument) {
                 // 문서는 아이콘 형태나 텍스트(확장자) 표시
@@ -5790,7 +5793,7 @@ navUploadBtn?.addEventListener("click", async () => {
     const file = await open({ 
         multiple: false, 
         filters: [
-            { name: 'Supported Files', extensions: ['png', 'jpg', 'jpeg', 'pdf', 'doc', 'docx', 'xls', 'xlsx', 'hwpx', 'txt', 'csv'] }
+            { name: 'Supported Files', extensions: ['png', 'jpg', 'jpeg', ...DOCUMENT_EXTENSIONS] }
         ] 
     });
     if (file) await handleImageUpload(file as string);

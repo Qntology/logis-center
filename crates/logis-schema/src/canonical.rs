@@ -94,13 +94,14 @@ pub fn says_yes_or_no(raw: &str) -> bool {
     std::iter::once(raw).chain(raw.split_whitespace()).any(|w| matches!(w.trim(), "0" | "1") || truthy_word(w) || falsy_word(w))
 }
 
+const FULL_STARS: [char; 3] = ['★', '⭐', '🌟'];
+
 /// 별점: `★★★★☆` 는 4, `4.5 / 5` · `4,5 von 5` · `4점` 은 앞의 수입니다. 열을 넘는 수, 금액, 날짜, 번호는 별점이 아닙니다
 pub fn rating_of(raw: &str) -> Option<f64> {
-    const FULL: [char; 3] = ['★', '⭐', '🌟'];
     let text = raw.trim();
-    if text.contains(FULL) {
+    if text.contains(FULL_STARS) {
         let half = text.contains(['½', '⯪', '⯨']);
-        return Some(text.chars().filter(|c| FULL.contains(c)).count() as f64 + if half { 0.5 } else { 0.0 }).filter(|n| *n <= 10.0);
+        return Some(text.chars().filter(|c| FULL_STARS.contains(c)).count() as f64 + if half { 0.5 } else { 0.0 }).filter(|n| *n <= 10.0);
     }
     if text.chars().count() > 24 || text.contains(['$', '€', '£', '¥', '₩', '%', ':']) || iso_to_epoch_ms(text).is_some() {
         return None;
@@ -214,6 +215,13 @@ pub fn relay_type_family(t: &str) -> String {
         "coupon" | "event" => "event".to_string(),
         other => other.to_string(),
     }
+}
+
+/// 이 유형의 기록에서 연결로 읽지 않는 칸: 제 유형의 칸이다. 쿠폰과 이벤트는 한 칸(`event`)을 나눠 쓰는 두 유형이라,
+/// 쿠폰의 `event`는 그 쿠폰을 쓰는 이벤트이고 이벤트의 `event`는 그 이벤트의 쿠폰이다. 그래서 둘에게는 그런 칸이 없다.
+pub fn relay_own_key(t: &str) -> String {
+    let family = relay_type_family(t);
+    if family == "event" { String::new() } else { family }
 }
 
 pub fn relay_type_matches(expected: &str, found: &serde_json::Value) -> bool {
@@ -405,7 +413,7 @@ pub fn relay_edges(doc: &serde_json::Value) -> Vec<(String, u32)> {
         None => return out,
     };
     let own_type = obj.get("type").and_then(|v| v.as_str()).unwrap_or("");
-    let own_family = relay_type_family(own_type);
+    let own_family = relay_own_key(own_type);
     let own_code = own_type.trim().to_uppercase();
     for key in RELAY_LINK_KEYS.iter() {
         if *key == own_family.as_str() {
@@ -441,12 +449,35 @@ pub fn relay_edges(doc: &serde_json::Value) -> Vec<(String, u32)> {
     out
 }
 
+/// 상세 화면이 여럿으로 이어 둔 칸(주문의 상품들)을 목록의 줄이 지우지 않게 합니다. 목록은 대표 하나의 번호나 이름만 보여 주므로,
+/// 목록이 말하지 않은 나머지가 풀렸다는 뜻이 아닙니다. 목록이 가리킨 기록이 저장된 묶음에 없으면 묶음에 더합니다.
+pub fn keep_tied_lists(prior: &serde_json::Value, merged: &mut serde_json::Value, page_type: &str) -> Vec<String> {
+    let own = relay_own_key(page_type);
+    let Some(obj) = merged.as_object_mut() else { return Vec::new() };
+    let mut kept = Vec::new();
+    for key in RELAY_LINK_KEYS.iter().filter(|key| **key != own.as_str()) {
+        let Some(stored) = prior.get(*key).and_then(|v| v.as_array()) else { continue };
+        let index_of = |v: &serde_json::Value| relay_ref_index(Some(v)).or_else(|| relay_ref_index(v.get("index")));
+        if !stored.iter().any(|v| index_of(v).is_some()) || obj.get(*key).is_some_and(|v| v.is_array()) {
+            continue;
+        }
+        let mut all = stored.clone();
+        if let Some(named) = relay_ref_index(obj.get(*key)).filter(|named| !stored.iter().any(|v| index_of(v) == Some(*named))) {
+            // 묶음의 모양을 따릅니다: 번호들이면 번호로, 기록들이면 기록으로
+            all.push(if stored.iter().all(|v| v.is_object()) { serde_json::json!({ "index": named }) } else { serde_json::Value::from(named) });
+        }
+        obj.insert(key.to_string(), serde_json::Value::Array(all));
+        kept.push(key.to_string());
+    }
+    kept
+}
+
 pub fn keep_relay_index(
     prior: &serde_json::Value,
     merged: &mut serde_json::Value,
     page_type: &str,
 ) -> Vec<(String, u32)> {
-    let own = relay_type_family(page_type);
+    let own = relay_own_key(page_type);
     let mut kept: Vec<(String, u32)> = Vec::new();
     let obj = match merged.as_object_mut() {
         Some(o) => o,
@@ -645,6 +676,10 @@ pub fn is_missing_marker(s: &str) -> bool {
     let raw = s.trim();
     if is_zero_date(raw) {
         return true;
+    }
+    // 별에는 글자도 숫자도 없지만 `★★★★☆`는 값입니다. 뽑힌 별점이 저장 직전에 모두 버려지고 있었습니다
+    if raw.contains(FULL_STARS) {
+        return false;
     }
     let t = fold_word(raw);
     t.is_empty() || MISSING_WORDS.iter().any(|w| *w == t)

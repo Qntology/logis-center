@@ -82,6 +82,13 @@ pub fn sanitize_llm_input(text: &str) -> String {
     cleaned.replace("<|", "< |").replace("|>", "| >")
 }
 
+/// 상세 화면에서 필드를 읽을 쪽. 웹 쪽이면 사이트의 틀을 먼저 벗기고 다듬습니다: 틀이라고 밝히는 말(`role`)과 숨긴 표시(`style`, `hidden`)는
+/// 다듬으면 사라집니다. 사무 문서에는 메뉴가 없으므로 글의 분포로 상자를 고르지 않고, 밝힌 틀만 벗깁니다.
+pub fn record_page(raw_html: &str, is_document: bool) -> String {
+    use crate::utils::main_content::{without_frame, without_named_frame};
+    if is_document { without_named_frame(&pre_clean_html(raw_html)) } else { pre_clean_html(&without_frame(raw_html)) }
+}
+
 pub fn pre_clean_html(html: &str) -> String {
     // 0. 역할(role)로만 그린 격자를 진짜 표로. 역할은 아래에서 지워집니다
     let with_tables = crate::utils::role_tables::tables_from_roles(html);
@@ -92,9 +99,13 @@ pub fn pre_clean_html(html: &str) -> String {
     let html = re_comm.replace_all(html, "");
 
     // 2. 불필요한 태그 및 내부 콘텐츠 통째로 제거
-    // JS filter list: script, style, link, noscript, iframe, svg
-    let re_tags = Regex::new(r"(?is)<(script|style|link|noscript|iframe|svg)\b[^>]*>.*?</(script|style|link|noscript|iframe|svg)>").unwrap();
-    let html = re_tags.replace_all(&html, "");
+    // 태그마다 제 닫는 태그까지만 지웁니다. <link>에는 닫는 태그가 없습니다: 본문 안의 <link itemprop=…>를 상자로 보면
+    // 그 뒤의 글이 다음 </script>까지 통째로 사라집니다. 홑 <link>는 3에서 지웁니다
+    let mut html = html.into_owned();
+    for name in ["script", "style", "noscript", "iframe", "svg"] {
+        let whole = Regex::new(&format!(r"(?is)<{name}\b[^>]*>.*?</{name}\s*>")).unwrap();
+        html = whole.replace_all(&html, "").into_owned();
+    }
 
     // 3. 단일 태그 및 불필요한 메타 태그 정리 (input은 제외하고 보존)
     // 🌟 [BR WORD GAP] <br> 은 화면에서 낱말을 가르므로 공백으로 바꿉니다. 지우기만 하면 '마포구<br>합정로' 가 '마포구합정로' 가 됩니다.
@@ -2393,6 +2404,31 @@ pub fn trading_envelope(team: &str, doc_type: &str, data: &Value, fallback_id: &
 
 #[cfg(test)]
 mod tests {
+    /// 가게들은 상품의 사실을 <link itemprop>으로 적습니다. 닫는 태그가 없는데도 있는 것으로 보아, 그 뒤의 값이 다음 </script>까지 사라졌습니다
+    #[test]
+    fn what_stands_behind_a_link_in_the_page_stays() {
+        let html = "<body><div itemscope><h1>Oak stool</h1><link itemprop=\"availability\" href=\"https://schema.org/InStock\"><p>Price $42.10</p><p>Weight 4 kg</p>\
+                    <script>var x = '</style>'; hidden_code()</script><p>Made in Porto</p><style>.a{color:red}</style><svg><title>icon words</title></svg><p>Ships in 9 days</p></div></body>";
+        let page = super::pre_clean_html(html);
+        for kept in ["Oak stool", "$42.10", "4 kg", "Porto", "9 days"] {
+            assert!(page.contains(kept), "{kept} is missing in {page}");
+        }
+        for gone in ["hidden_code", "color:red", "icon words", "schema.org"] {
+            assert!(!page.contains(gone), "{gone} is still in {page}");
+        }
+    }
+
+    #[test]
+    fn a_web_page_loses_its_menu_by_its_role_and_an_office_document_loses_nothing() {
+        let story = "The ferry left the harbour at six and reached the island before noon, carrying mail, two goats and a piano. ".repeat(3);
+        let web = format!("<body><div role='navigation'><a href='/a'>Orders</a></div><div><h1>Order 7</h1><p>{story}</p></div></body>");
+        let page = super::record_page(&web, false);
+        assert!(page.contains("Order 7") && page.contains("two goats") && !page.contains("Orders"), "the role is read before it is taken off: {page}");
+        let document = format!("<html><body><div><p>Ref. 20-118</p></div><div><p>{story}</p><p>{story}</p></div><div><p>Signed: M. Duarte</p></div></body></html>");
+        let kept = super::record_page(&document, true);
+        assert!(kept.contains("Ref. 20-118") && kept.contains("M. Duarte"), "{kept}");
+    }
+
     #[test]
     fn a_card_keeps_its_labels_apart_from_their_values() {
         let card = |n: usize| format!("<li class=\"card\"><b>Mug {n}</b><ul><li><span>Total</span> <b>{n}8 $</b></li></ul></li>");

@@ -19,6 +19,8 @@ pub mod utils {
     pub mod ai_utils;
     pub mod json_parse;
     pub mod json_utils;
+    pub mod main_blocks;
+    pub mod markdown;
     pub mod main_content;
     pub mod value_fit;
     pub mod nl_convert;

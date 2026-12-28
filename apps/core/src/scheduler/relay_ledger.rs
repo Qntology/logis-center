@@ -4,7 +4,7 @@ use crate::scheduler::{entity_bcc, entity_id, entity_key_index, normalize_entity
 use crate::scheduler::indexing::save_item;
 use crate::utils::canonical::{
     is_relay_placeholder, ledger_delta, ledger_prior, relay_edge_target, relay_edges, relay_establishes,
-    relay_key_for_type, relay_ref_index, relay_type_family, LedgerPrior, LEDGER_KEY,
+    relay_key_for_type, relay_own_key, relay_ref_index, relay_type_family, LedgerPrior, LEDGER_KEY,
     LEDGER_PLACEHOLDER_DELTA, RELAY_BOUND_KEY, RELAY_LINK_KEYS, RELAY_ORIGIN_KEY, RELAY_TRANSIENT_KEYS,
 };
 
@@ -216,7 +216,7 @@ pub fn bind_url_relays(item: &mut Value, link: &str, team_id: &str, cc: &str) ->
 }
 
 pub fn settle_relay_keys(item: &mut Value, page_type: &str) -> Vec<String> {
-    let own = relay_type_family(page_type);
+    let own = relay_own_key(page_type);
     let mut moved: Vec<String> = Vec::new();
     let obj = match item.as_object_mut() {
         Some(o) => o,
@@ -248,7 +248,7 @@ pub fn settle_relay_keys(item: &mut Value, page_type: &str) -> Vec<String> {
 }
 
 fn collect_forward_refs(item: &Value, page_type: &str, bound: &[String]) -> Vec<ForwardRef> {
-    let own = relay_type_family(page_type);
+    let own = relay_own_key(page_type);
     let mut out: Vec<ForwardRef> = Vec::new();
     for key in RELAY_LINK_KEYS.iter() {
         if *key == own.as_str() {
