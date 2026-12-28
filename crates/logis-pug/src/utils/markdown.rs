@@ -3,7 +3,8 @@
 //! - 수식은 쪽이 LaTeX로 갖고 있으면 그대로 `$…$`로 적는다. 화면에 그린 모양(KaTeX, MathJax)은 같은 식을 여러 번 담으므로 한 번만 읽는다.
 //! - 가격의 `$`는 수식이 아니므로 `\$`로 적는다. 그러지 않으면 "$5 … $9" 사이가 통째로 수식이 된다.
 //! - 칸을 합치지 않은 표는 Markdown 표로, 합쳤거나 표 안에 표가 있으면 HTML 표로 적는다. Markdown에는 합친 칸이 없다.
-//! - `pre`는 줄바꿈까지 그대로 둔다.
+//! - `pre`는 줄바꿈까지 그대로 둔다. 제 줄을 혼자 차지한 `code`도 그렇다.
+//! - 위첨자와 아래첨자는 태그로 남긴다: 빼면 10의 -27제곱이 10-27이 된다.
 
 use super::main_content::NodeId;
 use ego_tree::NodeRef;
@@ -12,6 +13,10 @@ use scraper::{node::Text, Html, Node};
 /// 수식의 앞뒤. 글을 다듬는 동안 다른 글자와 섞이지 않게 아무도 쓰지 않는 글자로 둔다
 const MATH: (char, char) = ('\u{E000}', '\u{E001}');
 const DISPLAY: (char, char) = ('\u{E002}', '\u{E003}');
+/// 글 속의 코드와, 위첨자와 아래첨자의 앞뒤. 같은 까닭으로 끝에 가서야 제 모양을 얻는다
+const CODE: (char, char) = ('\u{E004}', '\u{E005}');
+const SUP: (char, char) = ('\u{E006}', '\u{E007}');
+const SUB: (char, char) = ('\u{E008}', '\u{E009}');
 
 /// 새 덩어리를 시작하는 태그. 여기 없는 것은, 이름을 모르는 태그까지, 글 속에 선다: 브라우저가 그렇게 그린다
 const BLOCKS: &[&str] = &[
@@ -146,14 +151,40 @@ fn latex(node: NodeRef<'_, Node>) -> String {
     }
 }
 
+/// 식 속의 글(`\text{…}`)을 뺀 나머지. 괄호는 겹칠 수 있다: `\frac{\text { won }}{2}`
+fn without_words(said: &str) -> String {
+    let mut out = String::new();
+    let mut open = said;
+    while let Some((at, word)) = ["\\text", "\\begin", "\\end", "\\mbox", "\\mathrm", "\\operatorname"].iter().filter_map(|word| open.find(word).map(|at| (at, word))).min() {
+        out.push_str(&open[..at]);
+        let rest = &open[at + word.len()..];
+        let Some(begin) = rest.find('{') else { open = rest; continue };
+        let mut deep = 0;
+        let end = rest[begin..].char_indices().find(|(_, c)| { deep += match c { '{' => 1, '}' => -1, _ => 0 }; deep == 0 }).map_or(rest.len(), |(end, _)| begin + end + 1);
+        out.push(' ');
+        open = &rest[end..];
+    }
+    out + open
+}
+
+/// 중괄호 밖의 글. `P_{total}`이나 `\frac{distance}{time}`의 낱말은 이어지는 글이 아니라 식의 이름이다
+fn outside_braces(said: &str) -> String {
+    let mut deep = 0i32;
+    said.chars().map(|c| { deep += match c { '{' => 1, '}' => -1, _ => 0 }; if deep > 0 || c == '}' { ' ' } else { c } }).collect()
+}
+
 /// 가격의 `$`를 `\$`로 적는다. 짝이 맞고 그 사이가 식으로 보이는 것만 수식으로 남긴다.
-fn with_dollars(text: &str) -> String {
+/// `dollars`: 쪽이 달러 사이를 식으로 그린다. 그때는 `$N(N-1)/2$`처럼 LaTeX의 표시가 없어도 식이다. 값을 적은 달러는 글자나 숫자에 붙어 있거나 숫자를 이끈다
+fn with_dollars(text: &str, dollars: bool) -> String {
     let marks: Vec<usize> = text.char_indices().filter(|(at, c)| *c == '$' && !text[..*at].ends_with('\\')).map(|(at, _)| at).collect();
-    let math = |said: &str| {
+    let math = |from: usize, to: usize| {
+        let said = &text[from + 1..to];
         let inside = said.trim();
         // 낱말이 이어지면 글이다: `$wp_error를 넘기고 … $post`. 식 속의 글은 `\text{…}` 안에 있다
-        let words = inside.split(['{', '}']).step_by(2).flat_map(str::split_whitespace).filter(|w| w.chars().count() > 3 && w.chars().all(char::is_alphabetic)).count();
-        words < 3 && said.len() == said.trim_end().len() && !inside.is_empty() && !inside.contains('\n') && (inside.contains(['\\', '^', '_', '{', '=']) || inside.chars().count() == 1 && inside.chars().all(char::is_alphabetic))
+        let words = outside_braces(&without_words(inside)).split_whitespace().filter(|w| w.chars().count() > 3 && w.chars().all(char::is_alphabetic)).count();
+        let drawn = || dollars && !text[..from].ends_with(char::is_alphanumeric) && !text[to + 1..].starts_with(char::is_alphanumeric) && !said.starts_with(' ')
+            && !said.contains([SUP.0, SUP.1, SUB.0, SUB.1]) && !(said.starts_with(|c: char| c.is_ascii_digit()) && said.split(|c: char| !c.is_alphabetic()).any(|w| w.chars().count() > 1));
+        words < 3 && said.len() == said.trim_end().len() && !inside.is_empty() && !inside.contains('\n') && (inside.contains(['\\', '^', '_', '{', '=']) || inside.chars().count() == 1 && inside.chars().all(char::is_alphabetic) || drawn())
     };
     let (mut out, mut from, mut k) = (String::with_capacity(text.len() + 8), 0, 0);
     while k < marks.len() {
@@ -161,7 +192,7 @@ fn with_dollars(text: &str) -> String {
         let width = if wide { 2 } else { 1 };
         let end = (k + width..marks.len()).find(|&j| !wide || marks.get(j + 1) == Some(&(marks[j] + 1)));
         out.push_str(&text[from..marks[k]]);
-        match end.filter(|&j| wide && !text[marks[k] + 2..marks[j]].contains("\n\n") && text[marks[k] + 2..marks[j]].contains(['\\', '^', '_', '=']) || !wide && math(&text[marks[k] + 1..marks[j]])) {
+        match end.filter(|&j| wide && !text[marks[k] + 2..marks[j]].contains("\n\n") && text[marks[k] + 2..marks[j]].contains(['\\', '^', '_', '=']) || !wide && math(marks[k], marks[j])) {
             Some(j) => {
                 from = marks[j] + width;
                 out.push_str(&text[marks[k]..from]);
@@ -193,7 +224,21 @@ fn bracketed(text: &str) -> String {
     out
 }
 
-fn settle(text: &str) -> String {
+/// 표시해 둔 것에 제 모양을 준다. 코드 안의 달러와 괄호는 식이 아니라 코드다.
+fn settle(text: &str, dollars: bool) -> String {
+    let mut out = String::new();
+    let mut open = text;
+    while let Some(at) = open.find(CODE.0) {
+        let inside = &open[at + CODE.0.len_utf8()..];
+        let end = inside.find(CODE.1).unwrap_or(inside.len());
+        out.push_str(&formulas(&open[..at], dollars));
+        out.extend(["`", &inside[..end], "`"]);
+        open = inside.get(end + CODE.1.len_utf8()..).unwrap_or("");
+    }
+    out + &formulas(open, dollars)
+}
+
+fn formulas(text: &str, dollars: bool) -> String {
     let text: &str = &bracketed(text);
     let mut out = String::new();
     let mut open = text;
@@ -202,11 +247,11 @@ fn settle(text: &str) -> String {
         let (begin, close, sign) = if wide { (DISPLAY.0, DISPLAY.1, "$$") } else { (MATH.0, MATH.1, "$") };
         let inside = &open[at + begin.len_utf8()..];
         let end = inside.find(close).unwrap_or(inside.len());
-        out.push_str(&with_dollars(&open[..at]));
+        out.push_str(&with_dollars(&open[..at], dollars));
         out.extend([sign, inside[..end].trim(), sign]);
         open = inside.get(end + close.len_utf8()..).unwrap_or("");
     }
-    out + &with_dollars(open)
+    out + &with_dollars(open, dollars)
 }
 
 /// 여러 빈칸을 하나로. 줄은 지킨다.
@@ -214,18 +259,59 @@ fn tidy(text: &str) -> String {
     text.split('\n').map(|line| line.split_whitespace().collect::<Vec<_>>().join(" ")).filter(|line| !line.is_empty()).collect::<Vec<_>>().join("\n")
 }
 
+/// 위첨자나 아래첨자의 앞뒤. 글이 없으면 표시도 없다
+fn raised(node: &NodeRef<'_, Node>) -> Option<(char, char)> {
+    let marks = match tag(node) { "sup" => SUP, "sub" => SUB, _ => return None };
+    if node.descendants().skip(1).any(|d| BLOCKS.contains(&tag(&d))) {
+        return None;
+    }
+    node.descendants().any(|d| d.value().as_text().is_some_and(|t| !t.trim().is_empty())).then_some(marks)
+}
+
+fn with_raised(text: &str) -> String {
+    let mut out = text.to_string();
+    for (mark, said) in [(SUP.0, "<sup>"), (SUP.1, "</sup>"), (SUB.0, "<sub>"), (SUB.1, "</sub>")] {
+        if out.contains(mark) { out = out.replace(mark, said) }
+    }
+    out
+}
+
+/// 글 전체를 코드의 글꼴로 적은 쪽에서는 `code`가 제목과 문단을 품는다. 그것은 코드가 아니다
+fn holds_blocks(node: &NodeRef<'_, Node>) -> bool {
+    node.descendants().skip(1).any(|d| matches!(tag(&d), "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "p" | "ul" | "ol" | "table" | "pre" | "blockquote"))
+}
+
+/// 목록 한 줄의 첫 조각인가: 줄표가 아직 쓰이지 않았다
+fn first_of_item(lists: &[String], now: &str) -> bool {
+    now.trim().is_empty() && lists.last().is_some_and(|mark| !mark.is_empty())
+}
+
+/// 제 줄을 혼자 차지한 `code`인가. 칸이나 목록, 제목의 짧은 이름은 글이다. 원문에서 줄이 넘어갔을 뿐인 글 속의 코드도 글이다: HTML에서 그 줄바꿈은 빈칸이다
+fn stands_alone(node: &NodeRef<'_, Node>) -> bool {
+    let (said, lines) = (all_text(*node), code(*node).lines().filter(|l| !l.trim().is_empty()).count());
+    let Some(around) = node.ancestors().find(|a| BLOCKS.contains(&tag(a))) else { return lines > 1 };
+    if lines > 2 || lines == 2 && all_text(around).trim() == said.trim() {
+        return true;
+    }
+    matches!(tag(&around), "p" | "div" | "center" | "figure" | "blockquote" | "section") && all_text(around).trim() == said.trim()
+}
+
 /// 상자의 글을 한 줄로 잇는다. 덩어리가 바뀌는 곳에는 빈칸을 둔다.
 fn line(node: NodeRef<'_, Node>, keeps: &dyn Fn(&NodeRef<'_, Node>) -> bool) -> String {
-    let (mut out, mut open) = (String::new(), vec![Some(node)]);
+    let (mut out, mut open) = (String::new(), vec![Ok(node)]);
     while let Some(step) = open.pop() {
-        let Some(n) = step else { out.push(' '); continue };
+        let n = match step {
+            Ok(n) => n,
+            Err(mark) => { out.push(mark); continue }
+        };
         match n.value() {
-            Node::Text(t) => out.push_str(t),
+            Node::Text(t) if keeps(&n) => out.push_str(t),
             Node::Element(e) if keeps(&n) => {
                 let apart = BLOCKS.contains(&e.name()) || e.name() == "br";
-                open.extend(apart.then_some(None));
-                open.extend(n.children().rev().map(Some));
-                open.extend(apart.then_some(None));
+                let marks = if apart { Some((' ', ' ')) } else { raised(&n) };
+                open.extend(marks.map(|m| Err(m.1)));
+                open.extend(n.children().rev().map(Ok));
+                open.extend(marks.map(|m| Err(m.0)));
             }
             _ => {}
         }
@@ -268,11 +354,11 @@ fn rows<'a>(table: NodeRef<'a, Node>, keeps: &dyn Fn(&NodeRef<'_, Node>) -> bool
         .filter(|row| !row.is_empty()).collect()
 }
 
-fn markdown_table(rows: &[Vec<Cell<'_>>], keeps: &dyn Fn(&NodeRef<'_, Node>) -> bool) -> String {
+fn markdown_table(rows: &[Vec<Cell<'_>>], keeps: &dyn Fn(&NodeRef<'_, Node>) -> bool, dollars: bool) -> String {
     let columns = rows.iter().map(Vec::len).max().unwrap_or(0);
     let mut out = Vec::new();
     for (k, row) in rows.iter().enumerate() {
-        let cells: Vec<String> = (0..columns).map(|c| row.get(c).map(|cell| settle(&line(cell.node, keeps)).replace('|', "\\|")).unwrap_or_default()).collect();
+        let cells: Vec<String> = (0..columns).map(|c| row.get(c).map(|cell| settle(&line(cell.node, keeps), dollars).replace('|', "\\|")).unwrap_or_default()).collect();
         out.push(format!("| {} |", cells.join(" | ")));
         if k == 0 {
             out.push(format!("|{}", "---|".repeat(columns)));
@@ -281,17 +367,55 @@ fn markdown_table(rows: &[Vec<Cell<'_>>], keeps: &dyn Fn(&NodeRef<'_, Node>) -> 
     out.join("\n")
 }
 
+/// 화면에 글이 보이는 표인가
+fn shows(table: &NodeRef<'_, Node>, keeps: &dyn Fn(&NodeRef<'_, Node>) -> bool) -> bool {
+    tag(table) == "table" && keeps(table) && !line(*table, keeps).is_empty()
+}
+
+/// 표 안의 표를 쪽에 놓인 차례대로: 그 앞의 글과 표가 번갈아 온다
+fn pieces<'a>(cell: NodeRef<'a, Node>, keeps: &dyn Fn(&NodeRef<'_, Node>) -> bool) -> Vec<Result<NodeRef<'a, Node>, String>> {
+    let (mut out, mut now) = (Vec::new(), String::new());
+    let mut open: Vec<Result<NodeRef<'a, Node>, char>> = cell.children().rev().map(Ok).collect();
+    while let Some(step) = open.pop() {
+        match step {
+            Err(mark) => now.push(mark),
+            Ok(n) => match n.value() {
+                _ if !keeps(&n) => {}
+                Node::Text(t) => now.push_str(&t.replace(['\n', '\r', '\t'], " ")),
+                Node::Element(e) if e.name() == "br" => now.push('\n'),
+                Node::Element(e) if e.name() == "table" => {
+                    if shows(&n, keeps) {
+                        out.push(Err(std::mem::take(&mut now)));
+                        out.push(Ok(n));
+                    }
+                }
+                Node::Element(e) => {
+                    let marks = if BLOCKS.contains(&e.name()) { Some(('\n', '\n')) } else { raised(&n) };
+                    open.extend(marks.map(|m| Err(m.1)));
+                    open.extend(n.children().rev().map(Ok));
+                    open.extend(marks.map(|m| Err(m.0)));
+                }
+                _ => {}
+            },
+        }
+    }
+    out.push(Err(now));
+    out
+}
+
 /// 합친 칸이 있거나 표 안에 표가 있는 표. 칸의 합침과 안의 표만 남기고 나머지 꾸밈은 뺀다. 되부르지 않는다.
-fn html_table(table: NodeRef<'_, Node>, keeps: &dyn Fn(&NodeRef<'_, Node>) -> bool) -> String {
+fn html_table(table: NodeRef<'_, Node>, keeps: &dyn Fn(&NodeRef<'_, Node>) -> bool, dollars: bool) -> String {
     enum Step<'a> {
         Table(NodeRef<'a, Node>),
         Cell(NodeRef<'a, Node>, usize, usize),
         Say(&'static str),
+        Text(String),
     }
     let (mut out, mut open) = (String::new(), vec![Step::Table(table)]);
     while let Some(step) = open.pop() {
         match step {
             Step::Say(text) => out.push_str(text),
+            Step::Text(text) => out.push_str(&settle(&tidy(&text), dollars).replace('<', "&lt;")),
             Step::Table(table) => {
                 let mut steps = vec![Step::Say("<table><tbody>")];
                 for row in rows(table, keeps) {
@@ -311,13 +435,10 @@ fn html_table(table: NodeRef<'_, Node>, keeps: &dyn Fn(&NodeRef<'_, Node>) -> bo
                 }
                 out.push('>');
                 open.push(Step::Say(name.1));
-                let inner: Vec<_> = node.descendants().skip(1).filter(|d| tag(d) == "table" && d.ancestors().find(|a| matches!(tag(a), "table" | "td" | "th")).is_some_and(|a| a.id() == node.id())).collect();
-                if inner.is_empty() {
-                    out.push_str(&settle(&line(node, keeps)).replace('<', "&lt;"));
+                if node.descendants().any(|d| shows(&d, keeps)) {
+                    open.extend(pieces(node, keeps).into_iter().rev().map(|piece| match piece { Ok(table) => Step::Table(table), Err(text) => Step::Text(text) }));
                 } else {
-                    let around = |n: &NodeRef<'_, Node>| tag(n) != "table" && keeps(n);
-                    out.push_str(&settle(&line(node, &around)).replace('<', "&lt;"));
-                    open.extend(inner.into_iter().rev().map(Step::Table));
+                    out.push_str(&settle(&line(node, keeps), dollars).replace('<', "&lt;"));
                 }
             }
         }
@@ -329,16 +450,17 @@ fn html_table(table: NodeRef<'_, Node>, keeps: &dyn Fn(&NodeRef<'_, Node>) -> bo
 type Said = (String, bool);
 
 /// 고른 상자들을 차례대로 읽는다. `keeps`: 고를 때 남긴 것인가.
-pub fn write(parts: &[NodeRef<'_, Node>], keeps: &dyn Fn(&NodeRef<'_, Node>) -> bool) -> String {
+pub fn write(parts: &[NodeRef<'_, Node>], keeps: &dyn Fn(&NodeRef<'_, Node>) -> bool, dollars: bool) -> String {
     enum Step<'a> {
         Read(NodeRef<'a, Node>),
         Close(Option<usize>),
         Leave,
+        Mark(char),
     }
     let (mut said, mut now, mut lists): (Vec<Said>, String, Vec<String>) = Default::default();
     // 목록의 줄표는 그 줄의 첫 덩어리만 갖는다
-    fn close(said: &mut Vec<Said>, now: &mut String, heading: Option<usize>, lists: &mut [String]) {
-        let text = settle(&tidy(&std::mem::take(now)));
+    let close = |said: &mut Vec<Said>, now: &mut String, heading: Option<usize>, lists: &mut Vec<String>| {
+        let text = settle(&tidy(&std::mem::take(now)), dollars);
         if text.is_empty() {
             return;
         }
@@ -348,27 +470,38 @@ pub fn write(parts: &[NodeRef<'_, Node>], keeps: &dyn Fn(&NodeRef<'_, Node>) -> 
         let sign = heading.map(|level| format!("{} ", "#".repeat(level))).unwrap_or_default();
         let text = if heading.is_some() { text.replace('\n', " ") } else { text };
         said.push((if item { format!("{deep}{mark}{sign}{text}") } else { format!("{sign}{text}") }, item));
-    }
+    };
     let mut open: Vec<Step<'_>> = parts.iter().rev().flat_map(|part| [Step::Close(None), Step::Read(*part)]).collect();
     while let Some(step) = open.pop() {
         let n = match step {
             Step::Close(heading) => { close(&mut said, &mut now, heading, &mut lists); continue }
             Step::Leave => { close(&mut said, &mut now, None, &mut lists); lists.pop(); continue }
+            Step::Mark(mark) => { now.push(mark); continue }
             Step::Read(n) => n,
         };
+        if !keeps(&n) {
+            continue;
+        }
         if let Node::Text(t) = n.value() {
             // 원문의 줄바꿈은 빈칸이다. 줄을 바꾸는 것은 `br`뿐이다
             now.push_str(&t.replace(['\n', '\r', '\t'], " "));
-            continue;
-        }
-        if !keeps(&n) {
             continue;
         }
         let name = tag(&n);
         match name {
             "br" => now.push('\n'),
             "img" | "hr" => {}
-            "pre" => {
+            "code" if !holds_blocks(&n) && (!stands_alone(&n) || first_of_item(&lists, &now) && code(n).lines().count() < 2) => {
+                let (raw, text) = (all_text(n), line(n, keeps).replace([SUP.0, SUP.1, SUB.0, SUB.1], ""));
+                let marks = (!text.is_empty() && !text.contains('`')).then_some(CODE);
+                // 가장자리의 빈칸은 코드가 아니라 글의 것이다
+                now.extend(raw.starts_with(char::is_whitespace).then_some(' '));
+                now.extend(marks.map(|m| m.0));
+                now.push_str(&text);
+                now.extend(marks.map(|m| m.1));
+                now.extend(raw.ends_with(char::is_whitespace).then_some(' '));
+            }
+            "pre" | "code" if name == "pre" || !holds_blocks(&n) => {
                 close(&mut said, &mut now, None, &mut lists);
                 let text = code(n);
                 if !text.trim().is_empty() {
@@ -378,12 +511,11 @@ pub fn write(parts: &[NodeRef<'_, Node>], keeps: &dyn Fn(&NodeRef<'_, Node>) -> 
             "table" => {
                 close(&mut said, &mut now, None, &mut lists);
                 let rows = rows(n, keeps);
-                let nested = n.descendants().skip(1).any(|d| tag(&d) == "table");
+                let nested = n.descendants().skip(1).any(|d| shows(&d, keeps));
                 let columns = rows.iter().map(Vec::len).max().unwrap_or(0);
-                let blocks = n.descendants().any(|d| matches!(tag(&d), "pre" | "h1" | "h2" | "h3" | "ul" | "ol"));
                 let coded = rows.iter().flatten().any(|c| c.node.descendants().any(|d| tag(&d) == "pre"));
                 if rows.is_empty() || !n.descendants().any(|d| d.value().as_text().is_some_and(|t| !t.trim().is_empty())) {
-                } else if coded || columns < 2 || rows.len() < 2 || nested && blocks {
+                } else if coded || !nested && (columns < 2 || rows.len() < 2) {
                     // 자리를 잡으려고 쓴 표: 칸을 차례대로 읽는다. 코드 곁의 줄 번호는 코드가 아니다
                     let number = |c: &NodeRef<'_, Node>| { let t = all_text(*c); !t.trim().is_empty() && t.chars().all(|c| c.is_ascii_digit() || c.is_whitespace()) };
                     let gutter = n.descendants().any(|d| tag(&d) == "pre");
@@ -393,9 +525,9 @@ pub fn write(parts: &[NodeRef<'_, Node>], keeps: &dyn Fn(&NodeRef<'_, Node>) -> 
                         open.push(Step::Close(None));
                     }
                 } else if nested || rows.iter().flatten().any(|c| c.wide > 1 || c.high > 1) {
-                    said.push((html_table(n, keeps), false));
+                    said.push((html_table(n, keeps, dollars), false));
                 } else {
-                    said.push((markdown_table(&rows, keeps), false));
+                    said.push((markdown_table(&rows, keeps, dollars), false));
                 }
             }
             "li" => {
@@ -409,7 +541,12 @@ pub fn write(parts: &[NodeRef<'_, Node>], keeps: &dyn Fn(&NodeRef<'_, Node>) -> 
                 open.push(Step::Leave);
                 open.extend(n.children().rev().map(Step::Read));
             }
-            _ if !BLOCKS.contains(&name) => open.extend(n.children().rev().map(Step::Read)),
+            _ if !BLOCKS.contains(&name) => {
+                let marks = raised(&n);
+                open.extend(marks.map(|m| Step::Mark(m.1)));
+                open.extend(n.children().rev().map(Step::Read));
+                open.extend(marks.map(|m| Step::Mark(m.0)));
+            }
             _ => {
                 close(&mut said, &mut now, None, &mut lists);
                 let heading = name.strip_prefix('h').and_then(|level| level.parse::<usize>().ok()).filter(|level| (1..=6).contains(level));
@@ -427,7 +564,7 @@ pub fn write(parts: &[NodeRef<'_, Node>], keeps: &dyn Fn(&NodeRef<'_, Node>) -> 
         out.push_str(&text);
         last = item;
     }
-    out
+    with_raised(&out)
 }
 
 #[cfg(test)]
@@ -462,6 +599,63 @@ mod tests {
         assert!(text.contains("| Item | Price |\n|---|---|\n| Oak stool | \\$42 |"), "{text}");
         let text = read("<table class='x'><tr><td rowspan='2'>A</td><td style='y' colspan='1'>B &lt; C</td></tr><tr><td><p>D</p></td></tr></table>");
         assert!(text.contains("<table><tbody><tr><td rowspan=\"2\">A</td><td colspan=\"1\">B &lt; C</td></tr><tr><td>D</td></tr></tbody></table>"), "{text}");
+    }
+
+    #[test]
+    fn a_table_that_holds_a_table_is_html_in_the_order_of_the_page() {
+        let inner = "<table><tr><td>Oak</td><td>$42</td></tr></table>";
+        let text = read(&format!("<table><tr><td><h3>Stools</h3><p>before</p>{inner}<p>after</p></td></tr></table>"));
+        assert!(text.contains("<table><tbody><tr><td>Stools\nbefore<table><tbody><tr><td>Oak</td><td>\\$42</td></tr></tbody></table>after</td></tr></tbody></table>"), "{text}");
+        let empty = read("<table><tr><td><p>kept as text</p><table><tr><td> <script>1</script></td></tr></table></td></tr></table>");
+        assert!(empty.contains("kept as text") && !empty.contains("<table"), "{empty}");
+        let coded = read("<table><tr><td><table><tr><td><pre>let a = 1;\nlet b = 2;</pre></td></tr></table></td></tr></table>");
+        assert!(coded.contains("```\nlet a = 1;\nlet b = 2;\n```"), "{coded}");
+    }
+
+    #[test]
+    fn dollars_are_formulas_where_the_page_draws_them() {
+        let said = "<p>$N(N-1)/2$ pairs, $\\frac{\\text { items sold today only }}{2}$ and $G/H$.</p><p>US$/A$ rate, 10$/20$ per day, $5 to $9</p>";
+        let plain = read(said);
+        assert!(plain.contains("\\$N(N-1)/2\\$ pairs, $\\frac{\\text { items sold today only }}{2}$ and \\$G/H\\$"), "{plain}");
+        let drawn = read(&format!("<script src='MathJax.js'></script>{said}"));
+        assert!(drawn.contains("$N(N-1)/2$ pairs") && drawn.contains("and $G/H$."), "{drawn}");
+        for text in [plain, drawn] {
+            assert!(text.contains("US\\$/A\\$ rate, 10\\$/20\\$ per day, \\$5 to \\$9"), "{text}");
+        }
+    }
+
+    #[test]
+    fn code_in_the_line_and_on_its_own_and_raised_letters() {
+        let text = read("<p>call <code>run $x \\(now\\)</code> for 10<sup>-27</sup> of H<sub>2</sub>O<sup></sup></p><p><code>let a = 1;</code></p><div><code>one<br>  two</code></div><ul><li><code>name</code></li></ul>");
+        assert!(text.contains("call `run $x \\(now\\)` for 10<sup>-27</sup> of H<sub>2</sub>O\n\n```\nlet a = 1;\n```\n\n```\none\n  two\n```\n\n- `name`"), "{text}");
+        assert!(read("<table><tr><td>area</td><td>m<sup>2</sup></td></tr><tr><td>a</td><td>b</td></tr></table>").contains("| area | m<sup>2</sup> |"));
+    }
+
+    #[test]
+    fn code_inside_a_sentence_does_not_cut_it() {
+        for (page, wanted) in [
+            ("<p>Run the <code>git\n commit</code> command now</p>", "Run the `git commit` command now"),
+            ("<h2>Using <code>git<br>commit</code> well</h2>", "## Using `git commit` well"),
+            ("<ul><li><p><code>--force</code></p><p>Overwrite the files.</p></li><li><p><code>beta two</code></p></li></ul>", "- `--force`"),
+            ("<p>Use <code>npm </code>install.</p>", "Use `npm` install."),
+            ("<p>Call <code>foo()<script>var z=1</script></code> now</p>", "Call `foo()` now"),
+            ("<code><h2>Title of it</h2><p>Paragraph one here.</p></code>", "## Title of it\n\nParagraph one here."),
+            ("<p>before</p><sup><div>Small note here.</div></sup><p>after</p>", "before\n\nSmall note here.\n\nafter"),
+        ] {
+            let text = read(page);
+            assert!(text.contains(wanted), "{page} became {text}");
+        }
+        assert!(read("<div>Paths:<code>one = 1\ntwo = 2\nthree = 3</code></div>").contains("```\none = 1\ntwo = 2\nthree = 3\n```"), "a listing stays one");
+        assert!(read("<p>What $P_{total} = P_{static} + P_{dynamic}$ and $\\frac{distance}{time} = speed$ say</p>").contains("$P_{total} = P_{static} + P_{dynamic}$ and $\\frac{distance}{time} = speed$"));
+        let priced = read("<script src='MathJax.js'></script><p>Tickets cost from $5 to 10$, or $100 (US$) and <sup>$</sup>19 or <sup>$</sup>29, but $2 n$ is one</p>");
+        assert!(priced.contains("\\$5 to 10\\$") && priced.contains("\\$100 (US\\$)") && priced.contains("<sup>\\$</sup>19") && priced.contains("$2 n$"), "{priced}");
+    }
+
+    #[test]
+    fn lines_of_loose_text_do_not_run_together() {
+        let lines = "First sentence of an old page goes here, long enough to stay.<br><br>Second sentence of the old page goes here, long as well.<br>Third sentence is the last of them all.<h2>More</h2>";
+        let text = read(lines);
+        assert!(text.contains("to stay.\nSecond sentence") && text.contains("as well.\nThird"), "{text}");
     }
 
     #[test]

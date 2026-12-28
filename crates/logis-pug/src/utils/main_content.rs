@@ -94,27 +94,47 @@ struct Choice<'a> {
     only: Option<HashSet<NodeId>>,
 }
 
-/// 규칙이 고른 글이 쪽의 글에서 이 몫에 못 미치면 규칙은 자신이 없는 것이다. 그때는 [`MainBlocks`]가 고른다
-const UNSURE: f32 = 0.5;
+/// 버리면 되찾을 수 없는 자리에서는 이 점수만 넘어도 본문일 수 있다고 본다
+const MAY_BE: f32 = 0.1;
 
-/// 쪽에서 본문을 고른다. 이 파일의 모든 문([`main_text`], [`main_html`], [`without_frame`])이 이것 하나를 쓴다.
-/// 상자의 규칙이 먼저 고르고, 규칙이 자신 없는 쪽에서만 작은 순환망에 묻는다. 망이 아무것도 고르지 않으면 규칙의 답이다.
+/// 쪽에서 본문을 고른다. 본문을 뽑는 문([`main_text`], [`main_html`], [`main_markdown`])이 모두 이것 하나를 쓴다.
+/// 상자의 규칙이 먼저 고르고, 작은 순환망([`MainBlocks`])이 그것까지 보고 덩어리마다 정한다. 망이 고른 것이 없으면 규칙의 답이다.
 fn choose_main(page: &Html) -> Option<Choice<'_>> {
+    choose_blocks(page, &|net, scores, letters| net.choose(scores, letters))
+}
+
+fn choose_blocks<'a>(page: &'a Html, choose: &dyn Fn(&MainBlocks, &[f32], &[usize]) -> Vec<bool>) -> Option<Choice<'a>> {
     let rule = choose_box(page)?;
     let body = *page.select(&Selector::parse("body").ok()?).next()?;
-    let (blocks, kept) = (main_blocks::blocks(body), rule.kept());
-    let letters = |by_rule: bool| blocks.iter().filter(|b| !by_rule || kept.contains(&b.node.id())).map(|b| b.text.chars().count()).sum::<usize>() as f32;
-    if letters(true) >= UNSURE * letters(false) {
-        return Some(rule);
-    }
-    let net = MainBlocks::own();
+    let (blocks, kept, net) = (main_blocks::blocks(body), rule.kept(), MainBlocks::own());
     let scores = net.scores(&main_blocks::features(body, &blocks, |b| kept.contains(&b.node.id())));
+    let letters: Vec<usize> = blocks.iter().map(|b| b.text.chars().count()).collect();
     let mut only = HashSet::new();
-    for (block, _) in blocks.iter().zip(&scores).filter(|(_, score)| **score > net.threshold) {
+    let mut chosen = choose(net, &scores, &letters);
+    whole_tables(&blocks, &letters, &mut chosen);
+    for (block, _) in blocks.iter().zip(chosen).filter(|(_, chosen)| *chosen) {
         only.extend(block.node.descendants().map(|n| n.id()));
         only.extend(block.node.ancestors().take_while(|n| n.value().is_element()).map(|n| n.id()));
     }
     if only.is_empty() { Some(rule) } else { Some(Choice { parts: vec![body], amounts: rule.amounts, only: Some(only) }) }
+}
+
+/// 자료를 담은 표는 조각내지 않는다: 글의 절반이 뽑혔으면 모두, 아니면 하나도 남기지 않는다. 표나 문단을 품은 표는 자리를 잡으려고 쓴 것이라 덩어리마다 본다
+fn whole_tables(blocks: &[main_blocks::Block<'_>], letters: &[usize], chosen: &mut [bool]) {
+    let mut tables: HashMap<NodeId, Vec<usize>> = HashMap::new();
+    for (k, block) in blocks.iter().enumerate() {
+        if let Some(table) = std::iter::once(block.node).chain(block.node.ancestors()).find(|n| tag(n) == "table") {
+            tables.entry(table.id()).or_default().push(k);
+        }
+    }
+    for rows in tables.into_values() {
+        let plain = rows.len() > 1 && rows.iter().all(|&k| matches!(tag(&blocks[k].node), "tr" | "td" | "th"));
+        let all: usize = rows.iter().map(|&k| letters[k]).sum();
+        let kept: usize = rows.iter().filter(|&&k| chosen[k]).map(|&k| letters[k]).sum();
+        if plain && kept > 0 {
+            for k in rows { chosen[k] = 2 * kept >= all }
+        }
+    }
 }
 
 /// 글이 가장 많이 모인 상자와 그것에 딸린 것.
@@ -130,7 +150,11 @@ fn choose_box(page: &Html) -> Option<Choice<'_>> {
         }
         main = largest;
     }
-    let parts = with_what_belongs_to_it(main, body, &amounts);
+    let (parts, titles) = with_what_belongs_to_it(main, body, &amounts);
+    // 제목 때문에 되찾은 상자에서 표는 제목이 아니다: 찾기 도움말 같은 둘레의 표가 딸려 온다
+    for table in titles.iter().flat_map(|title| title.descendants()).filter(|n| tag(n) == "table") {
+        amounts.remove(&table.id());
+    }
     Some(Choice { parts, amounts, only: None })
 }
 
@@ -149,13 +173,16 @@ impl Choice<'_> {
 
     fn keeps(&self, n: &NodeRef<'_, Node>) -> bool {
         if let Some(only) = &self.only {
-            return only.contains(&n.id()) && !main_blocks::unseen(n);
+            // 고른 덩어리 사이의 빈칸과 줄바꿈도 남긴다. 빼면 이웃한 낱말이 붙는다
+            let gap = n.value().as_text().is_some_and(|t| t.trim().is_empty()) || tag(n) == "br" && !main_blocks::unseen(n);
+            return gap || only.contains(&n.id()) && !main_blocks::unseen(n);
         }
         if n.value().is_text() || self.parts.iter().any(|part| part.id() == n.id()) {
             return true;
         }
         let Some(&(plain, link)) = self.amounts.get(&n.id()) else { return false };
-        if link as f32 <= LINKY * (plain + link) as f32 || PARTS.contains(&tag(n)) {
+        // 적은 그대로 두라고 쪽이 말한 글(`pre`)은 링크가 많아도 메뉴가 아니다
+        if link as f32 <= LINKY * (plain + link) as f32 || PARTS.contains(&tag(n)) || tag(n) == "pre" {
             return true;
         }
         let links = || n.descendants().filter(|d| tag(d) == "a" && self.amounts.contains_key(&d.id())).count();
@@ -164,11 +191,11 @@ impl Choice<'_> {
 }
 
 /// 고른 상자에서 `body`까지 올라오며 두고 온 것을 되찾는다. 상자는 글이 가장 많이 모인 곳이라, 제목은 흔히 그 앞 형제 상자에 있고
-/// 상품이나 목록의 쪽은 나머지 글이 바로 곁 상자에 있다.
-fn with_what_belongs_to_it<'a>(main: NodeRef<'a, Node>, body: NodeRef<'a, Node>, amounts: &HashMap<NodeId, Amount>) -> Vec<NodeRef<'a, Node>> {
+/// 상품이나 목록의 쪽은 나머지 글이 바로 곁 상자에 있다. 쪽에 놓인 순서대로 모두와, 그 가운데 제목만 보고 데려온 것.
+fn with_what_belongs_to_it<'a>(main: NodeRef<'a, Node>, body: NodeRef<'a, Node>, amounts: &HashMap<NodeId, Amount>) -> (Vec<NodeRef<'a, Node>>, Vec<NodeRef<'a, Node>>) {
     let titled = |n: &NodeRef<'_, Node>| n.descendants().any(|d| tag(&d) == "h1" && amounts.contains_key(&d.id()));
     let least = (BESIDE as f32).max(BESIDE_SHARE * amounts.get(&main.id()).map_or(0, |a| a.0) as f32);
-    let (mut parts, mut here, mut has_title, mut height) = (vec![main], main, titled(&main), 0);
+    let (mut parts, mut titles, mut here, mut has_title, mut height) = (vec![main], Vec::new(), main, titled(&main), 0);
     while let Some(parent) = here.parent().filter(|_| here.id() != body.id()) {
         let (mut before, mut after, mut passed) = (Vec::new(), Vec::new(), false);
         for c in parent.children() {
@@ -180,6 +207,7 @@ fn with_what_belongs_to_it<'a>(main: NodeRef<'a, Node>, body: NodeRef<'a, Node>,
             // 가게 이름을 메뉴 띠 안의 h1로 적는 곳이 있다. 그 띠는 제목이 아니라 메뉴다
             let title = !passed && !has_title && plain + link <= TITLE && link as f32 <= LINKY * (plain + link) as f32 && titled(&c);
             let text = height < NEAR && plain as f32 >= least && link as f32 <= BESIDE_SHARE * (plain + link) as f32;
+            titles.extend((title && !text).then_some(c));
             if title || text {
                 if passed { after.push(c) } else { before.push(c) }
             }
@@ -189,7 +217,7 @@ fn with_what_belongs_to_it<'a>(main: NodeRef<'a, Node>, body: NodeRef<'a, Node>,
         before.append(&mut after);
         (parts, here, height) = (before, parent, height + 1);
     }
-    parts
+    (parts, titles)
 }
 
 /// 글의 절반 넘게가 링크인 상자들: 스스로 틀이라고 밝히지 않은 메뉴와 링크 모음.
@@ -236,9 +264,9 @@ fn holds_a_value(n: &NodeRef<'_, Node>) -> bool {
     })
 }
 
-/// 상자가 기록을 담았다는 표시: 표, 라벨과 값의 목록, 값이 든 입력칸
+/// 상자가 기록을 담았다는 표시: 표, 라벨과 값의 목록, 값이 든 입력칸. 표의 머리글은 차례를 바꾸는 링크로 되어 있어도 그 기록의 라벨이다
 fn holds_a_record(n: &NodeRef<'_, Node>) -> bool {
-    n.descendants().any(|d| matches!(tag(&d), "table" | "dl") || holds_a_value(&d))
+    tag(n) == "thead" || n.descendants().any(|d| matches!(tag(&d), "table" | "dl") || holds_a_value(&d))
 }
 
 /// 스스로 밝히지 않았어도 메뉴임이 분명한 상자: 글의 절반 넘게가 링크이고, 링크가 [`MANY`]개는 되고, 그 링크의 절반도 기록을 가리키지 않는다.
@@ -278,7 +306,7 @@ fn without_unnamed_frame(page: &mut Html) -> Option<String> {
         let found = choice.parts.iter().map(|part| plain(part.id())).sum::<usize>() as f32 >= MOST * plain(body.id()).max(1) as f32;
         let kept: HashSet<NodeId> = choice.parts.iter().map(|part| part.id()).collect();
         let path: HashSet<NodeId> = choice.parts.iter().flat_map(|part| part.ancestors()).map(|n| n.id()).chain(kept.iter().copied()).collect();
-        let seen = if found { None } else { Some(choose_main(page)?.only?) };
+        let seen = if found { None } else { Some(choose_blocks(page, &|_, scores, _| scores.iter().map(|score| *score > MAY_BE).collect())?.only?) };
         let links = link_boxes(page);
         let (mut out, mut open, mut passed) = (Vec::new(), vec![body], false);
         while let Some(n) = open.pop() {
@@ -334,13 +362,16 @@ pub fn without_named_frame(html: &str) -> String {
 /// 본문의 글. 글 조각마다 한 줄이다.
 pub fn main_text(html: &str) -> String {
     let page = Html::parse_document(html);
-    let Some(choice) = choose_main(&page) else { return String::new() };
+    choose_main(&page).map(|choice| as_text(&choice)).unwrap_or_default()
+}
+
+fn as_text(choice: &Choice<'_>) -> String {
     let mut out = String::new();
     let mut open: Vec<_> = choice.parts.iter().rev().copied().collect();
     while let Some(n) = open.pop() {
         if let Node::Text(t) = n.value() {
             let text = t.trim();
-            if !text.is_empty() {
+            if !text.is_empty() && choice.keeps(&n) {
                 out.push_str(text);
                 out.push('\n');
             }
@@ -353,19 +384,23 @@ pub fn main_text(html: &str) -> String {
 
 /// 본문을 구조(제목, 목록, 표)가 살아 있는 HTML로 낸다. 고르는 것은 [`main_text`]와 같다.
 pub fn main_html(html: &str) -> String {
+    let page = Html::parse_document(html);
+    choose_main(&page).map(|choice| as_html(&choice)).unwrap_or_default()
+}
+
+fn as_html(choice: &Choice<'_>) -> String {
     enum Step<'a> {
         Open(NodeRef<'a, Node>),
         Close(&'a str),
     }
-    let page = Html::parse_document(html);
-    let Some(choice) = choose_main(&page) else { return String::new() };
     let mut out = String::new();
     let mut steps: Vec<_> = choice.parts.iter().rev().copied().map(Step::Open).collect();
     while let Some(step) = steps.pop() {
         match step {
             Step::Close(name) => out.extend(["</", name, ">"]),
             Step::Open(n) => match n.value() {
-                Node::Text(t) => out.push_str(&escape(t, false)),
+                // 고른 상자 안에 그냥 놓인 글도 망이 버렸으면 버린다
+                Node::Text(t) if choice.keeps(&n) => out.push_str(&escape(t, false)),
                 Node::Element(e) if choice.keeps(&n) => {
                     let name = if e.name() == "body" { "div" } else { e.name() };
                     out.extend(["<", name]);
@@ -389,7 +424,9 @@ pub fn main_html(html: &str) -> String {
 pub fn main_markdown(html: &str) -> String {
     let mut page = Html::parse_document(html);
     super::markdown::with_formulas(&mut page);
-    choose_main(&page).map(|choice| super::markdown::write(&choice.parts, &|n| choice.keeps(n))).unwrap_or_default()
+    // 달러 사이를 식으로 그려 주는 도구를 부르는 쪽에서는 달러가 식의 표시다
+    let dollars = ["MathJax", "renderMathInElement"].iter().any(|tool| html.contains(tool));
+    choose_main(&page).map(|choice| super::markdown::write(&choice.parts, &|n| choice.keeps(n), dollars)).unwrap_or_default()
 }
 
 /// 쪽의 글 덩어리마다 (글, [`super::main_blocks`]의 수, 규칙이 골랐는가). 작은 순환망을 가르칠 때와 쓸 때가 이것 하나를 쓴다.
@@ -415,6 +452,13 @@ fn escape(text: &str, attribute: bool) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 상자의 규칙만의 답: 망이 보는 수의 하나이고, 망이 아무것도 고르지 않은 쪽의 답이다
+    fn by_rule(html: &str) -> String {
+        let page = Html::parse_document(html);
+        let kept = choose_box(&page).map(|choice| choice.kept()).unwrap_or_default();
+        page.tree.nodes().filter(|n| kept.contains(&n.id())).filter_map(|n| n.value().as_text().map(|t| format!("{}\n", t.trim()))).collect()
+    }
 
     const STORY: &str = "The ferry left the harbour at six and reached the island before noon, carrying mail, two goats and a piano.";
 
@@ -483,7 +527,7 @@ mod tests {
 
     /// 규칙은 글이 가장 많은 상자 하나를 고르는데, 이 쪽에서는 글이 형제 상자 여럿에 고르게 나뉘어 어느 상자도 쪽을 대표하지 못한다
     #[test]
-    fn where_the_rule_is_unsure_the_net_chooses_block_by_block() {
+    fn the_net_chooses_block_by_block_and_the_app_loses_only_menus() {
         let menu: String = (0..14).map(|i| format!("<li><a href='/{i}'>Section number {i}</a></li>")).collect();
         let story: String = (0..6).map(|i| format!("<section><h2>Day {i}</h2><p>{STORY}</p><p>{STORY}</p></section>")).collect();
         let page = Html::parse_document(&format!("<body><div><ul>{menu}</ul></div><div><h1>Island diary</h1>{story}</div><div><ul>{menu}</ul></div></body>"));
@@ -494,6 +538,8 @@ mod tests {
         let mean = |menu: bool| { let s: Vec<f32> = blocks.iter().zip(&scores).filter(|(b, _)| b.text.starts_with("Section") == menu).map(|(_, s)| *s).collect(); s.iter().sum::<f32>() / s.len() as f32 };
         assert!(mean(false) > 2.0 * mean(true), "text {} against menu {}", mean(false), mean(true));
         assert!(choice.kept().len() > 10);
+        let text = main_text(&page.html());
+        assert!(text.contains("Island diary") && text.matches("two goats").count() == 12 && !text.contains("Section number"), "{text}");
         let read = without_frame(&page.html());
         assert!(!read.contains("Section number") && (0..6).all(|i| read.contains(&format!("Day {i}"))) && read.contains("Island diary"), "the app loses the menus and nothing else: {read}");
     }
@@ -501,9 +547,9 @@ mod tests {
     #[test]
     fn the_title_outside_the_box_comes_back_and_the_title_of_another_story_does_not() {
         let body = |before: &str, inside: &str| format!("<body><div><a href='/'>Home</a></div><div>{before}<div><div>{inside}<p>{STORY}</p><p>{STORY}</p></div></div></div></body>");
-        let text = main_text(&body("<header><h1>Island ferry</h1><span>by the harbour master</span></header>", ""));
+        let text = by_rule(&body("<header><h1>Island ferry</h1><span>by the harbour master</span></header>", ""));
         assert!(text.starts_with("Island ferry\n") && text.contains("harbour master") && !text.contains("Home"), "{text}");
-        assert!(!main_text(&body("<div><h1>Our shop</h1></div>", "<h1>Island ferry</h1>")).contains("Our shop"), "the box has its own title");
+        assert!(!by_rule(&body("<div><h1>Our shop</h1></div>", "<h1>Island ferry</h1>")).contains("Our shop"), "the box has its own title");
         let long = format!("<div><h1>Another story</h1><a href='/o'>{}</a></div>", "about a lighthouse ".repeat(100));
         let page = Html::parse_document(&body(&long, ""));
         let by_rule = choose_box(&page).unwrap();
@@ -518,6 +564,58 @@ mod tests {
         let text = main_text(&html(&format!("<div>{details}</div>")));
         assert!(text.contains("two goats") && text.trim_end().ends_with("every joint."), "{text}");
         assert!(!main_text(&html(&format!("<div><a href='/1'>{details}</a></div>"))).contains("oiled oak"));
+    }
+
+    #[test]
+    fn a_table_does_not_come_along_with_a_title_and_a_pre_of_links_is_no_menu() {
+        let help = "<table><tr><td>AND</td><td>both words</td></tr><tr><td>OR</td><td>either word</td></tr></table>";
+        let links: String = (0..6).map(|i| format!("<a href='/{i}'>section number {i} of the act</a> ")).collect();
+        let html = format!("<body><header><h1>Island ferry</h1>{help}</header><div><div><p>{STORY}</p><pre>{links}</pre><p>{STORY}</p></div></div></body>");
+        let text = main_text(&html);
+        assert!(text.contains("Island ferry") && text.contains("section number 5") && !text.contains("either word"), "{text}");
+        let inside = main_text(&format!("<body><div><h1>Island ferry</h1><p>{STORY}</p>{help}</div></body>"));
+        assert!(inside.contains("either word"), "{inside}");
+    }
+
+    #[test]
+    fn the_headings_of_a_table_stay_when_they_are_links_that_sort() {
+        let head: String = ["Item", "Quantity", "Amount"].iter().map(|name| format!("<th><a href='/sort/{name}'>{name}</a></th>")).collect();
+        let table = format!("<table><thead><tr>{head}</tr></thead><tbody><tr><td>Oak stool</td><td>2</td><td>$42</td></tr><tr><td>Ash bench</td><td>1</td><td>$77</td></tr></tbody></table>");
+        for memo in ["", STORY, &STORY.repeat(6)] {
+            let kept = without_frame(&format!("<body><div><div><h1>Order 20260617-300284</h1><p>{memo}</p></div><div>{table}</div></div></body>"));
+            assert!(["Item", "Quantity", "Amount", "Oak stool"].iter().all(|word| kept.contains(word)), "{kept}");
+        }
+    }
+
+    #[test]
+    fn loose_text_that_was_not_chosen_is_written_nowhere() {
+        let page = Html::parse_document(&format!("<body><div>Home | News | Shop<p>{STORY}</p> <p>{STORY}</p>Share this</div></body>"));
+        let mut choice = choose_box(&page).unwrap();
+        choice.only = Some(page.tree.nodes().filter(|n| n.value().is_element() || n.parent().is_some_and(|p| tag(&p) == "p")).map(|n| n.id()).collect());
+        for said in [as_text(&choice), as_html(&choice), super::super::markdown::write(&choice.parts, &|n| choice.keeps(n), false)] {
+            assert!(said.matches("two goats").count() == 2 && !said.contains("News") && !said.contains("Share"), "{said}");
+        }
+    }
+
+    #[test]
+    fn words_of_neighbouring_blocks_do_not_run_together() {
+        let page = Html::parse_document(&format!("<body><div><p>{STORY}</p> <a>one</a> <a>two</a> <p>{STORY}</p></div></body>"));
+        let mut choice = choose_box(&page).unwrap();
+        choice.only = Some(page.tree.nodes().filter(|n| !n.value().is_text() || n.value().as_text().is_some_and(|t| !t.trim().is_empty())).map(|n| n.id()).collect());
+        let text: String = page.tree.nodes().filter(|n| choice.keeps(n)).filter_map(|n| n.value().as_text().map(|t| t.to_string())).collect();
+        assert!(text.contains("one two"), "{text}");
+    }
+
+    #[test]
+    fn a_table_of_facts_stays_whole_or_goes_whole() {
+        let table = "<table><tr><td>Oak stool</td><td>42</td></tr><tr><td>Pine bench</td><td>77</td></tr><tr><td>Tax</td><td>9</td></tr></table>";
+        let page = Html::parse_document(&format!("<body>{table}<table><tr><td><p>{STORY}</p></td><td><p>menu</p></td></tr></table></body>"));
+        let blocks = main_blocks::blocks(*page.select(&Selector::parse("body").unwrap()).next().unwrap());
+        let letters: Vec<usize> = blocks.iter().map(|b| b.text.chars().count()).collect();
+        assert_eq!(blocks.len(), 5);
+        let settled = |mut chosen: Vec<bool>| { whole_tables(&blocks, &letters, &mut chosen); chosen };
+        assert_eq!(settled(vec![true, true, false, true, false]), [true, true, true, true, false], "the last row comes along, the box beside the story does not");
+        assert_eq!(settled(vec![false, false, true, false, false]), [false; 5], "one short row is no table");
     }
 
     #[test]
