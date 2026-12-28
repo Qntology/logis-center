@@ -110,11 +110,31 @@ fn choose_blocks<'a>(page: &'a Html, choose: &dyn Fn(&MainBlocks, &[f32], &[usiz
     let scores = net.scores(&main_blocks::features(body, &blocks, |b| kept.contains(&b.node.id())));
     let letters: Vec<usize> = blocks.iter().map(|b| b.text.chars().count()).collect();
     let mut only = HashSet::new();
-    for (block, _) in blocks.iter().zip(choose(net, &scores, &letters)).filter(|(_, chosen)| *chosen) {
+    let mut chosen = choose(net, &scores, &letters);
+    whole_tables(&blocks, &letters, &mut chosen);
+    for (block, _) in blocks.iter().zip(chosen).filter(|(_, chosen)| *chosen) {
         only.extend(block.node.descendants().map(|n| n.id()));
         only.extend(block.node.ancestors().take_while(|n| n.value().is_element()).map(|n| n.id()));
     }
     if only.is_empty() { Some(rule) } else { Some(Choice { parts: vec![body], amounts: rule.amounts, only: Some(only) }) }
+}
+
+/// 자료를 담은 표는 조각내지 않는다: 글의 절반이 뽑혔으면 모두, 아니면 하나도 남기지 않는다. 표나 문단을 품은 표는 자리를 잡으려고 쓴 것이라 덩어리마다 본다
+fn whole_tables(blocks: &[main_blocks::Block<'_>], letters: &[usize], chosen: &mut [bool]) {
+    let mut tables: HashMap<NodeId, Vec<usize>> = HashMap::new();
+    for (k, block) in blocks.iter().enumerate() {
+        if let Some(table) = std::iter::once(block.node).chain(block.node.ancestors()).find(|n| tag(n) == "table") {
+            tables.entry(table.id()).or_default().push(k);
+        }
+    }
+    for rows in tables.into_values() {
+        let plain = rows.len() > 1 && rows.iter().all(|&k| matches!(tag(&blocks[k].node), "tr" | "td" | "th"));
+        let all: usize = rows.iter().map(|&k| letters[k]).sum();
+        let kept: usize = rows.iter().filter(|&&k| chosen[k]).map(|&k| letters[k]).sum();
+        if plain && kept > 0 {
+            for k in rows { chosen[k] = 2 * kept >= all }
+        }
+    }
 }
 
 /// 글이 가장 많이 모인 상자와 그것에 딸린 것.
@@ -555,6 +575,18 @@ mod tests {
         choice.only = Some(page.tree.nodes().filter(|n| !n.value().is_text() || n.value().as_text().is_some_and(|t| !t.trim().is_empty())).map(|n| n.id()).collect());
         let text: String = page.tree.nodes().filter(|n| choice.keeps(n)).filter_map(|n| n.value().as_text().map(|t| t.to_string())).collect();
         assert!(text.contains("one two"), "{text}");
+    }
+
+    #[test]
+    fn a_table_of_facts_stays_whole_or_goes_whole() {
+        let table = "<table><tr><td>Oak stool</td><td>42</td></tr><tr><td>Pine bench</td><td>77</td></tr><tr><td>Tax</td><td>9</td></tr></table>";
+        let page = Html::parse_document(&format!("<body>{table}<table><tr><td><p>{STORY}</p></td><td><p>menu</p></td></tr></table></body>"));
+        let blocks = main_blocks::blocks(*page.select(&Selector::parse("body").unwrap()).next().unwrap());
+        let letters: Vec<usize> = blocks.iter().map(|b| b.text.chars().count()).collect();
+        assert_eq!(blocks.len(), 5);
+        let settled = |mut chosen: Vec<bool>| { whole_tables(&blocks, &letters, &mut chosen); chosen };
+        assert_eq!(settled(vec![true, true, false, true, false]), [true, true, true, true, false], "the last row comes along, the box beside the story does not");
+        assert_eq!(settled(vec![false, false, true, false, false]), [false; 5], "one short row is no table");
     }
 
     #[test]
