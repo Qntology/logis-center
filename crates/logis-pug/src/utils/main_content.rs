@@ -130,7 +130,11 @@ fn choose_box(page: &Html) -> Option<Choice<'_>> {
         }
         main = largest;
     }
-    let parts = with_what_belongs_to_it(main, body, &amounts);
+    let (parts, titles) = with_what_belongs_to_it(main, body, &amounts);
+    // 제목 때문에 되찾은 상자에서 표는 제목이 아니다: 찾기 도움말 같은 둘레의 표가 딸려 온다
+    for table in titles.iter().flat_map(|title| title.descendants()).filter(|n| tag(n) == "table") {
+        amounts.remove(&table.id());
+    }
     Some(Choice { parts, amounts, only: None })
 }
 
@@ -155,7 +159,8 @@ impl Choice<'_> {
             return true;
         }
         let Some(&(plain, link)) = self.amounts.get(&n.id()) else { return false };
-        if link as f32 <= LINKY * (plain + link) as f32 || PARTS.contains(&tag(n)) {
+        // 적은 그대로 두라고 쪽이 말한 글(`pre`)은 링크가 많아도 메뉴가 아니다
+        if link as f32 <= LINKY * (plain + link) as f32 || PARTS.contains(&tag(n)) || tag(n) == "pre" {
             return true;
         }
         let links = || n.descendants().filter(|d| tag(d) == "a" && self.amounts.contains_key(&d.id())).count();
@@ -164,11 +169,11 @@ impl Choice<'_> {
 }
 
 /// 고른 상자에서 `body`까지 올라오며 두고 온 것을 되찾는다. 상자는 글이 가장 많이 모인 곳이라, 제목은 흔히 그 앞 형제 상자에 있고
-/// 상품이나 목록의 쪽은 나머지 글이 바로 곁 상자에 있다.
-fn with_what_belongs_to_it<'a>(main: NodeRef<'a, Node>, body: NodeRef<'a, Node>, amounts: &HashMap<NodeId, Amount>) -> Vec<NodeRef<'a, Node>> {
+/// 상품이나 목록의 쪽은 나머지 글이 바로 곁 상자에 있다. 쪽에 놓인 순서대로 모두와, 그 가운데 제목만 보고 데려온 것.
+fn with_what_belongs_to_it<'a>(main: NodeRef<'a, Node>, body: NodeRef<'a, Node>, amounts: &HashMap<NodeId, Amount>) -> (Vec<NodeRef<'a, Node>>, Vec<NodeRef<'a, Node>>) {
     let titled = |n: &NodeRef<'_, Node>| n.descendants().any(|d| tag(&d) == "h1" && amounts.contains_key(&d.id()));
     let least = (BESIDE as f32).max(BESIDE_SHARE * amounts.get(&main.id()).map_or(0, |a| a.0) as f32);
-    let (mut parts, mut here, mut has_title, mut height) = (vec![main], main, titled(&main), 0);
+    let (mut parts, mut titles, mut here, mut has_title, mut height) = (vec![main], Vec::new(), main, titled(&main), 0);
     while let Some(parent) = here.parent().filter(|_| here.id() != body.id()) {
         let (mut before, mut after, mut passed) = (Vec::new(), Vec::new(), false);
         for c in parent.children() {
@@ -180,6 +185,7 @@ fn with_what_belongs_to_it<'a>(main: NodeRef<'a, Node>, body: NodeRef<'a, Node>,
             // 가게 이름을 메뉴 띠 안의 h1로 적는 곳이 있다. 그 띠는 제목이 아니라 메뉴다
             let title = !passed && !has_title && plain + link <= TITLE && link as f32 <= LINKY * (plain + link) as f32 && titled(&c);
             let text = height < NEAR && plain as f32 >= least && link as f32 <= BESIDE_SHARE * (plain + link) as f32;
+            titles.extend((title && !text).then_some(c));
             if title || text {
                 if passed { after.push(c) } else { before.push(c) }
             }
@@ -189,7 +195,7 @@ fn with_what_belongs_to_it<'a>(main: NodeRef<'a, Node>, body: NodeRef<'a, Node>,
         before.append(&mut after);
         (parts, here, height) = (before, parent, height + 1);
     }
-    parts
+    (parts, titles)
 }
 
 /// 글의 절반 넘게가 링크인 상자들: 스스로 틀이라고 밝히지 않은 메뉴와 링크 모음.
@@ -389,7 +395,9 @@ pub fn main_html(html: &str) -> String {
 pub fn main_markdown(html: &str) -> String {
     let mut page = Html::parse_document(html);
     super::markdown::with_formulas(&mut page);
-    choose_main(&page).map(|choice| super::markdown::write(&choice.parts, &|n| choice.keeps(n))).unwrap_or_default()
+    // 달러 사이를 식으로 그려 주는 도구를 부르는 쪽에서는 달러가 식의 표시다
+    let dollars = ["MathJax", "renderMathInElement"].iter().any(|tool| html.contains(tool));
+    choose_main(&page).map(|choice| super::markdown::write(&choice.parts, &|n| choice.keeps(n), dollars)).unwrap_or_default()
 }
 
 /// 쪽의 글 덩어리마다 (글, [`super::main_blocks`]의 수, 규칙이 골랐는가). 작은 순환망을 가르칠 때와 쓸 때가 이것 하나를 쓴다.
@@ -518,6 +526,17 @@ mod tests {
         let text = main_text(&html(&format!("<div>{details}</div>")));
         assert!(text.contains("two goats") && text.trim_end().ends_with("every joint."), "{text}");
         assert!(!main_text(&html(&format!("<div><a href='/1'>{details}</a></div>"))).contains("oiled oak"));
+    }
+
+    #[test]
+    fn a_table_does_not_come_along_with_a_title_and_a_pre_of_links_is_no_menu() {
+        let help = "<table><tr><td>AND</td><td>both words</td></tr><tr><td>OR</td><td>either word</td></tr></table>";
+        let links: String = (0..6).map(|i| format!("<a href='/{i}'>section number {i} of the act</a> ")).collect();
+        let html = format!("<body><header><h1>Island ferry</h1>{help}</header><div><div><p>{STORY}</p><pre>{links}</pre><p>{STORY}</p></div></div></body>");
+        let text = main_text(&html);
+        assert!(text.contains("Island ferry") && text.contains("section number 5") && !text.contains("either word"), "{text}");
+        let inside = main_text(&format!("<body><div><h1>Island ferry</h1><p>{STORY}</p>{help}</div></body>"));
+        assert!(inside.contains("either word"), "{inside}");
     }
 
     #[test]
