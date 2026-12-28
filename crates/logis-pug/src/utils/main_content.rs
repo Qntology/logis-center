@@ -95,7 +95,7 @@ struct Choice<'a> {
 }
 
 /// 버리면 되찾을 수 없는 자리에서는 이 점수만 넘어도 본문일 수 있다고 본다
-const MAY_BE: f32 = 0.3;
+const MAY_BE: f32 = 0.1;
 
 /// 쪽에서 본문을 고른다. 본문을 뽑는 문([`main_text`], [`main_html`], [`main_markdown`])이 모두 이것 하나를 쓴다.
 /// 상자의 규칙이 먼저 고르고, 작은 순환망([`MainBlocks`])이 그것까지 보고 덩어리마다 정한다. 망이 고른 것이 없으면 규칙의 답이다.
@@ -173,9 +173,9 @@ impl Choice<'_> {
 
     fn keeps(&self, n: &NodeRef<'_, Node>) -> bool {
         if let Some(only) = &self.only {
-            // 고른 덩어리 사이의 빈칸도 남긴다. 빼면 이웃한 낱말이 붙는다
-            let blank = n.value().as_text().is_some_and(|t| t.trim().is_empty());
-            return blank || only.contains(&n.id()) && !main_blocks::unseen(n);
+            // 고른 덩어리 사이의 빈칸과 줄바꿈도 남긴다. 빼면 이웃한 낱말이 붙는다
+            let gap = n.value().as_text().is_some_and(|t| t.trim().is_empty()) || tag(n) == "br" && !main_blocks::unseen(n);
+            return gap || only.contains(&n.id()) && !main_blocks::unseen(n);
         }
         if n.value().is_text() || self.parts.iter().any(|part| part.id() == n.id()) {
             return true;
@@ -264,9 +264,9 @@ fn holds_a_value(n: &NodeRef<'_, Node>) -> bool {
     })
 }
 
-/// 상자가 기록을 담았다는 표시: 표, 라벨과 값의 목록, 값이 든 입력칸
+/// 상자가 기록을 담았다는 표시: 표, 라벨과 값의 목록, 값이 든 입력칸. 표의 머리글은 차례를 바꾸는 링크로 되어 있어도 그 기록의 라벨이다
 fn holds_a_record(n: &NodeRef<'_, Node>) -> bool {
-    n.descendants().any(|d| matches!(tag(&d), "table" | "dl") || holds_a_value(&d))
+    tag(n) == "thead" || n.descendants().any(|d| matches!(tag(&d), "table" | "dl") || holds_a_value(&d))
 }
 
 /// 스스로 밝히지 않았어도 메뉴임이 분명한 상자: 글의 절반 넘게가 링크이고, 링크가 [`MANY`]개는 되고, 그 링크의 절반도 기록을 가리키지 않는다.
@@ -575,6 +575,16 @@ mod tests {
         assert!(text.contains("Island ferry") && text.contains("section number 5") && !text.contains("either word"), "{text}");
         let inside = main_text(&format!("<body><div><h1>Island ferry</h1><p>{STORY}</p>{help}</div></body>"));
         assert!(inside.contains("either word"), "{inside}");
+    }
+
+    #[test]
+    fn the_headings_of_a_table_stay_when_they_are_links_that_sort() {
+        let head: String = ["Item", "Quantity", "Amount"].iter().map(|name| format!("<th><a href='/sort/{name}'>{name}</a></th>")).collect();
+        let table = format!("<table><thead><tr>{head}</tr></thead><tbody><tr><td>Oak stool</td><td>2</td><td>$42</td></tr><tr><td>Ash bench</td><td>1</td><td>$77</td></tr></tbody></table>");
+        for memo in ["", STORY, &STORY.repeat(6)] {
+            let kept = without_frame(&format!("<body><div><div><h1>Order 20260617-300284</h1><p>{memo}</p></div><div>{table}</div></div></body>"));
+            assert!(["Item", "Quantity", "Amount", "Oak stool"].iter().all(|word| kept.contains(word)), "{kept}");
+        }
     }
 
     #[test]

@@ -167,6 +167,12 @@ fn without_words(said: &str) -> String {
     out + open
 }
 
+/// 중괄호 밖의 글. `P_{total}`이나 `\frac{distance}{time}`의 낱말은 이어지는 글이 아니라 식의 이름이다
+fn outside_braces(said: &str) -> String {
+    let mut deep = 0i32;
+    said.chars().map(|c| { deep += match c { '{' => 1, '}' => -1, _ => 0 }; if deep > 0 || c == '}' { ' ' } else { c } }).collect()
+}
+
 /// 가격의 `$`를 `\$`로 적는다. 짝이 맞고 그 사이가 식으로 보이는 것만 수식으로 남긴다.
 /// `dollars`: 쪽이 달러 사이를 식으로 그린다. 그때는 `$N(N-1)/2$`처럼 LaTeX의 표시가 없어도 식이다. 값을 적은 달러는 글자나 숫자에 붙어 있거나 숫자를 이끈다
 fn with_dollars(text: &str, dollars: bool) -> String {
@@ -175,8 +181,9 @@ fn with_dollars(text: &str, dollars: bool) -> String {
         let said = &text[from + 1..to];
         let inside = said.trim();
         // 낱말이 이어지면 글이다: `$wp_error를 넘기고 … $post`. 식 속의 글은 `\text{…}` 안에 있다
-        let words = without_words(inside).split(['{', '}']).flat_map(str::split_whitespace).filter(|w| w.chars().count() > 3 && w.chars().all(char::is_alphabetic)).count();
-        let drawn = || dollars && !text[..from].ends_with(char::is_alphanumeric) && !text[to + 1..].starts_with(char::is_alphanumeric) && !said.starts_with(' ');
+        let words = outside_braces(&without_words(inside)).split_whitespace().filter(|w| w.chars().count() > 3 && w.chars().all(char::is_alphabetic)).count();
+        let drawn = || dollars && !text[..from].ends_with(char::is_alphanumeric) && !text[to + 1..].starts_with(char::is_alphanumeric) && !said.starts_with(' ')
+            && !said.contains([SUP.0, SUP.1, SUB.0, SUB.1]) && !(said.starts_with(|c: char| c.is_ascii_digit()) && said.split(|c: char| !c.is_alphabetic()).any(|w| w.chars().count() > 1));
         words < 3 && said.len() == said.trim_end().len() && !inside.is_empty() && !inside.contains('\n') && (inside.contains(['\\', '^', '_', '{', '=']) || inside.chars().count() == 1 && inside.chars().all(char::is_alphabetic) || drawn())
     };
     let (mut out, mut from, mut k) = (String::with_capacity(text.len() + 8), 0, 0);
@@ -255,6 +262,9 @@ fn tidy(text: &str) -> String {
 /// 위첨자나 아래첨자의 앞뒤. 글이 없으면 표시도 없다
 fn raised(node: &NodeRef<'_, Node>) -> Option<(char, char)> {
     let marks = match tag(node) { "sup" => SUP, "sub" => SUB, _ => return None };
+    if node.descendants().skip(1).any(|d| BLOCKS.contains(&tag(&d))) {
+        return None;
+    }
     node.descendants().any(|d| d.value().as_text().is_some_and(|t| !t.trim().is_empty())).then_some(marks)
 }
 
@@ -266,13 +276,23 @@ fn with_raised(text: &str) -> String {
     out
 }
 
-/// 제 줄을 혼자 차지한 `code`인가. 칸이나 목록, 제목의 짧은 이름은 글이다
+/// 글 전체를 코드의 글꼴로 적은 쪽에서는 `code`가 제목과 문단을 품는다. 그것은 코드가 아니다
+fn holds_blocks(node: &NodeRef<'_, Node>) -> bool {
+    node.descendants().skip(1).any(|d| matches!(tag(&d), "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "p" | "ul" | "ol" | "table" | "pre" | "blockquote"))
+}
+
+/// 목록 한 줄의 첫 조각인가: 줄표가 아직 쓰이지 않았다
+fn first_of_item(lists: &[String], now: &str) -> bool {
+    now.trim().is_empty() && lists.last().is_some_and(|mark| !mark.is_empty())
+}
+
+/// 제 줄을 혼자 차지한 `code`인가. 칸이나 목록, 제목의 짧은 이름은 글이다. 원문에서 줄이 넘어갔을 뿐인 글 속의 코드도 글이다: HTML에서 그 줄바꿈은 빈칸이다
 fn stands_alone(node: &NodeRef<'_, Node>) -> bool {
-    let said = all_text(*node);
-    if said.trim().contains('\n') || node.descendants().any(|d| tag(&d) == "br") {
+    let (said, lines) = (all_text(*node), code(*node).lines().filter(|l| !l.trim().is_empty()).count());
+    let Some(around) = node.ancestors().find(|a| BLOCKS.contains(&tag(a))) else { return lines > 1 };
+    if lines > 2 || lines == 2 && all_text(around).trim() == said.trim() {
         return true;
     }
-    let Some(around) = node.ancestors().find(|a| BLOCKS.contains(&tag(a))) else { return false };
     matches!(tag(&around), "p" | "div" | "center" | "figure" | "blockquote" | "section") && all_text(around).trim() == said.trim()
 }
 
@@ -471,14 +491,17 @@ pub fn write(parts: &[NodeRef<'_, Node>], keeps: &dyn Fn(&NodeRef<'_, Node>) -> 
         match name {
             "br" => now.push('\n'),
             "img" | "hr" => {}
-            "code" if n.descendants().any(|d| d.value().as_text().is_some_and(|t| !t.trim().is_empty())) && !stands_alone(&n) => {
-                let text = all_text(n);
-                let marks = (!text.contains('`')).then_some(CODE);
+            "code" if !holds_blocks(&n) && (!stands_alone(&n) || first_of_item(&lists, &now) && code(n).lines().count() < 2) => {
+                let (raw, text) = (all_text(n), line(n, keeps).replace([SUP.0, SUP.1, SUB.0, SUB.1], ""));
+                let marks = (!text.is_empty() && !text.contains('`')).then_some(CODE);
+                // 가장자리의 빈칸은 코드가 아니라 글의 것이다
+                now.extend(raw.starts_with(char::is_whitespace).then_some(' '));
                 now.extend(marks.map(|m| m.0));
-                now.push_str(text.trim());
+                now.push_str(&text);
                 now.extend(marks.map(|m| m.1));
+                now.extend(raw.ends_with(char::is_whitespace).then_some(' '));
             }
-            "pre" | "code" => {
+            "pre" | "code" if name == "pre" || !holds_blocks(&n) => {
                 close(&mut said, &mut now, None, &mut lists);
                 let text = code(n);
                 if !text.trim().is_empty() {
@@ -606,6 +629,33 @@ mod tests {
         let text = read("<p>call <code>run $x \\(now\\)</code> for 10<sup>-27</sup> of H<sub>2</sub>O<sup></sup></p><p><code>let a = 1;</code></p><div><code>one<br>  two</code></div><ul><li><code>name</code></li></ul>");
         assert!(text.contains("call `run $x \\(now\\)` for 10<sup>-27</sup> of H<sub>2</sub>O\n\n```\nlet a = 1;\n```\n\n```\none\n  two\n```\n\n- `name`"), "{text}");
         assert!(read("<table><tr><td>area</td><td>m<sup>2</sup></td></tr><tr><td>a</td><td>b</td></tr></table>").contains("| area | m<sup>2</sup> |"));
+    }
+
+    #[test]
+    fn code_inside_a_sentence_does_not_cut_it() {
+        for (page, wanted) in [
+            ("<p>Run the <code>git\n commit</code> command now</p>", "Run the `git commit` command now"),
+            ("<h2>Using <code>git<br>commit</code> well</h2>", "## Using `git commit` well"),
+            ("<ul><li><p><code>--force</code></p><p>Overwrite the files.</p></li><li><p><code>beta two</code></p></li></ul>", "- `--force`"),
+            ("<p>Use <code>npm </code>install.</p>", "Use `npm` install."),
+            ("<p>Call <code>foo()<script>var z=1</script></code> now</p>", "Call `foo()` now"),
+            ("<code><h2>Title of it</h2><p>Paragraph one here.</p></code>", "## Title of it\n\nParagraph one here."),
+            ("<p>before</p><sup><div>Small note here.</div></sup><p>after</p>", "before\n\nSmall note here.\n\nafter"),
+        ] {
+            let text = read(page);
+            assert!(text.contains(wanted), "{page} became {text}");
+        }
+        assert!(read("<div>Paths:<code>one = 1\ntwo = 2\nthree = 3</code></div>").contains("```\none = 1\ntwo = 2\nthree = 3\n```"), "a listing stays one");
+        assert!(read("<p>What $P_{total} = P_{static} + P_{dynamic}$ and $\\frac{distance}{time} = speed$ say</p>").contains("$P_{total} = P_{static} + P_{dynamic}$ and $\\frac{distance}{time} = speed$"));
+        let priced = read("<script src='MathJax.js'></script><p>Tickets cost from $5 to 10$, or $100 (US$) and <sup>$</sup>19 or <sup>$</sup>29, but $2 n$ is one</p>");
+        assert!(priced.contains("\\$5 to 10\\$") && priced.contains("\\$100 (US\\$)") && priced.contains("<sup>\\$</sup>19") && priced.contains("$2 n$"), "{priced}");
+    }
+
+    #[test]
+    fn lines_of_loose_text_do_not_run_together() {
+        let lines = "First sentence of an old page goes here, long enough to stay.<br><br>Second sentence of the old page goes here, long as well.<br>Third sentence is the last of them all.<h2>More</h2>";
+        let text = read(lines);
+        assert!(text.contains("to stay.\nSecond sentence") && text.contains("as well.\nThird"), "{text}");
     }
 
     #[test]
